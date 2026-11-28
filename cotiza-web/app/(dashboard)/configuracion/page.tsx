@@ -6,7 +6,7 @@ import { getTenantOperationMode } from "@/lib/db/tenant-operation";
 import { isTenantCapabilityEnabled, THREATDOWN_PDF_IMPORT } from "@/lib/db/tenant-capabilities";
 import { getCurrentTenantContext } from "@/lib/auth/tenant-context";
 import { getMarginPolicyByTenant } from "@/lib/db/margin-policies";
-import { getAppUsersByTenant, getAppUsersForSuperAdmin, getIssuerProfilesByTenant } from "@/lib/db/settings";
+import { getAppUsersByTenant, getIssuerProfilesByTenant } from "@/lib/db/settings";
 import { getActiveTenants, getTenantProfileByTenant } from "@/lib/db/tenants";
 
 export const dynamic = "force-dynamic";
@@ -26,11 +26,7 @@ export default async function SettingsPage() {
   const canManageUsers = tenant.isSuperAdmin || tenant.userRole === "owner" || tenant.userRole === "admin";
 
   const [users, issuerProfiles, marginPolicy, tenantOptions, tenantProfile, threatDownImportEnabled, guidedQuotingEnabled, crmWorkspaceEnabled, playbookFieldEnabled, operationMode, mercadoLibreEntitled, mercadoLibreAvailable, commercialEvidenceEnabled] = await Promise.all([
-    canManageUsers
-      ? tenant.isSuperAdmin
-        ? getAppUsersForSuperAdmin()
-        : getAppUsersByTenant(tenant.id)
-      : Promise.resolve([]),
+    canManageUsers ? getAppUsersByTenant(tenant.id) : Promise.resolve([]),
     getIssuerProfilesByTenant(tenant.id),
     getMarginPolicyByTenant(tenant.id),
     canSwitchTenant ? getActiveTenants() : Promise.resolve([{ id: tenant.id, name: tenant.name, slug: tenant.slug }]),

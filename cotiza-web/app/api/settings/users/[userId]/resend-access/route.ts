@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { auth, clerkClient } from "@clerk/nextjs/server";
 
 import { getCurrentTenantContext } from "@/lib/auth/tenant-context";
+import { resolveUserManagementScope } from "@/lib/auth/user-management-scope";
 import { hasClerkCredentials } from "@/lib/auth/clerk";
 import { prisma } from "@/lib/db/prisma";
 import { extractFromDomain, resolveResendConfig } from "@/lib/email/resend";
@@ -258,6 +259,9 @@ export async function POST(request: Request, context: RouteContext) {
     );
   }
 
+  const scope = resolveUserManagementScope(tenant, request);
+  if ("error" in scope) return NextResponse.json({ error: scope.error }, { status: scope.status });
+
   const identity = getRequestIdentity(request, tenant.id);
   const rl = enforceRateLimit(`settings:users:resend:${tenant.id}:${identity}`, 10, 60_000);
   if (!rl.allowed) {
@@ -280,7 +284,7 @@ export async function POST(request: Request, context: RouteContext) {
       first_name: true,
       tenants: { select: { name: true, tenant_id: true } },
     },
-    where: { user_id: userId },
+    where: { user_id: userId, ...(scope.tenantId ? { tenant_id: scope.tenantId } : {}) },
   });
 
   if (!dbUser) {
