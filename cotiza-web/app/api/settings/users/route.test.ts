@@ -93,7 +93,7 @@ vi.mock("@clerk/nextjs/server", () => ({
 // Import del handler después de todos los mocks.
 // ---------------------------------------------------------------------------
 
-import { POST } from "@/app/api/settings/users/route";
+import { GET, POST } from "@/app/api/settings/users/route";
 
 // ---------------------------------------------------------------------------
 // Fixtures comunes.
@@ -122,8 +122,8 @@ const CREATED_USER = {
   role: "user",
 };
 
-function makeRequest(body: Record<string, unknown>): Request {
-  return new Request("http://localhost/api/settings/users", {
+function makeRequest(body: Record<string, unknown>, scope = ""): Request {
+  return new Request(`http://localhost/api/settings/users${scope ? `?scope=${scope}` : ""}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -380,24 +380,19 @@ describe("POST /api/settings/users — escalacion de privilegios", () => {
     expect(createManagedUserByTenantMock).toHaveBeenCalled();
   });
 
-  it("R: no-superadmin que manda tenantId distinto en el payload → se ignora, se fuerza el propio tenant", async () => {
+  it("R: no-superadmin no puede crear en otra empresa desde la vista local", async () => {
     getCurrentTenantContextMock.mockResolvedValue({ ...TENANT, userRole: "admin", id: "tenant-abc" });
 
-    await POST(makeRequest({ ...VALID_BODY, tenantId: "tenant-ajeno-xyz" }));
-
-    expect(prismaFindFirstMock).toHaveBeenCalledWith(
-      expect.objectContaining({ where: expect.objectContaining({ tenant_id: "tenant-abc" }) }),
-    );
-    expect(createManagedUserByTenantMock).toHaveBeenCalledWith(
-      expect.objectContaining({ targetTenantId: "tenant-abc" }),
-    );
+    const res = await POST(makeRequest({ ...VALID_BODY, tenantId: "tenant-ajeno-xyz" }));
+    expect(res.status).toBe(403);
+    expect(createManagedUserByTenantMock).not.toHaveBeenCalled();
   });
 
-  it("S: superadmin SI puede especificar un tenantId distinto en el payload", async () => {
+  it("S: superadmin puede especificar otra empresa desde la administración global", async () => {
     getCurrentTenantContextMock.mockResolvedValue({ ...TENANT, isSuperAdmin: true, userRole: "superadmin", id: "tenant-abc" });
     prismaFindFirstMock.mockResolvedValue({ ...TARGET_TENANT, tenant_id: "tenant-otro" });
 
-    await POST(makeRequest({ ...VALID_BODY, tenantId: "tenant-otro" }));
+    await POST(makeRequest({ ...VALID_BODY, tenantId: "tenant-otro" }, "global"));
 
     expect(prismaFindFirstMock).toHaveBeenCalledWith(
       expect.objectContaining({ where: expect.objectContaining({ tenant_id: "tenant-otro" }) }),
@@ -405,5 +400,69 @@ describe("POST /api/settings/users — escalacion de privilegios", () => {
     expect(createManagedUserByTenantMock).toHaveBeenCalledWith(
       expect.objectContaining({ targetTenantId: "tenant-otro" }),
     );
+  });
+});
+
+describe("aislamiento de administración local y global", () => {
+  it.each([false, true])("filtra el listado por la empresa activa incluso con superadmin=%s", async (isSuperAdmin) => {
+    getCurrentTenantContextMock.mockResolvedValue({ ...TENANT, isSuperAdmin });
+    getAppUsersByTenantMock.mockResolvedValue([CREATED_USER]);
+    const res = await GET(new Request("http://localhost/api/settings/users"));
+    expect(res.status).toBe(200);
+    expect((await res.json()).users).toEqual([CREATED_USER]);
+    expect(getAppUsersByTenantMock).toHaveBeenCalledWith(TENANT.id);
+    expect(getAppUsersForSuperAdminMock).not.toHaveBeenCalled();
+  });
+
+  it("solo consulta todos los usuarios con un alcance global explícito de superadmin", async () => {
+    getCurrentTenantContextMock.mockResolvedValue({ ...TENANT, isSuperAdmin: true });
+    getAppUsersForSuperAdminMock.mockResolvedValue([CREATED_USER]);
+    const res = await GET(new Request("http://localhost/api/settings/users?scope=global"));
+    expect(res.status).toBe(200);
+    expect(getAppUsersForSuperAdminMock).toHaveBeenCalledOnce();
+    expect(getAppUsersByTenantMock).not.toHaveBeenCalled();
+  });
+
+  it.each(["owner", "admin", "user"])("rechaza scope=global para %s antes de consultar datos", async userRole => {
+    getCurrentTenantContextMock.mockResolvedValue({ ...TENANT, userRole });
+    expect((await GET(new Request("http://localhost/api/settings/users?scope=global"))).status).toBe(403);
+    expect(getAppUsersForSuperAdminMock).not.toHaveBeenCalled();
+    expect(getAppUsersByTenantMock).not.toHaveBeenCalled();
+    expect((await POST(makeRequest(VALID_BODY, "global"))).status).toBe(403);
+    expect(createManagedUserByTenantMock).not.toHaveBeenCalled();
+  });
+
+  it("impide a un usuario estándar consultar el listado local", async () => {
+    getCurrentTenantContextMock.mockResolvedValue({ ...TENANT, userRole: "user" });
+    expect((await GET(new Request("http://localhost/api/settings/users"))).status).toBe(403);
+    expect(getAppUsersByTenantMock).not.toHaveBeenCalled();
+  });
+
+  it("rechaza el listado sin sesión y un alcance desconocido", async () => {
+    getCurrentTenantContextMock.mockResolvedValue(null);
+    expect((await GET(new Request("http://localhost/api/settings/users"))).status).toBe(401);
+    getCurrentTenantContextMock.mockResolvedValue(TENANT);
+    expect((await GET(new Request("http://localhost/api/settings/users?scope=all"))).status).toBe(422);
+    expect(getAppUsersByTenantMock).not.toHaveBeenCalled();
+  });
+
+  it("superadmin tampoco puede crear en otra empresa desde la configuración local", async () => {
+    getCurrentTenantContextMock.mockResolvedValue({ ...TENANT, isSuperAdmin: true });
+    const res = await POST(makeRequest({ ...VALID_BODY, tenantId: "tenant-otro" }));
+    expect(res.status).toBe(403);
+    expect(createManagedUserByTenantMock).not.toHaveBeenCalled();
+    expect(clerkCreateInvitationMock).not.toHaveBeenCalled();
+  });
+
+  it("una identidad duplicada de otra empresa no cambia su metadata de acceso desde la vista local", async () => {
+    getCurrentTenantContextMock.mockResolvedValue({ ...TENANT, isSuperAdmin: true });
+    clerkGetUserListMock.mockResolvedValue({ data: [{ id: "user_other_tenant" }] });
+    relinkManagedUserIdByTenantMock.mockRejectedValue(new Error("DUPLICATE_USER_ID"));
+    updateManagedUserByTenantMock.mockResolvedValue(null);
+    const res = await POST(makeRequest(VALID_BODY));
+    expect((await res.json()).clerkSynced).toBe(false);
+    expect(updateManagedUserByTenantMock).toHaveBeenCalledWith(expect.objectContaining({ tenantId: TENANT.id }));
+    expect(clerkUpdateUserMetadataMock).not.toHaveBeenCalled();
+    expect(deleteManagedUserByTenantMock).not.toHaveBeenCalled();
   });
 });
