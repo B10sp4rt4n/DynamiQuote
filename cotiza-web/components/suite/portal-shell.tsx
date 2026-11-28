@@ -53,7 +53,7 @@ export function PortalShell({ data, area, selectedId, accountControl }: {
         <p className="mt-1 break-words text-sm font-semibold">{data.company}</p>
         <p className="mt-1 text-xs text-emerald-400">Acceso verificado</p>
       </div>
-      <nav aria-label="Secciones del portal" className="mt-5 flex gap-2 overflow-x-auto pb-2 lg:flex-col lg:overflow-visible">
+      <nav aria-label="Secciones del portal" className="mt-5 flex flex-wrap gap-2 pb-2 lg:flex-col">
         {portalAreas.map((name, i) => <Link key={name} href={href(name)} aria-current={area === name ? "page" : undefined}
           className={`flex min-h-11 shrink-0 items-center gap-3 rounded-xl px-3 py-3 text-sm font-medium focus-visible:outline-2 focus-visible:outline-orange-400 ${area === name ? "bg-white text-zinc-950" : "text-zinc-300 hover:bg-zinc-800"}`}>
           <span aria-hidden="true" className={area === name ? "text-orange-600" : "text-zinc-500"}>{icons[i]}</span>{name}
@@ -87,8 +87,8 @@ export function PortalShell({ data, area, selectedId, accountControl }: {
             <div className={panel} key={k.label}><p className="text-sm text-zinc-500">{k.label}</p><p className="mt-3 text-3xl font-semibold">{k.value}</p><p className="mt-2 text-xs text-zinc-500">{k.note}</p></div>)}
         </div> : null}
         <section className={panel} aria-label="Contexto de la operación">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="min-w-0 flex-1"><label htmlFor="portal-operation" className="text-xs font-semibold uppercase tracking-wide text-zinc-500">Operación activa</label>
+          <div className="flex flex-col items-start justify-between gap-4 sm:flex-row">
+            <div className="w-full min-w-0 flex-1 sm:w-auto"><label htmlFor="portal-operation" className="text-xs font-semibold uppercase tracking-wide text-zinc-500">Operación activa</label>
               <select id="portal-operation" value={selected?.id ?? ""} onChange={event => router.push(href(area, event.target.value))}
                 className="mt-2 min-h-12 w-full min-w-0 rounded-xl border border-zinc-300 bg-white px-3 text-sm font-semibold focus:outline-2 focus:outline-orange-500">
                 {!selected ? <option value="">Selecciona una operación</option> : null}
@@ -96,7 +96,7 @@ export function PortalShell({ data, area, selectedId, accountControl }: {
               </select>
               {selected ? <p className="mt-2 break-words text-sm text-zinc-600">{selected.subject}</p> : null}
             </div>
-            {selected ? <div className="shrink-0"><Badge operation={selected} /><p className="mt-3 text-right text-lg font-semibold">{amount(selected.total, selected.currency)}</p><p className="text-right text-xs text-zinc-500">Total fiscal del corte</p></div> : null}
+            {selected ? <div className="w-full shrink-0 sm:w-auto"><Badge operation={selected} /><p className="mt-3 text-lg font-semibold sm:text-right">{amount(selected.total, selected.currency)}</p><p className="text-xs text-zinc-500 sm:text-right">Total fiscal del corte</p></div> : null}
           </div>
           {selectedId && !selected ? <p role="alert" className="mt-4 text-sm text-rose-800">Esta operación no está disponible para tu sesión. Selecciona una de la lista.</p> : null}
           {selected ? <ol aria-label="Recorrido de la operación" className="mt-5 grid gap-3 border-t border-zinc-100 pt-5 sm:grid-cols-3">
