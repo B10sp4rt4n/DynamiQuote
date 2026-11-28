@@ -1,10 +1,9 @@
 name: CDC portal
 on:
-  push:
-    branches: [feat/cdc-suite-foundation]
   pull_request:
     branches: [main]
     paths: ['cotiza-web/lib/suite/portal-*', 'cotiza-web/components/suite/**', 'cotiza-web/app/(suite)/**', 'scripts/check_cdc_portal_ui.mjs', '.github/workflows/cdc-portal.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
