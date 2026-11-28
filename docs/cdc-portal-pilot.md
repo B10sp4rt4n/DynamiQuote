@@ -56,6 +56,14 @@ source commercial/fiscal records are modified by the portal.
 
 ## Verification
 
+The preview must stay compatible with the active Cotiza policy schema. In
+particular `customerEvidenceRequired=true` is already persisted for SynAppsSys.
+An older preview rejected it while loading the dashboard layout, so the portal's
+proposal link reached a page that could not render. The branch now includes the
+current Cotiza confirmation flow, including enforcement of the written-evidence
+requirement. Compatibility tests exercise the saved policy reader and the
+confirmation gate; they do not strip unknown settings or alter tenant policies.
+
 Unit tests cover verified identity, wrong issuer/tenant, inactive roles, disabled
 flag, production isolation, hash tampering, case scope, unexpected documents,
 current-proposal filtering, cancellation, currencies and decimal tolerances.
