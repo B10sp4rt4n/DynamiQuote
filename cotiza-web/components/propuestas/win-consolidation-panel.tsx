@@ -19,6 +19,7 @@ export function WinConsolidationPanel({ proposalId, tenantId }: { proposalId: st
   const [view, setView] = useState<WinView | null>(null), [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false), [uncertain, setUncertain] = useState(false);
   const [acceptedOn, setAcceptedOn] = useState(mexicoCalendarDate(new Date())), [evidence, setEvidence] = useState("");
+  const [overrideEnabled, setOverrideEnabled] = useState(false), [overrideReason, setOverrideReason] = useState("");
   const [confirmation, setConfirmation] = useState<CustomerConfirmationInput>({ channel: "email", confirmedBy: "", contact: "" });
   const [file, setFile] = useState<File | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -95,11 +96,15 @@ export function WinConsolidationPanel({ proposalId, tenantId }: { proposalId: st
         method: "POST", headers: { ...(!multipart ? { "Content-Type": "application/json" } : {}), "X-Tenant-Context": view.tenantId }, body: multipart ?? JSON.stringify(input),
       });
       const body = await response.json();
-      if (!response.ok) throw new Error(body.error ?? "No se pudo guardar");
+      if (!response.ok) {
+        if (response.status === 422) { setError(body.error ?? "Revisa los datos de la aceptación"); return; }
+        throw new Error(body.error ?? "No se pudo guardar");
+      }
       setView({ ...body, document: view.document }); setDecisionNotes({});
       if (input.action === "accept") {
         setFile(null); setEvidence("");
         setEmailPreview(null); appliedEmail.current = null;
+        setOverrideEnabled(false); setOverrideReason("");
         if (body.state === "evidence_pending") setConfirmation(current => ({ ...current, channel: "email" }));
       }
       window.dispatchEvent(new Event("cotiza:approval-requests-changed")); router.refresh();
@@ -110,13 +115,17 @@ export function WinConsolidationPanel({ proposalId, tenantId }: { proposalId: st
   function accept(event: FormEvent) {
     event.preventDefault();
     if (emailLoading || (file && confirmation.channel === "email" && file.name.toLowerCase().endsWith(".eml") && !emailPreview)) return;
+    if (overrideEnabled && view?.canOverrideAcceptanceDate && overrideReason.trim().length < 10) return;
     if (view) void submit({ action: "accept", expectedRevision: view.case?.revision ?? 0, expectedPolicyRevision: view.policy.revision, acceptedOn, evidence,
+      ...(overrideEnabled && view.canOverrideAcceptanceDate ? { closeDateOverrideReason: overrideReason.trim() } : {}),
       confirmation: { ...confirmation, ...(emailPreview ? { emailSourceHash: emailPreview.email.sha256 } : {}) } });
   }
   const disabled = busy || uncertain;
   const readingEmail = emailLoading || Boolean(file && confirmation.channel === "email" && file.name.toLowerCase().endsWith(".eml") && !emailPreview);
   const editingDisabled = disabled || emailLoading;
   const evidenceRequired = view?.state === "evidence_pending" ? view.case?.customerEvidenceRequired : view?.policy.customerEvidenceRequired;
+  const mayOverrideDate = overrideEnabled && view?.canOverrideAcceptanceDate === true;
+  const retainsAuthorizedDate = view?.state === "evidence_pending" && view.case?.acceptanceDateOverride?.applied === true && acceptedOn === view.case.acceptedOn;
   return <section className="space-y-3 rounded-xl border border-blue-200 bg-blue-50 p-4 text-zinc-900 [color-scheme:light]" aria-label="Consolidación de ganada">
     <h2 className="text-lg font-semibold text-zinc-900">Consolidación de ganada</h2>
     {!view && !error ? <p role="status">Consultando autorizaciones…</p> : null}
@@ -130,6 +139,7 @@ export function WinConsolidationPanel({ proposalId, tenantId }: { proposalId: st
       </p> : null}
       {view.case ? <div className="break-words rounded-lg bg-white p-3 text-sm text-zinc-800">
         <p>Aceptación: {view.case.acceptedOn} · registrada {date(view.case.acceptedAt)} por {view.people?.[view.case.acceptedBy] ?? "Responsable registrado"}.</p>
+        {view.case.acceptanceDateOverride?.applied ? <p className="mt-2 text-amber-950">Excepción de fecha autorizada por {view.people?.[view.case.acceptanceDateOverride.authorizedByUserId] ?? "Responsable registrado"} el {date(view.case.acceptanceDateOverride.recordedAt)}. Motivo: {view.case.acceptanceDateOverride.reason}</p> : null}
         {view.case.customerConfirmation ? <>
           <p className="mt-1 font-medium">{view.case.customerConfirmation.channel === "verbal" ? "Respaldo escrito pendiente · confirmación verbal" : CUSTOMER_CONFIRMATION_CHANNELS[view.case.customerConfirmation.channel]}</p>
           <p>Confirmó: {view.case.customerConfirmation.confirmedBy}{view.case.customerConfirmation.contact ? ` · ${view.case.customerConfirmation.contact}` : ""}.</p>
@@ -170,15 +180,28 @@ export function WinConsolidationPanel({ proposalId, tenantId }: { proposalId: st
         <label className="block text-sm font-medium">Correo o teléfono del contacto (opcional)
           <input maxLength={300} value={confirmation.contact} disabled={editingDisabled} onChange={e => setConfirmation({ ...confirmation, contact: e.target.value })} className="mt-1 block w-full rounded-lg border border-zinc-500 bg-white p-2 text-zinc-900" /></label>
         <label className="block text-sm font-medium">Fecha de aceptación del cliente
-          <input type="date" required max={mexicoCalendarDate(new Date())} value={acceptedOn} disabled={editingDisabled}
+          <input type="date" required min={mayOverrideDate || retainsAuthorizedDate ? undefined : view.acceptanceDateMinimum} max={mexicoCalendarDate(new Date())} value={acceptedOn} disabled={editingDisabled}
             onChange={e => setAcceptedOn(e.target.value)} className="mt-1 block max-w-full rounded-lg border border-zinc-500 bg-white p-2 text-zinc-900" /></label>
         {emailPreview ? <p className="text-xs text-zinc-700">Se completó con la fecha de envío. Puedes ajustar la fecha de aceptación; la fecha original del correo se conserva por separado.</p> : null}
+        {view.acceptanceDateMinimum ? <p className="text-xs text-zinc-600">Fecha habitual desde {view.acceptanceDateMinimum} hasta hoy.</p> : null}
+        {retainsAuthorizedDate ? <p className="text-xs text-amber-950">Se conserva la fecha ya autorizada al completar el respaldo sin cambiarla.</p> : null}
+        {view.canOverrideAcceptanceDate ? <div className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3">
+          <label className="flex items-start gap-2 text-sm font-medium text-zinc-900">
+            <input type="checkbox" checked={overrideEnabled} disabled={editingDisabled} onChange={event => setOverrideEnabled(event.target.checked)} />
+            Permitir aceptación anterior al alta (caso especial)
+          </label>
+          {mayOverrideDate ? <label className="block text-sm font-medium text-zinc-900">Motivo de la excepción de fecha
+            <textarea required minLength={10} maxLength={1000} value={overrideReason} disabled={editingDisabled}
+              onChange={event => setOverrideReason(event.target.value)} className="mt-1 block w-full rounded-lg border border-zinc-500 bg-white p-2 text-zinc-900" />
+          </label> : null}
+          <p className="text-xs text-amber-950">Se registrarán el motivo, la fecha elegida, tu usuario y el momento de la autorización. La fecha original del correo se conserva.</p>
+        </div> : null}
         <label className="block text-sm font-medium">{confirmation.channel === "verbal" ? "Notas de la confirmación verbal (opcional)" : "Pega la confirmación o los mensajes relevantes"}
           <textarea required={confirmation.channel !== "verbal" && !file} minLength={3} maxLength={20000} rows={5} value={evidence} disabled={editingDisabled} onChange={e => setEvidence(e.target.value)}
             placeholder="Incluye el mensaje y el contexto que identifica la propuesta, condiciones o versión aceptadas." className="mt-1 block w-full rounded-lg border border-zinc-500 bg-white p-2 text-zinc-900 placeholder:text-zinc-600" /></label>
         <p className="text-xs text-zinc-600">{emailPreview ? "Texto completado a partir del correo. Puedes revisarlo o ajustarlo; el mensaje original y sus datos se conservan en el respaldo." : "El texto pegado se registra como captura manual. Incluye el contexto si la respuesta del cliente solo dice «adelante»."}</p>
         <p className="text-xs text-zinc-600">{evidenceRequired && confirmation.channel === "verbal" ? "Se guardará con respaldo escrito pendiente. Esta empresa exige completarlo antes de consolidar como ganada." : (view.state === "evidence_pending" ? view.case?.rules.length : view.policy.rules.length) ? "Se aplicarán los requisitos de la política vigente según sus condiciones." : "Sin requisitos adicionales y con el respaldo exigido completo, registrar la aceptación consolidará la ganada de inmediato."}</p>
-        <button disabled={disabled || readingEmail || !acceptedOn || confirmation.confirmedBy.trim().length < 2 || (view.state === "evidence_pending" && confirmation.channel === "verbal") || (confirmation.channel !== "verbal" && evidence.trim().length < 3 && !file)} className="min-h-11 rounded-lg bg-blue-800 px-4 py-2 font-medium text-white disabled:opacity-50">{view.state === "evidence_pending" ? "Completar respaldo del cliente" : "Registrar aceptación del cliente"}</button>
+        <button disabled={disabled || readingEmail || !acceptedOn || (mayOverrideDate && overrideReason.trim().length < 10) || confirmation.confirmedBy.trim().length < 2 || (view.state === "evidence_pending" && confirmation.channel === "verbal") || (confirmation.channel !== "verbal" && evidence.trim().length < 3 && !file)} className="min-h-11 rounded-lg bg-blue-800 px-4 py-2 font-medium text-white disabled:opacity-50">{view.state === "evidence_pending" ? "Completar respaldo del cliente" : "Registrar aceptación del cliente"}</button>
       </form> : null}
       {view.requirements.length ? <ul className="space-y-3">{view.requirements.map(rule => <li key={rule.id} className="min-w-0 break-words rounded-lg border border-zinc-200 bg-white p-3 text-sm">
         <h3 className="font-semibold text-zinc-950">{rule.label} · {rule.decision?.decision === "approved" ? "OK" : rule.decision?.decision === "waived" ? "Excepción autorizada" : rule.decision?.decision === "rejected" ? "Observado" : "Pendiente"}</h3>

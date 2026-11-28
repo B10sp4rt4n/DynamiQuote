@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import { hasAnotherBusinessWin } from "./commercial-win-guard";
-import { applicableRules, isSatisfied, mayApprove, winPolicySchema, type WinAction, type WinActor, type WinCase, type WinPolicyVersion, type WinView } from "@/lib/domain/won-consolidation";
+import { applicableRules, isSatisfied, mayApprove, mayOverrideAcceptanceDate, winPolicySchema, type WinAction, type WinActor, type WinCase, type WinPolicyVersion, type WinView } from "@/lib/domain/won-consolidation";
 import { closeDateInstant, earliestCommercialStart, isValidCloseDate, mexicoCalendarDate } from "@/lib/domain/commercial-close-date";
 import { procurementEligibility, validateProcurementBasis, type ProcurementAction, type ProcurementBasis, type ProcurementView } from "@/lib/domain/procurement-draft";
 import { invalidateProcurementInTransaction, prepareProcurementInTransaction, procurementClosureKey, procurementTablesReady, readProcurementDrafts, updateProcurementInTransaction } from "./procurement-store";
@@ -77,6 +77,15 @@ async function document(tx: Tx, tenantId: string, proposalId: string, actor: Win
     owner: proposal.created_by_user_id, items, formal, total: integrated?.total_price ?? null })).digest("hex");
   return { proposal, fingerprint, items, formal, amount: integrated?.total_price === null || integrated?.total_price === undefined ? null : Number(integrated.total_price), currency: formal[0]?.currency ?? null };
 }
+async function commercialStart(tx: Tx, tenantId: string, proposal: Awaited<ReturnType<typeof document>>["proposal"]) {
+  const [opportunity, originalFormal] = await Promise.all([
+    proposal.opportunity_id ? tx.opportunities.findFirst({ where: { tenant_id: tenantId, opportunity_id: proposal.opportunity_id }, select: { created_at: true } }) : null,
+    tx.formal_proposals.findFirst({ where: { tenant_id: tenantId, proposal_id: proposal.proposal_id }, orderBy: { issued_date: "asc" }, select: { issued_date: true } }),
+  ]);
+  // issued_date is a SQL DATE: preserve its calendar day when comparing in Mexico.
+  const issuedDay = originalFormal?.issued_date.toISOString().slice(0, 10);
+  return earliestCommercialStart(proposal.created_at, opportunity?.created_at, issuedDay ? closeDateInstant(issuedDay) : undefined)!;
+}
 export async function listWinCases(tenantId: string, inputActor: WinActor) {
   return prisma.$transaction(async tx => {
     const actor = await liveActor(tx, tenantId, inputActor);
@@ -89,7 +98,7 @@ export async function listWinCases(tenantId: string, inputActor: WinActor) {
         state: row.outcome === "won" ? "Ganada consolidada" : row.snapshot.cancelledAt ? "Aceptación retirada" : isCustomerEvidencePending(row.snapshot) ? "Respaldo escrito pendiente" : "Pendiente de consolidación" }));
   });
 }
-function project(tenantId: string, proposalId: string, policy: WinPolicyVersion, current: WinCase | null, doc: Awaited<ReturnType<typeof document>>, actor: WinActor): WinView {
+function project(tenantId: string, proposalId: string, policy: WinPolicyVersion, current: WinCase | null, doc: Awaited<ReturnType<typeof document>>, actor: WinActor, start: Date): WinView {
   const seller = doc.proposal.created_by_user_id;
   const owns = canSeeAll(actor) || seller === actor.userId;
   const stale = current !== null && (current.fingerprint !== doc.fingerprint || doc.proposal.status !== "approved");
@@ -103,13 +112,14 @@ function project(tenantId: string, proposalId: string, policy: WinPolicyVersion,
     canWaive: active && rule.allowWaiver && canManage(actor) && (rule.allowSelfApproval || (seller !== null && seller !== actor.userId)),
   }));
   return { tenantId, proposalId, policy, case: current, state, requirements,
+    canOverrideAcceptanceDate: mayOverrideAcceptanceDate(actor), acceptanceDateMinimum: mexicoCalendarDate(start),
     canRecordAcceptance: owns && doc.proposal.status === "approved" && !doc.proposal.outcome && ["not_accepted", "cancelled", "stale", "evidence_pending"].includes(state),
     canCancel: owns && current !== null && !current.cancelledAt && !current.consolidatedAt,
     canConsolidate: owns && state === "pending" && requirements.every(r => isSatisfied(r.decision)),
   };
 }
 async function withPeople(tx: Tx, tenantId: string, view: WinView): Promise<WinView> {
-  const ids = [...new Set([view.case?.acceptedBy, ...view.requirements.flatMap(r => [...r.approverUserIds, r.decision?.actorId])].filter((id): id is string => Boolean(id)))];
+  const ids = [...new Set([view.case?.acceptedBy, view.case?.acceptanceDateOverride?.authorizedByUserId, ...view.requirements.flatMap(r => [...r.approverUserIds, r.decision?.actorId])].filter((id): id is string => Boolean(id)))];
   const users = ids.length ? await tx.app_users.findMany({ where: { tenant_id: tenantId, user_id: { in: ids } }, select: { user_id: true, first_name: true, last_name: true } }) : [];
   return { ...view, people: Object.fromEntries(users.map(u => [u.user_id, `${u.first_name} ${u.last_name}`.trim() || "Responsable registrado"])) };
 }
@@ -117,11 +127,12 @@ export async function getWinView(tenantId: string, proposalId: string, inputActo
   return prisma.$transaction(async tx => {
     const actor = await liveActor(tx, tenantId, inputActor);
     const [policy, current, doc] = await Promise.all([readWinPolicy(tx, tenantId), readCase(tx, tenantId, proposalId), document(tx, tenantId, proposalId, actor)]);
-    const [number, quote] = await Promise.all([
+    const [number, quote, start] = await Promise.all([
       doc.formal[0] ? tx.formal_proposals.findUnique({ where: { proposal_doc_id: doc.formal[0].proposal_doc_id }, select: { proposal_number: true } }) : null,
       doc.formal[0]?.quote_id ? tx.quote.findFirst({ where: { tenantId, quote_id: doc.formal[0].quote_id }, select: { proposal_name: true, version: true } }) : null,
+      commercialStart(tx, tenantId, doc.proposal),
     ]);
-    return withPeople(tx, tenantId, { ...project(tenantId, proposalId, policy, current, doc, actor),
+    return withPeople(tx, tenantId, { ...project(tenantId, proposalId, policy, current, doc, actor, start),
       document: { proposalNumber: number?.proposal_number ?? null, quoteId: doc.formal[0]?.quote_id ?? null, quoteName: quote?.proposal_name ?? null, quoteVersion: quote?.version ?? null,
         customer: doc.formal[0]?.recipient_company ?? null, amount: doc.amount, currency: doc.currency } });
   }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
@@ -208,19 +219,28 @@ export async function actOnWin(tenantId: string, proposalId: string, inputActor:
     const doc = await document(tx, tenantId, proposalId, actor);
     const policy = await readWinPolicy(tx, tenantId);
     let current = await readCase(tx, tenantId, proposalId);
-    let view = project(tenantId, proposalId, policy, current, doc, actor);
+    const start = await commercialStart(tx, tenantId, doc.proposal);
+    let view = project(tenantId, proposalId, policy, current, doc, actor, start);
     if (input.expectedRevision !== (current?.revision ?? 0)) throw new WinError("El circuito cambió. Recarga antes de continuar");
     const now = new Date();
     if (file && (input.action !== "accept" || !input.confirmation || input.confirmation.channel === "verbal")) throw new WinError("Selecciona el medio escrito al que corresponde el archivo", 422);
     if (input.action === "accept") {
       if (!view.canRecordAcceptance) throw new WinError("La propuesta debe estar autorizada, sin desenlace y sin un circuito vigente");
       if (input.expectedPolicyRevision !== policy.revision) throw new WinError("La política cambió. Recarga antes de registrar la aceptación");
-      const opportunity = doc.proposal.opportunity_id ? await tx.opportunities.findFirst({ where: { tenant_id: tenantId, opportunity_id: doc.proposal.opportunity_id }, select: { created_at: true } }) : null;
-      const start = earliestCommercialStart(doc.proposal.created_at, opportunity?.created_at)!;
-      if (!isValidCloseDate(input.acceptedOn, start, now, false)) throw new WinError("La aceptación debe estar entre el alta comercial y hoy", 422);
+      const reason = input.closeDateOverrideReason?.trim();
+      if (input.closeDateOverrideReason !== undefined) {
+        if (!mayOverrideAcceptanceDate(actor)) throw new WinError("Sólo owner, admin o superadmin puede autorizar una aceptación anterior al alta", 403);
+        if (!reason || reason.length < 10 || reason.length > 1000) throw new WinError("Describe el motivo de la excepción con entre 10 y 1000 caracteres", 422);
+      }
+      const continuing = view.state === "evidence_pending" ? current : null;
+      const inheritedOverride = continuing?.acceptedOn === input.acceptedOn ? continuing.acceptanceDateOverride : undefined;
+      const commercialStartDay = mexicoCalendarDate(start);
+      const overrideApplied = Boolean(reason) && input.acceptedOn < commercialStartDay;
+      if (!isValidCloseDate(input.acceptedOn, start, now, overrideApplied || inheritedOverride?.applied === true)) {
+        throw new WinError("La aceptación debe estar entre el alta comercial y hoy; una fecha anterior requiere excepción administrativa", 422);
+      }
       if (await hasAnotherBusinessWin(tx, tenantId, doc.proposal)) throw new WinError("Este negocio ya tiene una propuesta ganada");
       // Completing a verbal acceptance keeps the policy already pinned to that circuit.
-      const continuing = view.state === "evidence_pending" ? current : null;
       if (!continuing && policy.rules.some(r => r.minimumAmount !== null) && (doc.amount === null || !Number.isFinite(doc.amount))) throw new WinError("El importe integrado no está disponible para evaluar los umbrales");
       let rules;
       try { rules = continuing?.rules ?? applicableRules(policy, doc.amount ?? 0, doc.currency); } catch (e) { throw new WinError((e as Error).message, 422); }
@@ -232,8 +252,11 @@ export async function actOnWin(tenantId: string, proposalId: string, inputActor:
       // Parsed source fields are server-owned; manual corrections remain separately visible.
       const confirmation = input.confirmation ? { channel: input.confirmation.channel, confirmedBy: input.confirmation.confirmedBy, contact: input.confirmation.contact } : undefined;
       const attachment = file ? await storeCustomerEvidence(tx, tenantId, proposalId, actor.userId, file) : undefined;
+      const acceptanceDateOverride = reason ? { applied: overrideApplied, reason, previousAcceptedOn: current?.acceptedOn ?? null,
+        commercialStartDay, authorizedByUserId: actor.userId, authorizerRole: actor.userRole, recordedAt: now.toISOString() } : inheritedOverride;
       current = { revision: (current?.revision ?? 0) + 1, policyRevision: continuing?.policyRevision ?? policy.revision, rules, fingerprint: doc.fingerprint,
         acceptedOn: input.acceptedOn, acceptedAt: now.toISOString(), acceptedBy: actor.userId, acceptanceEvidence: input.evidence,
+        ...(acceptanceDateOverride ? { acceptanceDateOverride } : {}),
         ...(confirmation ? { customerConfirmation: { ...confirmation, ...(attachment ? { attachment } : {}), ...(email ? { email } : {}) } } : {}),
         customerEvidenceRequired, decisions: {}, consolidatedAt: null, cancelledAt: null,
         procurementDraftsEnabled: continuing ? continuing.procurementDraftsEnabled : policy.procurementDraftsEnabled === true };
@@ -269,7 +292,8 @@ export async function actOnWin(tenantId: string, proposalId: string, inputActor:
       const outcomeAt = current.rules.length === 0 ? closeDateInstant(current.acceptedOn) : closeDateInstant(mexicoCalendarDate(now));
       await tx.proposals.update({ where: { proposal_id: proposalId }, data: { outcome: "won", outcome_at: outcomeAt } });
       await audit(tx, tenantId, proposalId, actor.userId, "outcome_changed", { fromOutcome: doc.proposal.outcome, toOutcome: "won", outcomeAt: outcomeAt.toISOString(),
-        acceptedOn: current.acceptedOn, consolidatedAt, policyRevision: current.policyRevision, datePrecision: "day", recordedAt: consolidatedAt });
+        acceptedOn: current.acceptedOn, consolidatedAt, policyRevision: current.policyRevision, datePrecision: "day", recordedAt: consolidatedAt,
+        ...(current.acceptanceDateOverride ? { acceptanceDateOverride: current.acceptanceDateOverride } : {}) });
       current = { ...current, consolidatedAt };
       doc.proposal.outcome = "won";
     }
@@ -277,7 +301,7 @@ export async function actOnWin(tenantId: string, proposalId: string, inputActor:
     if (current.consolidatedAt && !current.cancelledAt && current.procurementDraftsEnabled && policy.procurementDraftsEnabled) {
       await prepareProcurementInTransaction(tx,await procurementBasis(tx,tenantId,current,doc),actor.userId);
     }
-    view = project(tenantId, proposalId, policy, current, doc, actor);
+    view = project(tenantId, proposalId, policy, current, doc, actor, start);
     return withPeople(tx, tenantId, view);
   });
 }

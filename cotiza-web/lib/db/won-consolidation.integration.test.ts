@@ -292,4 +292,73 @@ suite("consolidation with actual PostgreSQL transactions", () => {
     expect((await pool.query("SELECT count(*) FROM customer_acceptance_files WHERE proposal_id='file-rollback'")).rows[0].count).toBe("0");
     expect((await api.getWinView("a", "file-rollback", seller)).case).toBeNull();
   });
+  async function lateProposal(id: string, creator = "seller") {
+    await purchasingProposal(id, "a", creator);
+    await db.proposals.update({ where: { proposal_id: id }, data: { created_at: new Date("2026-11-10T18:00:00Z") } });
+    await db.formal_proposals.update({ where: { proposal_doc_id: `formal-${id}` }, data: { issued_date: new Date("2026-11-10T00:00:00Z") } });
+  }
+  async function datePolicy() {
+    const current = await api.getWinPolicy("a");
+    return api.saveWinPolicy("a", seller, { rules: [], customerEvidenceRequired: true }, current.revision);
+  }
+  it("audits an exceptional historical acceptance separately from its original email and registration time", async () => {
+    const policy = await datePolicy(); await lateProposal("exception-email");
+    expect(await api.getWinView("a", "exception-email", seller)).toMatchObject({ canOverrideAcceptanceDate: true, acceptanceDateMinimum: "2026-11-10" });
+    const input = { action: "accept" as const, expectedRevision: 0, expectedPolicyRevision: policy.revision, acceptedOn: "2026-10-29", evidence: "Confirmación original", confirmation: { channel: "email" as const, confirmedBy: "Cliente de prueba", contact: "cliente@example.test" } };
+    await expect(api.actOnWin("a", "exception-email", seller, input)).rejects.toMatchObject({ status: 422 });
+    await expect(api.actOnWin("a", "exception-email", seller, { ...input, closeDateOverrideReason: "corto" })).rejects.toMatchObject({ status: 422 });
+    for (const acceptedOn of ["2099-01-01", "2026-02-30"]) await expect(api.actOnWin("a", "exception-email", seller, { ...input, acceptedOn, closeDateOverrideReason: "Registro tardío documentado" })).rejects.toMatchObject({ status: 422 });
+    await expect(api.actOnWin("a", "exception-email", seller, { ...input, expectedPolicyRevision: policy.revision - 1, closeDateOverrideReason: "Registro tardío documentado" })).rejects.toThrow("política cambió");
+    expect((await api.getWinView("a", "exception-email", seller)).case).toBeNull();
+    const bytes = new Uint8Array(Buffer.from("From: Ana Cliente <cliente@example.test>\r\nDate: Thu, 29 Oct 2026 10:15:00 -0600\r\nSubject: Acepto propuesta\r\n\r\nAceptamos 40 USD"));
+    const closed = await api.actOnWin("a", "exception-email", seller, { ...input, closeDateOverrideReason: "Registro tardío de aceptación original" }, { bytes, filename: "confirmacion.eml", mimeType: "message/rfc822" });
+    expect(closed.state).toBe("consolidated");
+    expect(closed.case).toMatchObject({ acceptedOn: "2026-10-29", acceptanceDateOverride: { applied: true, previousAcceptedOn: null, commercialStartDay: "2026-11-10", reason: "Registro tardío de aceptación original", authorizedByUserId: "seller", authorizerRole: "owner", recordedAt: closed.case!.acceptedAt }, customerConfirmation: { email: { sentAt: "2026-10-29T16:15:00.000Z" } } });
+    expect(closed.case!.acceptedAt.slice(0, 10)).not.toBe("2026-10-29");
+    expect((await db.proposals.findUniqueOrThrow({ where: { proposal_id: "exception-email" } })).outcome_at?.toISOString()).toBe("2026-10-29T06:00:00.000Z");
+    const audit = await db.proposal_audit_events.findFirstOrThrow({ where: { proposal_id: "exception-email", event_type: "outcome_changed" } });
+    expect(JSON.parse(audit.payload!)).toMatchObject({ acceptedOn: "2026-10-29", acceptanceDateOverride: closed.case!.acceptanceDateOverride, actorUserId: "seller" });
+  });
+  it("uses active database roles and tenant membership for each date exception", async () => {
+    const policy = await datePolicy(); await lateProposal("exception-user", "legal");
+    const input = { action: "accept" as const, expectedRevision: 0, expectedPolicyRevision: policy.revision, acceptedOn: "2026-10-29", evidence: "Aceptación", confirmation: { channel: "whatsapp" as const, confirmedBy: "Cliente", contact: "" }, closeDateOverrideReason: "Registro tardío documentado" };
+    expect((await api.getWinView("a", "exception-user", legal)).canOverrideAcceptanceDate).toBe(false);
+    await expect(api.actOnWin("a", "exception-user", { ...legal, userRole: "owner", isSuperAdmin: true }, input)).rejects.toMatchObject({ status: 403 });
+    await expect(api.actOnWin("a", "exception-user", { userId: "intruder", userRole: "superadmin", isSuperAdmin: true }, input)).rejects.toMatchObject({ status: 403 });
+    await db.app_users.update({ where: { user_id: "finance" }, data: { active: false } });
+    await expect(api.actOnWin("a", "exception-user", financial, input)).rejects.toMatchObject({ status: 403 });
+    await db.app_users.update({ where: { user_id: "finance" }, data: { active: true } });
+    await db.app_users.create({ data: { user_id: "date-super", alias: "date-super", first_name: "Super", last_name: "Synthetic", role: "superadmin", tenant_id: "a", password_hash: "unused", created_at: new Date(), active: true } });
+    for (const actor of [financial, { userId: "date-super", userRole: "superadmin" as const, isSuperAdmin: true }]) {
+      const id = `exception-${actor.userId}`; await lateProposal(id);
+      const closed = await api.actOnWin("a", id, actor, input);
+      expect(closed.case?.acceptanceDateOverride).toMatchObject({ authorizedByUserId: actor.userId, authorizerRole: actor.userRole, applied: true });
+    }
+  });
+  it("preserves a SQL issued calendar day as the ordinary date boundary without marking existing cases stale", async () => {
+    const policy = await datePolicy(); await lateProposal("original-issued", "legal");
+    await db.formal_proposals.update({ where: { proposal_doc_id: "formal-original-issued" }, data: { issued_date: new Date("2026-10-29T00:00:00Z") } });
+    expect((await api.getWinView("a", "original-issued", legal)).acceptanceDateMinimum).toBe("2026-10-29");
+    const input = { action: "accept" as const, expectedRevision: 0, expectedPolicyRevision: policy.revision, acceptedOn: "2026-10-28", evidence: "Aceptación", confirmation: { channel: "verbal" as const, confirmedBy: "Cliente", contact: "" } };
+    await expect(api.actOnWin("a", "original-issued", legal, input)).rejects.toMatchObject({ status: 422 });
+    const pending = await api.actOnWin("a", "original-issued", legal, { ...input, acceptedOn: "2026-10-29" });
+    expect(pending.case?.acceptanceDateOverride).toBeUndefined();
+    await db.formal_proposals.update({ where: { proposal_doc_id: "formal-original-issued" }, data: { issued_date: new Date("2026-11-01T00:00:00Z") } });
+    expect((await api.getWinView("a", "original-issued", legal)).state).toBe("evidence_pending");
+  });
+  it("preserves the administrative authorization when its seller adds written evidence for the same historical date", async () => {
+    const policy = await datePolicy(); await lateProposal("exception-pending", "legal");
+    const input = { action: "accept" as const, expectedRevision: 0, expectedPolicyRevision: policy.revision, acceptedOn: "2026-10-29", evidence: "Confirmó por teléfono", confirmation: { channel: "verbal" as const, confirmedBy: "Cliente", contact: "" } };
+    const first = await api.actOnWin("a", "exception-pending", seller, { ...input, closeDateOverrideReason: "Aceptación registrada con demora" });
+    const corrected = await api.actOnWin("a", "exception-pending", seller, { ...input, expectedRevision: 1, acceptedOn: "2026-10-30", closeDateOverrideReason: "Corrección documentada del día original" });
+    expect(corrected.case?.acceptanceDateOverride?.previousAcceptedOn).toBe("2026-10-29");
+    const completion = { ...input, expectedRevision: 2, acceptedOn: "2026-10-30", evidence: "Aceptación por escrito", confirmation: { ...input.confirmation, channel: "whatsapp" as const } };
+    await expect(api.actOnWin("a", "exception-pending", legal, { ...completion, acceptedOn: "2026-10-31" })).rejects.toMatchObject({ status: 422 });
+    await expect(api.actOnWin("a", "exception-pending", legal, { ...completion, expectedRevision: 1 })).rejects.toThrow("circuito cambió");
+    const closed = await api.actOnWin("a", "exception-pending", legal, completion);
+    expect(closed.state).toBe("consolidated"); expect(closed.case?.acceptedBy).toBe("legal");
+    expect(closed.case?.acceptanceDateOverride).toEqual(corrected.case?.acceptanceDateOverride);
+    expect(closed.case?.acceptanceDateOverride?.recordedAt).not.toBe(first.case?.acceptanceDateOverride?.recordedAt);
+  });
+
 });

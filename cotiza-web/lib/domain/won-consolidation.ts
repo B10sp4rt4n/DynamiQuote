@@ -42,6 +42,10 @@ export type WinRule = z.infer<typeof winRuleSchema>;
 export type WinPolicy = z.infer<typeof winPolicySchema>;
 export type WinActor = { userId: string; userRole: "owner" | "admin" | "user" | "superadmin"; isSuperAdmin: boolean };
 export type WinDecision = { decision: "approved" | "rejected" | "waived"; actorId: string; actorRole: string; evidence: string; recordedAt: string };
+export type AcceptanceDateOverride = {
+  applied: boolean; reason: string; previousAcceptedOn: string | null; commercialStartDay: string;
+  authorizedByUserId: string; authorizerRole: WinActor["userRole"]; recordedAt: string;
+};
 export type WinCase = {
   revision: number; policyRevision: number; rules: WinRule[]; fingerprint: string;
   acceptedOn: string; acceptedAt: string; acceptedBy: string; acceptanceEvidence: string;
@@ -49,6 +53,7 @@ export type WinCase = {
   procurementDraftsEnabled?: boolean;
   customerEvidenceRequired?: boolean;
   customerConfirmation?: CustomerConfirmation;
+  acceptanceDateOverride?: AcceptanceDateOverride;
 };
 export type WinPolicyVersion = WinPolicy & { revision: number };
 export type WinView = {
@@ -57,15 +62,20 @@ export type WinView = {
   document?: { proposalNumber: string | null; quoteId: string | null; quoteName?: string | null; quoteVersion?: number | null; customer: string | null; amount: number | null; currency: string | null };
   state: "not_accepted" | "pending" | "evidence_pending" | "blocked" | "stale" | "consolidated" | "legacy" | "cancelled";
   canRecordAcceptance: boolean; canConsolidate: boolean; canCancel: boolean;
+  canOverrideAcceptanceDate?: boolean; acceptanceDateMinimum?: string;
   requirements: Array<WinRule & { decision: WinDecision | null; canDecide: boolean; canWaive: boolean; waitingFor: string[] }>;
 };
 export const winActionSchema = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("accept"), expectedRevision: z.number().int().nonnegative(), expectedPolicyRevision: z.number().int().nonnegative(), acceptedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), evidence: z.string().trim().max(20000), confirmation: customerConfirmationSchema.optional() }).strict()
+  z.object({ action: z.literal("accept"), expectedRevision: z.number().int().nonnegative(), expectedPolicyRevision: z.number().int().nonnegative(), acceptedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), evidence: z.string().trim().max(20000), confirmation: customerConfirmationSchema.optional(),
+    closeDateOverrideReason: z.string().trim().min(10, "Describe el motivo de la excepción con al menos 10 caracteres").max(1000).optional() }).strict()
     .refine(value => value.confirmation || value.evidence.length >= 3, "Registra la confirmación del cliente"),
   z.object({ action: z.literal("decide"), expectedRevision: z.number().int().positive(), ruleId: z.string(), decision: z.enum(["approved", "rejected", "waived"]), evidence: z.string().trim().max(2000) }).strict(),
   z.object({ action: z.enum(["consolidate", "cancel"]), expectedRevision: z.number().int().positive() }).strict(),
 ]);
 export type WinAction = z.infer<typeof winActionSchema>;
+export function mayOverrideAcceptanceDate(actor: WinActor) {
+  return actor.userRole === "owner" || actor.userRole === "admin" || actor.userRole === "superadmin";
+}
 export function isSatisfied(decision?: WinDecision | null) { return decision?.decision === "approved" || decision?.decision === "waived"; }
 export function mayApprove(rule: WinRule, actor: WinActor, sellerId: string | null) {
   return (rule.allowSelfApproval || (sellerId !== null && sellerId !== actor.userId))

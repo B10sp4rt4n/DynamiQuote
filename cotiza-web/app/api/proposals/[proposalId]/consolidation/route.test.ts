@@ -34,3 +34,11 @@ it("passes validated file bytes with the authenticated actor, never a client att
   expect(m.act).toHaveBeenCalledWith("a", "p1", expect.objectContaining({ userId: "seller" }), data, expect.objectContaining({ filename: "aceptacion.pdf", mimeType: "application/pdf", bytes: expect.any(Uint8Array) }));
   expect((await POST(request({}, { ...data, confirmation: { ...data.confirmation, attachment: { id: "other-tenant" } } }), ctx)).status).toBe(422);
 });
+
+it("passes the date exception reason but derives its authorizer from the session", async () => {
+  m.tenant.mockResolvedValue({ id: "a", userId: "actual-admin", userRole: "admin", isSuperAdmin: false, authMode: "clerk" });
+  const data = { ...input, closeDateOverrideReason: "Registro tardío con correo original" };
+  expect((await POST(request({}, data), ctx)).status).toBe(200);
+  expect(m.act).toHaveBeenCalledWith("a", "p1", expect.objectContaining({ userId: "actual-admin", userRole: "admin", isSuperAdmin: false }), data);
+  expect((await POST(request({}, { ...data, acceptanceDateOverride: { authorizedByUserId: "forged" } }), ctx)).status).toBe(422);
+});
