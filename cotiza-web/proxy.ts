@@ -6,6 +6,7 @@ import { hasClerkCredentials } from "@/lib/auth/clerk";
 const DEV_CLERK_SESSION_COOKIE = "dev_clerk_client_session";
 
 const isProtectedRoute = createRouteMatcher([
+  "/portal(.*)",
   "/cotizaciones(.*)",
   "/propuestas(.*)",
   "/paquetes(.*)",
