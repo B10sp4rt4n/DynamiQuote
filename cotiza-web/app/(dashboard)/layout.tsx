@@ -18,6 +18,7 @@ import { getFiscalWorkspaceAccess } from "@/lib/suite/fiscal-workspace";
 import { isDigestorFiscalSandboxTenant } from "@/lib/integrations/digestor-routing";
 import { recordiaPilotVisible } from "@/lib/integrations/recordia/access";
 import { getWinPolicy } from "@/lib/db/won-consolidation";
+import { portalEnabled } from "@/lib/suite/portal-access";
 
 type DashboardLayoutProps = {
   children: React.ReactNode;
@@ -89,7 +90,7 @@ export default async function DashboardLayout({ children }: DashboardLayoutProps
             <TenantSwitcher key={`${tenant.id}:${tenant.userId}`} currentSlug={tenant.slug} currentName={tenant.name} options={tenantOptions} />
           </div> : null}
           <div className="col-span-2 min-w-0">
-            <DashboardNav canAdminister={canAdminister} fiscalEnabled={fiscalEnabled} crmWorkspaceEnabled={crmWorkspaceEnabled} recordiaEnabled={recordiaEnabled} procurementEnabled={winPolicy.procurementDraftsEnabled === true} />
+            <DashboardNav canAdminister={canAdminister} fiscalEnabled={fiscalEnabled} suitePortalEnabled={portalEnabled(tenant.id) && canAdminister} crmWorkspaceEnabled={crmWorkspaceEnabled} recordiaEnabled={recordiaEnabled} procurementEnabled={winPolicy.procurementDraftsEnabled === true} />
           </div>
         </div>
       </header>

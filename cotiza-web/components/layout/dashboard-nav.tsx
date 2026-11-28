@@ -12,11 +12,13 @@ type Props = {
   procurementEnabled?: boolean;
   fiscalEnabled?: boolean;
   canAdminister?: boolean;
+  suitePortalEnabled?: boolean;
 };
 
-export function DashboardNav({ crmWorkspaceEnabled = false, recordiaEnabled = false, procurementEnabled = false, fiscalEnabled = false, canAdminister = false }: Props) {
+export function DashboardNav({ crmWorkspaceEnabled = false, recordiaEnabled = false, procurementEnabled = false, fiscalEnabled = false, canAdminister = false, suitePortalEnabled = false }: Props) {
   const links: NavigationItem[] = [
     { href: "/inicio", label: "Inicio", area: "Inicio" },
+    ...(suitePortalEnabled ? [{ href: "/portal", label: "Portal de la suite", area: "Inicio" as const }] : []),
     { href: "/configuracion/clientes", label: "Clientes", area: "Comercial" },
     { href: "/pipeline", label: "Oportunidades", area: "Comercial" },
     { href: "/cotizaciones", label: "Cotizaciones", area: "Comercial" },
@@ -59,7 +61,7 @@ export function DashboardNav({ crmWorkspaceEnabled = false, recordiaEnabled = fa
             className={`${linkClass} ${area === name ? "bg-zinc-900 text-white" : "text-zinc-600 hover:bg-zinc-100"}`}>{name}</Link>;
         })}
       </nav>
-      {area !== "Inicio" ? <nav aria-label={`Vistas de ${area}`} className="flex flex-wrap gap-1 border-t border-zinc-200 pt-2">
+      {area !== "Inicio" || suitePortalEnabled ? <nav aria-label={`Vistas de ${area}`} className="flex flex-wrap gap-1 border-t border-zinc-200 pt-2">
         {links.filter(link => link.area === area).map(({ href, label }) => <Link key={href} href={href}
           onClick={() => setMobileOpen(false)} aria-current={active?.href === href ? "page" : undefined}
           className={`${linkClass} ${active?.href === href ? "bg-zinc-100 text-zinc-950" : "text-zinc-600 hover:bg-zinc-100"}`}>{label}</Link>)}
