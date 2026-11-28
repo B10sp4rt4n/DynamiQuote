@@ -4,6 +4,7 @@ import { PortalShell } from "@/components/suite/portal-shell";
 import { getPortalPrincipal } from "@/lib/suite/portal-access";
 import { readPortalData } from "@/lib/suite/portal-store";
 import { portalAreas, type PortalArea } from "@/lib/suite/portal-types";
+import { portalView, portalSelection } from "@/lib/suite/portal-visibility";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Portal | CDC Suite" };
@@ -26,7 +27,7 @@ export default async function PortalPage({ searchParams }: {
     : "La conexión de consulta del portal aún no está disponible."} />;
   const query = await searchParams;
   const area = typeof query.area === "string" && portalAreas.includes(query.area as PortalArea) ? query.area as PortalArea : "Inicio";
-  // A supplied unknown operation is never silently replaced with a different one.
-  const selectedId = typeof query.operacion === "string" ? query.operacion : result.data.operations[0]?.id ?? null;
-  return <PortalShell data={result.data} area={area} selectedId={selectedId} accountControl={<UserButton />} />;
+  const listView = portalView(query.vista);
+  const selectedId = portalSelection(result.data.operations, listView, query.operacion);
+  return <PortalShell data={result.data} area={area} selectedId={selectedId} listView={listView} accountControl={<UserButton />} />;
 }

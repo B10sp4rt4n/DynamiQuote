@@ -6,6 +6,7 @@ export type PortalOperation = {
   total: string; currency: string; purpose: string; method: string | null;
   commercialStatus: string; outcome: string | null;
   fiscalStatus: string; stage: string; cancelled: boolean;
+  fiscalAttention: "none" | "document" | "review";
   hasXml: boolean; cimaTotal: string | null; cimaCurrency: string | null;
   cimaStatus: string | null; statusCheckedAt: string | null;
   issues: string[]; events: { time: string; event: string; system: string }[];
