@@ -23,7 +23,7 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm --prefix cotiza-web run db:generate
       - run: ./cotiza-web/node_modules/.bin/tsc --noEmit --project cotiza-web/tsconfig.json
-      - run: npm --prefix cotiza-web test -- lib/suite/criteria.test.ts lib/suite/portal-access.test.ts lib/suite/portal-evidence.test.ts lib/db/win-policy-compatibility.test.ts 'app/(dashboard)/propuestas/page.test.tsx' --reporter=dot
+      - run: npm --prefix cotiza-web test -- lib/suite/criteria.test.ts lib/suite/portal-access.test.ts lib/suite/portal-evidence.test.ts lib/suite/portal-visibility.test.ts 'app/(suite)/portal/page.test.tsx' lib/db/win-policy-compatibility.test.ts 'app/(dashboard)/propuestas/page.test.tsx' --reporter=dot
       - run: npm install --prefix "$RUNNER_TEMP/portal-ui-tools" --no-save --no-package-lock --no-audit --no-fund esbuild@0.28.2 playwright@1.62.1
       - run: node "$RUNNER_TEMP/portal-ui-tools/node_modules/playwright/cli.js" install --with-deps chromium
       - run: |

@@ -101,11 +101,18 @@ export function reconcilePortalOperations(evidence: ReturnType<typeof validatePo
     const fiscal = reconcileFiscalObservations(c.digestor_cancellation_status, doc?.status, status?.status);
     if (fiscal.review)
       issues.push("Las observaciones fiscales difieren entre fuentes; revisar sus fechas.");
+    const fiscalActPending = [c.draft_status, c.digestor_cancellation_status].some(value =>
+      ["processing", "requested", "unknown"].includes(value?.trim().toLowerCase() ?? ""));
+    const missingStampedReference = c.draft_status.trim().toLowerCase() === "stamped" && !c.invoice_uuid;
+    const hasFiscalReference = Boolean(c.invoice_uuid || c.digestor_uuid || live.uuid || doc || status);
+    const fiscalAttention = (hasFiscalReference && issues.length) || fiscalActPending || missingStampedReference ? "review"
+      : c.invoice_uuid && !fiscal.cancelled ? "document" : "none";
     operations.push({ id: live.id, number: live.number ?? c.proposal_number, client: live.client ?? c.client,
       subject: live.subject ?? c.subject, opportunityId: live.opportunityId, draftId: c.draft_id,
       uuid: c.invoice_uuid, total: c.total, currency: c.currency, purpose: c.purpose, method: c.payment_method,
       commercialStatus: live.status, outcome: live.outcome,
       fiscalStatus: fiscal.cancelled ? fiscal.label : c.invoice_uuid ? "Timbrado en el corte" : "Borrador fiscal",
+      fiscalAttention,
       stage: doc?.hasXml ? "XML en CIMA" : status ? "Metadatos en CIMA" : c.invoice_uuid ? "CFDI en el corte" : "Borrador en Digestor",
       cancelled: fiscal.cancelled, hasXml: doc?.hasXml ?? false, cimaTotal: doc?.total ?? null,
       cimaCurrency: doc?.currency ?? null, cimaStatus: status?.status ?? doc?.status ?? null,

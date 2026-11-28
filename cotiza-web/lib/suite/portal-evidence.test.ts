@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { evidenceHash, reconcilePortalOperations, validatePortalEvidence, type CurrentPortalProposal } from "./portal-evidence";
+import { portalOperations } from "./portal-visibility";
 
 const id = "11111111-2222-4333-8444-555555555555";
 const uuid = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
@@ -8,7 +9,7 @@ function fixture() {
   const payload = { schema_version: "suite-trace/1", empresa_id: id,
     captured_at: "2026-11-28T00:00:00Z", source_scope: { cotiza_tenant_id: "tenant-a", digestor_company_id: "company-a", rfc: "TEST" },
     cases: [{ proposal_id: id, proposal_number: "PROP-TEST", client: "Cliente sintético", subject: "Prueba", opportunity_id: null,
-      draft_id: "draft-a", invoice_uuid: uuid, digestor_uuid: uuid, total: "116.00", currency: "MXN", purpose: "Prueba",
+      draft_id: "draft-a", invoice_uuid: uuid as string | null, digestor_uuid: uuid as string | null, total: "116.00", currency: "MXN", purpose: "Prueba",
       payment_method: "PPD", draft_status: "stamped", digestor_cancellation_status: null as string | null,
       cotiza_tenant_id: "tenant-a", digestor_company_id: "company-a", emitter_rfc: "TEST", events: [] }],
   };
@@ -71,6 +72,41 @@ describe("one operation across the suite", () => {
     const raw = fixture(); raw.documents[0].currency = "USD";
     const proposals = current(); proposals[0].draftId = "changed";
     expect(reconcilePortalOperations(validate(raw), proposals)[0].issues).toHaveLength(2);
+  });
+  it("archives the current discarded draft and preserves the historical cut", () => {
+    const raw = fixture(); raw.payload.cases[0].invoice_uuid = null; raw.payload.cases[0].digestor_uuid = null;
+    raw.payload.cases[0].draft_status = "ready_to_stamp"; raw.documents = [];
+    raw.payloadSha256 = evidenceHash(raw.payload);
+    const live = current(); live[0].uuid = null; live[0].outcome = "discarded"; live[0].subject = "Asunto actualizado";
+    const rows = reconcilePortalOperations(validate(raw), live);
+    expect(rows[0]).toMatchObject({ outcome: "discarded", subject: "Asunto actualizado", fiscalAttention: "none" });
+    expect(portalOperations(rows, "activas")).toEqual([]);
+    expect(portalOperations(rows, "historial")).toEqual(rows);
+    expect(raw.payload.cases[0].draft_status).toBe("ready_to_stamp");
+  });
+  it("does not hide a discarded proposal that still has a fiscal document", () => {
+    const live = current(); live[0].outcome = "discarded";
+    const rows = reconcilePortalOperations(validate(fixture()), live);
+    expect(rows[0].fiscalAttention).toBe("document");
+    expect(portalOperations(rows, "activas")).toHaveLength(1);
+    expect(rows[0]).not.toHaveProperty("paid");
+  });
+  it("does not turn a replaced unissued draft into an active fiscal obligation", () => {
+    const raw = fixture(); raw.payload.cases[0].invoice_uuid = null; raw.payload.cases[0].digestor_uuid = null;
+    raw.payload.cases[0].draft_status = "ready_to_stamp"; raw.documents = []; raw.payloadSha256 = evidenceHash(raw.payload);
+    const live = current(); live[0].uuid = null; live[0].draftId = "updated-draft"; live[0].outcome = "discarded";
+    const rows = reconcilePortalOperations(validate(raw), live);
+    expect(rows[0].issues).toHaveLength(1);
+    expect(rows[0].fiscalAttention).toBe("none");
+    expect(portalOperations(rows, "activas")).toEqual([]);
+  });
+  it.each(["processing", "unknown", "requested", "stamped"])("retains an unissued discarded draft with fiscal state %s for review", state => {
+    const raw = fixture(); raw.payload.cases[0].invoice_uuid = null; raw.payload.cases[0].digestor_uuid = null;
+    raw.payload.cases[0].draft_status = state; raw.documents = []; raw.payloadSha256 = evidenceHash(raw.payload);
+    const live = current(); live[0].uuid = null; live[0].outcome = "discarded";
+    const rows = reconcilePortalOperations(validate(raw), live);
+    expect(rows[0].fiscalAttention).toBe("review");
+    expect(portalOperations(rows, "activas")).toHaveLength(1);
   });
   const sharedCases = JSON.parse(readFileSync(new URL("../../../tests/fixtures/cdc_criteria_cases.json", import.meta.url), "utf8")).cases as {
     id: string; values: (string | null)[]; cancelled: boolean; review: boolean;

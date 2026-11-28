@@ -33,6 +33,18 @@ PUE/PPD does not imply paid, REP complete or bank reconciliation. Cancelled
 documents remain visible as historical evidence; no revenue aggregation is made.
 An unknown operation is rejected visibly, never replaced with another proposal.
 
+## Active operations and history
+
+`vista=activas` is the default. `vista=historial` shows discarded/lost proposals and observed cancellations; `vista=todas` retains the complete authorized pilot set. The list, selector, cards and issue count use the same filter. The selected view and exact proposal ID survive navigation and refresh.
+
+Cotiza's current `outcome=discarded` closes the commercial participation even if its internal workflow status is `draft` or `approved`. An unissued discarded/lost proposal moves to history. A changed draft ID without any UUID or in-progress fiscal act remains historical; that change alone does not prove a fiscal obligation.
+
+A linked fiscal document whose cancellation is not observed, a fiscal discrepancy involving document references, an uncertain/in-progress fiscal act, or a stamped state without a UUID keeps the operation available for fiscal review. These reasons are shown alongside the commercial closure. Observed cancellations without outstanding review move to history. This classification does not determine debt, bank payment, REP coverage or current SAT validity. Fiscal evidence still carries its original capture date.
+
+Discarding never deletes the cut, XML or relationships and never cancels a CFDI. The reader remains scoped to the same company and exact proposal/UUID references. When refresh moves an explicitly selected operation out of its list, the page explains the change and links to its exact historical record instead of silently selecting a different proposal.
+
+Acceptance uses synthetic records to cover discarded drafts, retained fiscal documents, pending acts, reopened proposals, empty lists, stale selections, view counts and context at desktop/mobile widths. Source accounts and business records are not changed by these tests.
+
 ## Deployment
 
 Preview-only, scoped to `feat/cdc-suite-foundation`, on the existing DynamiQuote
