@@ -31,7 +31,7 @@ createRoot(document.getElementById('root')).render(<PortalShell data={data} area
   loader: 'tsx', resolveDir: root }, bundle: true, jsx: 'automatic', tsconfig: root+'tsconfig.json',
   outfile: out+'/app.js', define: { 'process.env.NODE_ENV': '"production"' }, plugins: [{ name: 'next-fixtures', setup(b) {
     b.onResolve({ filter: /^next\/(link|navigation)$/ }, args => ({ path: args.path, namespace: 'fixture' }));
-    b.onLoad({ filter: /.*/, namespace: 'fixture' }, args => ({ loader: 'jsx', contents: args.path.endsWith('link')
+    b.onLoad({ filter: /.*/, namespace: 'fixture' }, args => ({ loader: 'jsx', resolveDir: root, contents: args.path.endsWith('link')
       ? 'import React from "react"; export default function Link({children,href,prefetch,...props}) {return <a href={href} {...props}>{children}</a>}'
       : 'export function useRouter(){return {push:href=>location.assign(href),refresh:()=>location.reload()}}' }));
   } }] });
