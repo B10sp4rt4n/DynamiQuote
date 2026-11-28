@@ -50,7 +50,7 @@ try {
     const page = await browser.newPage({ viewport: { width, height: 1000 }, timezoneId: 'America/Mexico_City', locale: 'es-MX', colorScheme });
     const errors = [], writes = [];
     page.on('pageerror', e=>errors.push(e.message));
-    let view, procurement, drop = false, purchaseDrop = false, approvalsResolved = false;
+    let view, procurement, drop = false, purchaseDrop = false, approvalsResolved = false, rejectDate = false;
     await page.route('**/*', async route => {
       const req = route.request(), url = new URL(req.url()); assert.equal(url.origin, origin);
       if (!url.pathname.startsWith('/api/')) return route.continue();
@@ -88,11 +88,13 @@ try {
       if (url.pathname === '/api/settings/win-policy') return route.fulfill({ json: { policy: {...body.policy,revision:1} } });
       assert.equal(url.pathname, '/api/proposals/synthetic-proposal/consolidation');
       if (body.action === 'accept') {
+        if(rejectDate){rejectDate=false;return route.fulfill({status:422,json:{error:'Revisa el día de aceptación'}});}
         assert.equal(body.confirmation.confirmedBy, 'Ana Cliente'); assert.equal(body.expectedRevision, view.case?.revision ?? 0);
         if(uploaded)assert.equal(body.confirmation.emailSourceHash,emailPreview.email.sha256);
         const pending = body.confirmation.channel === 'verbal';
         view = {...view, state:pending?'evidence_pending':'consolidated', canRecordAcceptance:pending, canCancel:pending,
           case:{revision:(view.case?.revision??0)+1,policyRevision:view.policy.revision,rules:[],fingerprint:'synthetic',
+            ...(body.closeDateOverrideReason?{acceptanceDateOverride:{applied:true,reason:body.closeDateOverrideReason,previousAcceptedOn:null,commercialStartDay:view.acceptanceDateMinimum,authorizedByUserId:'seller',authorizerRole:'owner',recordedAt:'2026-11-28T18:00:00Z'}}:{}),
             acceptedOn:body.acceptedOn,acceptedAt:'2026-11-27T18:00:00Z',acceptedBy:'seller',acceptanceEvidence:body.evidence,
             customerEvidenceRequired:true, customerConfirmation:{channel:body.confirmation.channel,confirmedBy:body.confirmation.confirmedBy,contact:body.confirmation.contact,...(uploaded?{email:emailPreview.email,attachment:{id:'00000000-0000-4000-8000-000000000001',filename:uploaded.name,mimeType:'message/rfc822',sha256:emailPreview.email.sha256}}:{})},
             decisions:{},consolidatedAt:pending?null:'2026-11-27T18:00:00Z',cancelledAt:null}};
@@ -191,7 +193,31 @@ try {
     assert.equal(await page.getByLabel('Observaciones para Compras · REQ-2026-0001').isDisabled(),true);await capture('purchase-review-required');
     procurement={...procurement,tenantId:'synthetic-b'};await page.getByRole('button',{name:'Recuperar estado de la requisición'}).click();await page.getByRole('alert').filter({hasText:'empresa o propuesta activa cambió'}).waitFor();
     assert.equal(await page.getByRole('heading',{name:/REQ-2026-0001/}).count(),0);
-    assert.equal(writes.length,10);assert.deepEqual(errors,[]);results.push({width,colorScheme,contrast,errors,mutations:writes.length});await browser.close();browser=null;
+    assert.equal(writes.length,10);
+    view={...unaccepted(),canOverrideAcceptanceDate:true,acceptanceDateMinimum:'2026-11-10',people:{seller:'Administrador sintético'}};
+    await page.evaluate(()=>window.showWin());
+    const dateField=page.getByLabel('Fecha de aceptación del cliente');
+    await dateField.waitFor();assert.equal(await dateField.getAttribute('min'),'2026-11-10');
+    const dateCeiling=await dateField.getAttribute('max');
+    await page.getByLabel('Archivo de respaldo del cliente').setInputFiles({name:'confirmacion.eml',mimeType:'message/rfc822',buffer:emailSource});
+    await page.getByText('Datos leídos del correo adjunto',{exact:true}).waitFor();
+    await page.getByLabel('Permitir aceptación anterior al alta (caso especial)').check();
+    assert.equal(await dateField.getAttribute('min'),null);assert.equal(await dateField.getAttribute('max'),dateCeiling);
+    await dateField.fill('2026-10-29');
+    await page.getByLabel('Motivo de la excepción de fecha').fill('corto');
+    assert.equal(await page.getByRole('button',{name:'Registrar aceptación del cliente',exact:true}).isDisabled(),true);
+    await page.getByLabel('Motivo de la excepción de fecha').fill('Registro tardío con correo original');
+    rejectDate=true;await page.getByRole('button',{name:'Registrar aceptación del cliente',exact:true}).click();
+    await page.getByRole('alert').filter({hasText:'Revisa el día de aceptación'}).waitFor();
+    assert.equal(await dateField.isEnabled(),true);assert.equal(await dateField.inputValue(),'2026-10-29');
+    await page.getByText('Archivo seleccionado: confirmacion.eml',{exact:true}).waitFor();await capture('exceptional-date-editable');
+    await page.getByRole('button',{name:'Registrar aceptación del cliente',exact:true}).click();
+    await page.getByRole('status').filter({hasText:'Ganada consolidada'}).waitFor();
+    await page.getByText(/Excepción de fecha autorizada por Administrador sintético/).waitFor();
+    assert.equal(writes.at(-1).acceptedOn,'2026-10-29');assert.equal(writes.at(-1).closeDateOverrideReason,'Registro tardío con correo original');
+    assert.equal(writes.at(-1).confirmation.emailSourceHash,emailPreview.email.sha256);
+    await page.getByRole('link',{name:'Descargar respaldo: confirmacion.eml'}).waitFor();await capture('exceptional-date-audit');
+    assert.equal(writes.length,12);assert.deepEqual(errors,[]);results.push({width,colorScheme,contrast,errors,mutations:writes.length});await browser.close();browser=null;
   }
   await writeFile(path.join(artifacts,'results.json'),JSON.stringify({synthetic:true,results},null,2));console.log(JSON.stringify({ok:true,results}));
 } finally {await browser?.close();await new Promise(resolve=>server.close(resolve));}

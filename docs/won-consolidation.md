@@ -60,7 +60,8 @@ Las rutas nuevas requieren sesión Clerk. Mutaciones verifican origen y empresa
 capturada en la pantalla. Revisión optimista y bloqueos serializan política,
 decisiones y cierre. El endpoint anterior no puede marcar ganada cuando una
 política o circuito abierto exige consolidación. Los cambios y su auditoría se
-confirman en la misma transacción. Un error de respuesta obliga a recargar antes
+confirman en la misma transacción. Una respuesta de validación 422 conserva el formulario editable y su archivo para
+corregir los datos. Una respuesta incierta o un conflicto obliga a recargar antes
 de otra mutación; no se reenvía automáticamente.
 
 La consolidación notifica dentro de Cotiza y, cuando está habilitado por empresa,
@@ -255,3 +256,23 @@ Las pruebas usan correos sintéticos: encabezados codificados, texto, HTML,
 quoted-printable, límites de cita, reenvíos, fechas ambiguas, lectura tardía,
 campos automáticos, cambio de archivo y rechazo de un hash diferente. PostgreSQL
 comprueba la persistencia de la fuente, correcciones manuales y copia a Compras.
+
+### Aceptación anterior al alta comercial
+
+El formulario ofrece «Permitir aceptación anterior al alta (caso especial)» a
+owner, admin y superadmin activos. Debe marcarse explícitamente y registrar un
+motivo de 10 a 1000 caracteres; el servidor vuelve a comprobar rol y empresa.
+La excepción permite días anteriores al alta, nunca fechas futuras ni inexistentes.
+La fecha habitual parte del primer registro comercial disponible (oportunidad,
+propuesta o emisión formal); una emisión SQL DATE conserva su día calendario.
+
+El snapshot y la auditoría guardan `acceptanceDateOverride`: motivo, fecha anterior
+si existía, límite habitual, usuario/rol y hora real de autorización. `acceptedOn`
+es el día comercial; `acceptedAt` sigue siendo la hora real del servidor y
+`customerConfirmation.email.sentAt` conserva el envío original del correo.
+No se requieren migraciones ni cambios en los permisos de ninguna cuenta.
+
+Al completar un respaldo verbal pendiente, el vendedor puede conservar exactamente
+el día que ya autorizó el administrador: mantiene su motivo, autor y hora originales.
+Moverlo a otro día anterior requiere una nueva autorización administrativa. Retirar
+el circuito o modificar su documento también exige una nueva excepción si aplica.

@@ -98,3 +98,44 @@ it("ignores a late email preview after the medium changes", async () => {
   expect(field("¿Quién").value).toBe("Nombre capturado"); expect(field("Medio").value).toBe("whatsapp");
   expect(container.textContent).not.toContain("Datos leídos del correo adjunto");
 });
+
+it("offers explicit date exceptions only with server permission, requires a reason and retains the future-date ceiling", async () => {
+  await render(); expect(container.querySelector('input[type="checkbox"]')).toBeNull();
+  m.fetch.mockResolvedValueOnce(response({ ...view(), canOverrideAcceptanceDate: true, acceptanceDateMinimum: "2026-11-10" }));
+  await act(async () => [...container.querySelectorAll("button")].find(el => el.textContent === "Recargar autorizaciones")!.click());
+  const date = field("Fecha") as HTMLInputElement;
+  const ceiling = date.max; expect(date.min).toBe("2026-11-10");
+  await act(async () => container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+  expect(date.min).toBe(""); expect(date.max).toBe(ceiling);
+  await fill(field("¿Quién"), "Ana Cliente"); await fill(field("Pega"), "Aceptamos la propuesta");
+  await fill(field("Fecha"), "2026-10-29"); await fill(field("Motivo"), "corto");
+  const calls = m.fetch.mock.calls.length; await submit(); expect(m.fetch).toHaveBeenCalledTimes(calls);
+  expect(container.querySelector<HTMLButtonElement>("form button:not([type])")!.disabled).toBe(true);
+  await fill(field("Motivo"), "Aceptación previa al registro comercial");
+  await act(async () => container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+  expect(date.min).toBe("2026-11-10"); expect(date.max).toBe(ceiling);
+});
+it("keeps the email and editable exception after a rejected date, then sends the corrected date with its source hash", async () => {
+  m.fetch.mockResolvedValueOnce(response({ ...view(), canOverrideAcceptanceDate: true, acceptanceDateMinimum: "2026-11-10" }));
+  await render(); m.fetch.mockResolvedValueOnce(response({ tenantId: "tenant-a", proposalId: "proposal-1", ...preview() })); await attachEmail();
+  await fill(field("Fecha"), "2026-10-29");
+  m.fetch.mockResolvedValueOnce({ ...response({ error: "La fecha requiere excepción" }, false), status: 422 }); await submit();
+  expect(field("Fecha").disabled).toBe(false); expect(container.textContent).toContain("Archivo seleccionado: confirmacion.eml");
+  expect(field("Pega").value).toContain("PROP-1 por 100 USD");
+  await act(async () => container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+  await fill(field("Motivo"), "Registro tardío con correo original");
+  m.fetch.mockResolvedValueOnce(response({ ...view(), state: "consolidated", canRecordAcceptance: false })); await submit();
+  const body = m.fetch.mock.calls[3][1].body as FormData;
+  expect((body.get("file") as File).name).toBe("confirmacion.eml");
+  expect(JSON.parse(body.get("data") as string)).toMatchObject({ acceptedOn: "2026-10-29", closeDateOverrideReason: "Registro tardío con correo original", confirmation: { emailSourceHash: "a".repeat(64) } });
+});
+it("lets the seller complete the same previously authorized date and displays its original authorizer", async () => {
+  const accepted = { revision: 1, policyRevision: 3, rules: [], fingerprint: "synthetic", acceptedOn: "2026-10-29", acceptedAt: "2026-11-28T16:00:00Z", acceptedBy: "admin",
+    acceptanceEvidence: "Confirmó por teléfono", decisions: {}, consolidatedAt: null, cancelledAt: null, customerEvidenceRequired: true,
+    customerConfirmation: { channel: "verbal" as const, confirmedBy: "Ana Cliente", contact: "" },
+    acceptanceDateOverride: { applied: true, reason: "Registro tardío con evidencia original", previousAcceptedOn: null, commercialStartDay: "2026-11-10", authorizedByUserId: "admin", authorizerRole: "admin" as const, recordedAt: "2026-11-28T16:00:00Z" } };
+  m.fetch.mockResolvedValueOnce(response({ ...view(), state: "evidence_pending", case: accepted, canOverrideAcceptanceDate: false, acceptanceDateMinimum: "2026-11-10", people: { admin: "Administradora" } }));
+  await render(); expect(container.textContent).toContain("Excepción de fecha autorizada por Administradora");
+  expect((field("Fecha") as HTMLInputElement).min).toBe(""); expect(container.querySelector('input[type="checkbox"]')).toBeNull();
+  await fill(field("Fecha"), "2026-10-30"); expect((field("Fecha") as HTMLInputElement).min).toBe("2026-11-10");
+});
