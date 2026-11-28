@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { PortalOperation } from "./portal-types";
+import { reconcileFiscalObservations } from "./criteria";
 
 const nullableText = z.string().nullable();
 const money = z.string().regex(/^-?\d+(\.\d{1,6})?$/);
@@ -73,8 +74,6 @@ export type CurrentPortalProposal = {
   draftId: string | null; uuid: string | null; subject: string | null;
   number: string | null; client: string | null; opportunityId: string | null;
 };
-const cancelled = (value: string | null | undefined) =>
-  ["cancelado", "cancelada", "cancelled", "canceled"].includes(value?.toLowerCase() ?? "");
 function micros(value: string) {
   const [whole, decimals = ""] = value.replace("-", "").split(".");
   return BigInt(value.startsWith("-") ? -1 : 1) * BigInt(whole + decimals.padEnd(6, "0"));
@@ -99,16 +98,16 @@ export function reconcilePortalOperations(evidence: ReturnType<typeof validatePo
     if (doc && doc.currency !== c.currency) issues.push("La moneda de CIMA no coincide con el corte fiscal.");
     if (doc && (micros(doc.total) - micros(c.total) > BigInt(10000) || micros(c.total) - micros(doc.total) > BigInt(10000)))
       issues.push("El total de CIMA difiere del corte fiscal.");
-    const isCancelled = cancelled(c.digestor_cancellation_status) || cancelled(doc?.status) || cancelled(status?.status);
-    if (status && cancelled(status.status) !== cancelled(c.digestor_cancellation_status))
-      issues.push("El estado observado en CIMA difiere del corte de Digestor; revisar sus fechas.");
+    const fiscal = reconcileFiscalObservations(c.digestor_cancellation_status, doc?.status, status?.status);
+    if (fiscal.review)
+      issues.push("Las observaciones fiscales difieren entre fuentes; revisar sus fechas.");
     operations.push({ id: live.id, number: live.number ?? c.proposal_number, client: live.client ?? c.client,
       subject: live.subject ?? c.subject, opportunityId: live.opportunityId, draftId: c.draft_id,
       uuid: c.invoice_uuid, total: c.total, currency: c.currency, purpose: c.purpose, method: c.payment_method,
       commercialStatus: live.status, outcome: live.outcome,
-      fiscalStatus: isCancelled ? "Cancelación observada" : c.invoice_uuid ? "Timbrado en el corte" : "Borrador fiscal",
+      fiscalStatus: fiscal.cancelled ? fiscal.label : c.invoice_uuid ? "Timbrado en el corte" : "Borrador fiscal",
       stage: doc?.hasXml ? "XML en CIMA" : status ? "Metadatos en CIMA" : c.invoice_uuid ? "CFDI en el corte" : "Borrador en Digestor",
-      cancelled: isCancelled, hasXml: doc?.hasXml ?? false, cimaTotal: doc?.total ?? null,
+      cancelled: fiscal.cancelled, hasXml: doc?.hasXml ?? false, cimaTotal: doc?.total ?? null,
       cimaCurrency: doc?.currency ?? null, cimaStatus: status?.status ?? doc?.status ?? null,
       statusCheckedAt: status?.checkedAt ?? null, issues, events: c.events,
     });

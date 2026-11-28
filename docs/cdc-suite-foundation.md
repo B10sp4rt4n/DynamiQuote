@@ -74,3 +74,7 @@ La revisión de producción deberá comprobar un administrador y un usuario ordi
 El menú inicialmente reutilizaba la comprobación de conexión operativa de Digestor. Sus credenciales sólo están asignadas a producción, por lo que Fiscal desaparecía en la vista previa aunque la empresa ya operara el módulo.
 
 La visibilidad del espacio se separa de la capacidad operativa. Una asignación explícita CDC_FISCAL_PREVIEW_TENANT_ID, limitada a la rama de vista previa y al entorno VERCEL_ENV=preview, permite consultar las propuestas de la empresa activa mediante el lector y los permisos existentes. No habilita las APIs fiscales ni copia credenciales de producción. La página identifica el modo de consulta y omite la configuración operativa.
+
+## Criterios comunes
+
+La homologación semántica y su cobertura se definen en [CDC: criterios comunes v1](cdc-common-criteria.md). El contrato `cdc-criteria/1` agrega lectura fiscal común a la base visual. Empresa, permisos, importes, referencias e historia tienen criterios de aceptación explícitos y una matriz de implementación.

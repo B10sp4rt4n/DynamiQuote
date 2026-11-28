@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
 import { evidenceHash, reconcilePortalOperations, validatePortalEvidence, type CurrentPortalProposal } from "./portal-evidence";
 
 const id = "11111111-2222-4333-8444-555555555555";
@@ -8,7 +9,7 @@ function fixture() {
     captured_at: "2026-11-28T00:00:00Z", source_scope: { cotiza_tenant_id: "tenant-a", digestor_company_id: "company-a", rfc: "TEST" },
     cases: [{ proposal_id: id, proposal_number: "PROP-TEST", client: "Cliente sintético", subject: "Prueba", opportunity_id: null,
       draft_id: "draft-a", invoice_uuid: uuid, digestor_uuid: uuid, total: "116.00", currency: "MXN", purpose: "Prueba",
-      payment_method: "PPD", draft_status: "stamped", digestor_cancellation_status: null,
+      payment_method: "PPD", draft_status: "stamped", digestor_cancellation_status: null as string | null,
       cotiza_tenant_id: "tenant-a", digestor_company_id: "company-a", emitter_rfc: "TEST", events: [] }],
   };
   return { state: "ready", empresaId: id, rfc: "TEST", payload, payloadSha256: evidenceHash(payload),
@@ -64,12 +65,28 @@ describe("one operation across the suite", () => {
     const raw = fixture(); raw.documents = []; raw.observations = [{ uuid, status: "cancelado", checkedAt: raw.readAt, source: "test" }];
     const [o] = reconcilePortalOperations(validate(raw), current());
     expect(o).toMatchObject({ cancelled: true, hasXml: false, stage: "Metadatos en CIMA" });
-    expect(o.issues.join(" ")).toContain("difiere");
+    expect(o.issues).toEqual([]);
   });
   it("flags stale Cotiza references and differing currencies separately", () => {
     const raw = fixture(); raw.documents[0].currency = "USD";
     const proposals = current(); proposals[0].draftId = "changed";
     expect(reconcilePortalOperations(validate(raw), proposals)[0].issues).toHaveLength(2);
+  });
+  const sharedCases = JSON.parse(readFileSync(new URL("../../../tests/fixtures/cdc_criteria_cases.json", import.meta.url), "utf8")).cases as {
+    id: string; values: (string | null)[]; cancelled: boolean; review: boolean;
+  }[];
+  it.each(sharedCases)("applies shared criteria in the portal: $id", test => {
+    const raw = fixture();
+    const [digestor, document, metadata] = test.values;
+    raw.payload.cases[0].digestor_cancellation_status = digestor;
+    if (document === null) raw.documents = [];
+    else raw.documents[0].status = document;
+    raw.observations = metadata === null ? [] : [{ uuid, status: metadata, checkedAt: raw.readAt, source: "synthetic" }];
+    raw.payloadSha256 = evidenceHash(raw.payload);
+    const [operation] = reconcilePortalOperations(validate(raw), current());
+    expect(operation.cancelled).toBe(test.cancelled);
+    expect(operation.issues.some(issue => issue.includes("observaciones fiscales"))).toBe(test.review);
+    expect(operation).not.toHaveProperty("paid");
   });
   it("compares decimal totals with one-cent tolerance without floating-point drift", () => {
     const raw = fixture(); raw.documents[0].total = "116.01";
