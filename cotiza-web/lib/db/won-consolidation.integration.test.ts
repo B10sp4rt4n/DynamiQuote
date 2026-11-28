@@ -325,6 +325,7 @@ suite("consolidation with actual PostgreSQL transactions", () => {
     expect((await api.getWinView("a", "exception-user", legal)).canOverrideAcceptanceDate).toBe(false);
     await expect(api.actOnWin("a", "exception-user", { ...legal, userRole: "owner", isSuperAdmin: true }, input)).rejects.toMatchObject({ status: 403 });
     await expect(api.actOnWin("a", "exception-user", { userId: "intruder", userRole: "superadmin", isSuperAdmin: true }, input)).rejects.toMatchObject({ status: 403 });
+    await db.app_users.update({ where: { user_id: "finance" }, data: { active: false } });
     await expect(api.actOnWin("a", "exception-user", financial, input)).rejects.toMatchObject({ status: 403 });
     await db.app_users.update({ where: { user_id: "finance" }, data: { active: true } });
     await db.app_users.create({ data: { user_id: "date-super", alias: "date-super", first_name: "Super", last_name: "Synthetic", role: "superadmin", tenant_id: "a", password_hash: "unused", created_at: new Date(), active: true } });
