@@ -173,3 +173,18 @@ export function assertSubscriptionPilot(t: RecurringTerms): void {
     if (t.endsOn !== boundary(t, 1)) throw new RecurringError("El acuerdo anual debe cubrir un solo periodo de doce meses; confirma su fin exclusivo.", 422);
   }
 }
+
+/** Pausing controls planning only; it never suspends or extends contracted coverage. */
+export function resumeGenerationFloor(t: RecurringTerms, resumeOn: string, today = todayInZone(t.timezone)): string {
+  if (subscriptionMode(t) === "annual") {
+    if (!t.startsOn || !t.endsOn || resumeOn !== today || today < t.startsOn || today >= t.endsOn) {
+      throw new RecurringError("Reanuda el anual con la fecha de hoy dentro de su vigencia; la cobertura y su fin permanecen iguales");
+    }
+    // The annual coverage is indivisible. Replanning can only recover its original unique period.
+    return t.startsOn;
+  }
+  if (resumeOn < today || !isBoundary(t, resumeOn) || (t.endsOn && resumeOn >= t.endsOn)) {
+    throw new RecurringError("Reanuda desde un límite actual o futuro de periodo dentro de la vigencia");
+  }
+  return resumeOn;
+}

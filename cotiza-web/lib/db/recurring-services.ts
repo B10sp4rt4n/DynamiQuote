@@ -4,7 +4,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { RECURRING_CAPABILITY, RECURRING_TENANT_ID, RECURRING_TENANT_SLUG,
   RecurringError, assertSubscriptionPilot, assertActivatable, isBoundary, missingTerms, planPeriods,
-  recurringActionSchema, reviewRecurringRenewal, todayInZone, type RecurringAction, type RecurringStatus,
+  recurringActionSchema, resumeGenerationFloor, reviewRecurringRenewal, todayInZone, type RecurringAction, type RecurringStatus,
   type RecurringTerms, type RecurringView, type RecurringWorkspace } from "@/lib/domain/recurring-services";
 
 export type RecurringActor = { tenantId: string; actorId: string };
@@ -103,6 +103,13 @@ export async function actOnRecurring(actor: RecurringActor, input: RecurringActi
       const hash=createHash('sha256').update(JSON.stringify(action.terms)).digest('hex');
       const prior=await tx.$queryRaw<(Row&{request_hash:string})[]>`SELECT * FROM recurring_agreements WHERE tenant_id=${actor.tenantId} AND request_id=${action.requestId}::uuid`;
       if(prior[0]) {if(prior[0].request_hash!==hash) throw new RecurringError("La clave de alta ya corresponde a otro contenido");return view(tx,actor.tenantId,prior[0]);}
+      if(action.terms.clientId) {
+        // Different request keys must not silently duplicate the same imported terms.
+        await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`recurring-content:${actor.tenantId}:${hash}`},0))::text`;
+        const duplicate=await tx.$queryRaw<{agreement_number:string}[]>`SELECT agreement_number FROM recurring_agreements
+          WHERE tenant_id=${actor.tenantId} AND request_hash=${hash} LIMIT 1`;
+        if(duplicate[0]) throw new RecurringError(`Ya existe un acuerdo con estas condiciones: ${duplicate[0].agreement_number}. Revisa el acuerdo original antes de otra alta`);
+      }
       await checkClient(tx,actor.tenantId,action.terms.clientId);
       const sequence=await tx.$queryRaw<{next_number:bigint}[]>`INSERT INTO recurring_counters(tenant_id,next_number)
         VALUES(${actor.tenantId},1) ON CONFLICT(tenant_id) DO UPDATE SET next_number=recurring_counters.next_number+1 RETURNING next_number`;
@@ -156,9 +163,10 @@ export async function actOnRecurring(actor: RecurringActor, input: RecurringActi
       if(action.action==='pause') {if(row.status!=='active') throw new RecurringError("Sólo se pausa un acuerdo activo");row.status='paused';}
       if(action.action==='resume') {
         assertSubscriptionPilot(row.terms);
-        if(row.status!=='paused' || action.resumeOn<todayInZone(row.terms.timezone) || !isBoundary(row.terms,action.resumeOn) || (row.terms.endsOn && action.resumeOn>=row.terms.endsOn)) throw new RecurringError("Reanuda un acuerdo pausado desde un límite actual o futuro de periodo");
-        if(row.generation_floor && action.resumeOn<dateString(row.generation_floor)) throw new RecurringError("La reanudación no puede retroceder");
-        row.status='active';row.generation_floor=new Date(`${action.resumeOn}T00:00:00Z`);
+        if(row.status!=='paused') throw new RecurringError("Sólo se reanuda un acuerdo pausado");
+        const floor=resumeGenerationFloor(row.terms,action.resumeOn);
+        if(row.generation_floor && floor<dateString(row.generation_floor)) throw new RecurringError("La reanudación no puede retroceder");
+        row.status='active';row.generation_floor=new Date(`${floor}T00:00:00Z`);
       }
       if(action.action==='end') row.status='ended';
     }
@@ -167,7 +175,7 @@ export async function actOnRecurring(actor: RecurringActor, input: RecurringActi
       status=${row.status},terms=${JSON.stringify(row.terms)}::jsonb,client_id=${row.terms.clientId},generation_floor=${row.generation_floor},updated_at=now()
       WHERE tenant_id=${actor.tenantId} AND agreement_id=${row.agreement_id}::uuid AND revision=${oldRevision} RETURNING *`;
     if(!saved[0]) throw new RecurringError("El acuerdo cambió. Recarga");
-    await event(tx,actor,row.agreement_id,`agreement.${action.action}`,{revision:row.revision,termsRevision:row.terms_revision,...('evidence' in action?{evidence:action.evidence}:{})});
+    await event(tx,actor,row.agreement_id,`agreement.${action.action}`,{revision:row.revision,termsRevision:row.terms_revision,...('evidence' in action?{evidence:action.evidence}:{}),...(action.action==='resume'?{resumeOn:action.resumeOn,planningOnly:true}:{})});
     return view(tx,actor.tenantId,saved[0]);
   });
 }

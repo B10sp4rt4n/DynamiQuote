@@ -110,6 +110,20 @@ function makeRequest(userId: string, query?: string): Request {
 
 const ctx = (userId: string) => ({ params: Promise.resolve({ userId }) });
 
+describe("alcance de reenvío de acceso", () => {
+  it.each([undefined, "scope=global"])("aplica el alcance explícito de la solicitud %s", async query => {
+    setupValidDefaults();
+    dbFindFirstMock.mockResolvedValue(null);
+    const res = await POST(makeRequest("user_target", query), ctx("user_target"));
+    expect(res.status).toBe(404);
+    expect(dbFindFirstMock).toHaveBeenCalledWith(expect.objectContaining({
+      where: { user_id: "user_target", ...(query ? {} : { tenant_id: "tenant-1" }) },
+    }));
+    expect(clerkCreateSignInTokenMock).not.toHaveBeenCalled();
+    expect(clerkCreateInvitationMock).not.toHaveBeenCalled();
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Setup por defecto — reutilizable en todos los tests.
 // ---------------------------------------------------------------------------

@@ -33,15 +33,16 @@ try {
  for(const width of [1360,390]) {
   browser=await chromium.launch({headless:true,...(process.env.CHROMIUM_EXECUTABLE?{executablePath:process.env.CHROMIUM_EXECUTABLE}:{}),args:['--no-sandbox','--disable-dev-shm-usage',...(process.env.RECURRING_CHROMIUM_SINGLE_PROCESS?['--single-process','--no-zygote','--no-process-singleton']:[])]});
   const page=await browser.newPage({viewport:{width,height:1000},timezoneId:'America/Mexico_City'}),errors=[],writes=[];
-  page.on('pageerror',error=>errors.push(error.message));let agreement=null,drop=false;
+  await page.clock.setFixedTime(new Date('2030-06-15T18:00:00Z'));
+  page.on('pageerror',error=>errors.push(error.message));let agreement=null,drop=false,sequence=0;
   await page.route('**/*',async route=>{
    const req=route.request(),url=new URL(req.url());assert.equal(url.origin,origin);
    if(!url.pathname.startsWith('/api/'))return route.continue();
    assert.equal(req.headers()['x-tenant-context'],'synthetic-tenant');
    if(req.method()==='GET')return route.fulfill({json:url.pathname.endsWith('/api/recurring-services')&&!url.searchParams.has('requestId')?{agreements:agreement?[agreement]:[],clients:[{id:'synthetic-client',name:'Cliente sintético'}],hasMore:false,clientsTruncated:false}:{agreement}});
    assert.equal(url.pathname,'/api/recurring-services');const body=req.postDataJSON();writes.push(body);
-   if(body.action==='create')agreement={id:'11111111-1111-4111-8111-111111111111',number:'SR-0000000001',revision:1,status:'draft',terms:body.terms,missing:[],periods:[],createdAt:'2030-01-01T00:00:00Z',updatedAt:'2030-01-01T00:00:00Z'};
-   else if(body.action==='generate')agreement.periods=[{start:'2030-01-31',end:'2030-02-28',prepareOn:'2030-01-31',dueOn:'2030-02-10',termsRevision:1,state:'planned'}];
+   if(body.action==='create')agreement={id:++sequence===1?'11111111-1111-4111-8111-111111111111':'22222222-2222-4222-8222-222222222222',number:'SR-'+String(sequence).padStart(10,'0'),revision:1,status:'draft',terms:body.terms,missing:[],periods:[],createdAt:'2030-01-01T00:00:00Z',updatedAt:'2030-01-01T00:00:00Z'};
+   else if(body.action==='generate')agreement.periods=agreement.terms.cadence==='annual'?[{start:'2030-01-01',end:'2031-01-01',prepareOn:'2030-01-01',dueOn:'2030-01-11',termsRevision:1,state:'planned'}]:[{start:'2030-01-31',end:'2030-02-28',prepareOn:'2030-01-31',dueOn:'2030-02-10',termsRevision:1,state:'planned'}];
    else {assert.equal(body.expectedRevision,agreement.revision);agreement.revision++;agreement.status={activate:'active',pause:'paused',resume:'active',end:'ended'}[body.action];}
    agreement.renewalReview={state:agreement.status==='draft'?'draft':agreement.status==='ended'?'ended':'t30',asOf:'2031-01-01',timezone:'America/Mexico_City',endsOn:'2031-01-31',lastCoveredOn:'2031-01-30',daysToEnd:30,noticeOn:'2031-01-01',noticeDue:true,autoRenew:false};
    if(drop){drop=false;return route.abort('failed');}return route.fulfill({json:{agreement}});
@@ -62,7 +63,22 @@ try {
   await page.getByRole('button',{name:'Consultar resultado antes de continuar',exact:true}).click();await page.getByRole('heading',{name:'SR-0000000001 · Pausado',exact:true}).waitFor();assert.equal(await page.getByRole('button',{name:'Registrar periodos',exact:true}).isDisabled(),true);
   await page.getByLabel('Motivo y evidencia de esta decisión',{exact:true}).fill('Reanudación acordada');await page.getByLabel('Inicio de periodo o reanudación',{exact:true}).fill('2030-03-31');await page.getByRole('button',{name:'Reanudar desde fecha seleccionada',exact:true}).click();await page.getByRole('heading',{name:'SR-0000000001 · Activo',exact:true}).waitFor();await capture('resumed');
   agreement.renewalReview={...agreement.renewalReview,state:'expired',asOf:'2031-02-01',daysToEnd:-1};await page.reload();await page.getByText('Vigencia contractual cumplida · revisar continuidad',{exact:true}).waitFor();await capture('expired');
-  assert.deepEqual(errors,[]);assert.equal(writes.length,5);results.push({width,errors,mutations:writes.length});await browser.close();browser=null;
+  assert.equal(writes.length,5);
+  await page.getByRole('button',{name:'Nuevo acuerdo',exact:true}).click();
+  await page.getByLabel('Nombre del servicio',{exact:true}).fill('Anual sintético');await page.getByLabel('Cliente',{exact:true}).selectOption('synthetic-client');
+  await page.getByLabel('Modalidad',{exact:true}).selectOption('annual');await page.getByLabel('Renovación pactada',{exact:true}).selectOption('false');
+  await page.getByLabel('Inicio del contrato',{exact:true}).fill('2030-01-01');await page.getByLabel('Fin exclusivo (primer día fuera del contrato)',{exact:true}).fill('2031-01-01');await page.getByLabel('Condiciones vigentes desde',{exact:true}).fill('2030-01-01');await page.getByLabel('Preaviso en días',{exact:true}).fill('30');
+  await page.getByLabel('Momento del cobro',{exact:true}).selectOption('advance');await page.getByLabel('Día ancla',{exact:true}).fill('1');await page.getByLabel('Días de pago desde preparación',{exact:true}).fill('10');await page.getByLabel('Moneda',{exact:true}).selectOption('MXN');
+  await page.getByRole('button',{name:'Agregar partida',exact:true}).click();await page.getByLabel('Descripción',{exact:true}).fill('Servicio anual');await page.getByLabel('Cantidad',{exact:true}).fill('1');await page.getByLabel('Precio unitario',{exact:true}).fill('12000.0000');await page.getByLabel('Referencia de aceptación o contratación',{exact:true}).fill('Contrato anual sintético');
+  await page.getByRole('button',{name:'Guardar borrador',exact:true}).click();await page.getByRole('heading',{name:'SR-0000000002 · Borrador',exact:true}).waitFor();
+  assert.equal(writes[5].terms.cadence,'annual');assert.equal(writes[5].terms.contractKind,'fixed_term');
+  await page.getByLabel('Motivo y evidencia de esta decisión',{exact:true}).fill('Aceptación anual');await page.getByRole('button',{name:'Activar con evidencia',exact:true}).click();await page.getByRole('heading',{name:'SR-0000000002 · Activo',exact:true}).waitFor();
+  await page.getByRole('button',{name:'Registrar periodos',exact:true}).click();await page.getByRole('cell',{name:'01/01/2031',exact:true}).waitFor();assert.equal(agreement.periods.length,1);await capture('annual-calendar');
+  await page.getByLabel('Motivo y evidencia de esta decisión',{exact:true}).fill('Pausa de planeación anual');await page.getByRole('button',{name:'Pausar',exact:true}).click();await page.getByRole('heading',{name:'SR-0000000002 · Pausado',exact:true}).waitFor();
+  assert.equal(await page.getByLabel('Fecha de reanudación anual',{exact:true}).inputValue(),'2030-06-15');
+  await page.getByLabel('Motivo y evidencia de esta decisión',{exact:true}).fill('Reanudación de planeación anual');await page.getByRole('button',{name:'Reanudar vigencia anual',exact:true}).click();await page.getByRole('heading',{name:'SR-0000000002 · Activo',exact:true}).waitFor();
+  assert.equal(writes.at(-1).resumeOn,'2030-06-15');assert.equal(agreement.terms.endsOn,'2031-01-01');assert.equal(agreement.periods.length,1);await capture('annual-resumed');
+  assert.deepEqual(errors,[]);assert.equal(writes.length,10);results.push({width,errors,mutations:writes.length,modalities:['monthly','annual']});await browser.close();browser=null;
  }
  await writeFile(path.join(artifacts,'results.json'),JSON.stringify({synthetic:true,results},null,2));console.log(JSON.stringify({ok:true,results}));
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}

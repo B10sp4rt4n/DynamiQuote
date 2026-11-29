@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { clerkClient } from "@clerk/nextjs/server";
 
 import { getCurrentTenantContext } from "@/lib/auth/tenant-context";
+import { resolveUserManagementScope } from "@/lib/auth/user-management-scope";
 import { hasClerkCredentials } from "@/lib/auth/clerk";
 import {
   createManagedUserByTenant,
@@ -60,11 +61,14 @@ function isClerkUserId(value: string): boolean {
   return value.startsWith("user_");
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   const tenant = await getCurrentTenantContext();
   if (!tenant) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
 
-  const users = tenant.isSuperAdmin
+  const scope = resolveUserManagementScope(tenant, request);
+  if ("error" in scope) return NextResponse.json({ error: scope.error }, { status: scope.status });
+
+  const users = scope.global
     ? await getAppUsersForSuperAdmin()
     : await getAppUsersByTenant(tenant.id);
 
@@ -81,6 +85,9 @@ export async function POST(request: Request) {
   if (!(tenant.isSuperAdmin || tenant.userRole === "owner" || tenant.userRole === "admin")) {
     return NextResponse.json({ error: "No tienes permisos para crear usuarios" }, { status: 403 });
   }
+
+  const scope = resolveUserManagementScope(tenant, request);
+  if ("error" in scope) return NextResponse.json({ error: scope.error }, { status: scope.status });
 
   const body = (await request.json().catch(() => null)) as unknown;
   const parsed = createManagedUserSchema.safeParse(body);
@@ -108,8 +115,13 @@ export async function POST(request: Request) {
     }
   }
 
-  // Solo superadmin puede crear usuarios fuera de su propio tenant.
-  const targetTenantId = tenant.isSuperAdmin ? (parsed.data.tenantId ?? tenant.id) : tenant.id;
+  if (!scope.global && parsed.data.tenantId && parsed.data.tenantId !== tenant.id) {
+    return NextResponse.json(
+      { error: "Usa Administración global para crear usuarios en otra empresa" },
+      { status: 403 },
+    );
+  }
+  const targetTenantId = scope.global ? (parsed.data.tenantId ?? tenant.id) : tenant.id;
 
   const targetTenant = await prisma.tenant.findFirst({
     select: {
@@ -178,16 +190,6 @@ export async function POST(request: Request) {
       if (clerkUserId) {
         try {
           await client.users.getUser(clerkUserId);
-          await client.users.updateUserMetadata(clerkUserId, {
-            publicMetadata: {
-              localUserId: responseUser.userId,
-              role: assignedRole,
-              subtenantKey: `${targetTenant.tenant_id}:${clerkUserId}`,
-              tenantId: targetTenant.tenant_id,
-              tenantSlug: targetTenant.slug,
-            },
-          });
-          clerkSynced = true;
 
           if (responseUser.userId !== clerkUserId) {
             try {
@@ -212,7 +214,7 @@ export async function POST(request: Request) {
                     sellerCode: parsed.data.sellerCode ?? null,
                     tenantId: targetTenantId,
                   },
-                  tenantId: null,
+                  tenantId: scope.tenantId,
                   userId: clerkUserId,
                 });
 
@@ -227,9 +229,24 @@ export async function POST(request: Request) {
                 }
               } else {
                 const relinkDetail = extractClerkErrorMessage(error);
-                clerkWarning = `Se creó en Clerk, pero no se pudo actualizar userId local: ${relinkDetail}`;
+                clerkWarning = `No se pudo actualizar userId local: ${relinkDetail}`;
               }
             }
+          }
+
+          // Confirm the local, scoped link before changing the identity metadata.
+          // A duplicate identity in another tenant must keep its current access.
+          if (responseUser.userId === clerkUserId) {
+            await client.users.updateUserMetadata(clerkUserId, {
+              publicMetadata: {
+                localUserId: responseUser.userId,
+                role: assignedRole,
+                subtenantKey: `${targetTenant.tenant_id}:${clerkUserId}`,
+                tenantId: targetTenant.tenant_id,
+                tenantSlug: targetTenant.slug,
+              },
+            });
+            clerkSynced = true;
           }
         } catch (error) {
           const clerkDetail = extractClerkErrorMessage(error);

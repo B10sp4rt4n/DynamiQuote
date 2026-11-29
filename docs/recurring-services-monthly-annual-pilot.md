@@ -1,71 +1,110 @@
 # Suscripciones CDC: piloto mensual y anual
 
-28 de noviembre de 2026. Preparado para revisión; acceso deshabilitado por defecto.
+Actualización del 29 de noviembre de 2026. Integración para revisión; piloto apagado.
 
-## Alcance autorizado
+## Alcance
 
-Se recuperan sobre main los acuerdos, versiones, calendario y avisos de los PR
-#113, #114 y #116. Los conflictos de navegación se resuelven preservando Compras
-y su autorización actual. Suscripciones usa la ruta /servicios-recurrentes.
+El piloto incorpora acuerdos versionados, calendario y avisos recuperados de #113,
+#114 y #116. La integración conserva la navegación actual de CDC Suite: portal,
+Fiscal, Inteligencia, Administración y Compras mantienen sus condiciones de acceso.
+Suscripciones vive en Comercial, en /servicios-recurrentes, sólo si el servidor
+habilita sus puertas de tenant, operador y capacidad.
 
-El piloto opera únicamente:
-
-| Modalidad | Contrato | Frecuencia | Resultado del calendario |
+| Modalidad | Contrato | Frecuencia | Resultado |
 | --- | --- | --- | --- |
-| Mensual renovable | Mes a mes | Mensual | Periodos independientes dentro de la vigencia |
-| Anual con pago único | Plazo fijo de doce meses | Anual | Un periodo; renovación requiere decisión explícita |
+| Mensual renovable | Mes a mes | Mensual | Periodos completos dentro de la vigencia |
+| Anual con pago único | Plazo fijo de doce meses | Anual | Un periodo; sin renovación implícita |
 
-El calendario genérico conserva la posibilidad de anual facturado mensualmente,
-pero la política del piloto lo rechaza en servidor y no lo ofrece en la captura.
-Trimestral también queda fuera del piloto. El servidor aplica la política en alta,
-revisión, activación, reanudación y planificación; las pausas y cierres permanecen
-posibles para conservar control sobre acuerdos históricos.
+El servidor rechaza anual facturado mensualmente y trimestral. El calendario
+genérico conserva esas posibilidades para etapas posteriores.
 
-Un acuerdo anual no acredita un pago recibido, ni establece por sí solo PUE/PPD.
-La pantalla registra condiciones comerciales y planea periodos. No emite CFDI,
-registra pagos, crea oportunidades ni manda comunicaciones. Los términos de pago
-siguen siendo explícitos, independientes de la frecuencia de facturación.
+El acuerdo anual no acredita un pago recibido ni determina PUE/PPD. La pantalla
+registra condiciones comerciales y planea periodos: no emite CFDI, registra pagos,
+crea oportunidades ni manda comunicaciones.
 
-## Incorporación de empresas existentes
+## Pausa y reanudación
 
-Cada acuerdo debe vincularse al client_id exacto de SynAppsSys. Los clientes no
-son tenants nuevos. No se crean ni fusionan por nombre o correo. Antes de cargar:
-confirmar modalidad, fechas, moneda, precios por periodo, renovación/preaviso,
-condiciones de pago y referencia de aceptación. No inferir pago o vigencia de
-licencia a partir del acuerdo. No se cargaron datos reales en esta entrega.
+Pausar detiene el registro de periodos. No suspende la cobertura comercial, amplía
+el contrato, borra periodos ni revierte facturas.
 
-## Validación y liberación
+- Mensual: reanuda desde un límite actual o futuro de periodo; conserva el piso
+  que impide planear meses omitidos anteriores a la reanudación.
+- Anual: dentro de la vigencia, reanuda con la fecha de hoy en la zona del acuerdo.
+  Conserva el inicio y fin originales. Volver a planear sólo puede recuperar el
+  mismo periodo anual único, nunca uno adicional ni un periodo parcial. La fecha
+  de reanudación y su carácter de control de planeación quedan en el evento.
+- No se programa una reanudación anual futura ni se extiende un anual vencido.
 
-Pruebas aisladas de dominio, HTTP/SQL, interfaz y navegación; las pruebas SQL usan
-PostgreSQL WASM desechable. Verifican calendario, periodo anual único, reintento,
-rechazo HTTP de anual mensualizado, aislamiento y revocación. No acreditan carreras
-entre backends PostgreSQL ni el rol de la base operativa.
+## Incorporación de acuerdos existentes
 
-Antes de activar: validar migración aditiva y rollback no destructivo en staging,
-concurrencia PostgreSQL y privilegios reales, cuentas nominadas y aceptación de
-un cliente mensual y uno anual. La migración no se ejecuta en el build. Permanecen
-los controles COTIZA_RECURRING_ENABLED, lista de operadores, tenant y capacidad.
-No se modificaron configuraciones, credenciales ni producción.
+Usar el client_id exacto del tenant vendedor SynAppsSys. Los clientes no son
+tenants nuevos. Resolver por ID/RFC, sin crear o fusionar clientes por nombre.
 
-## Orden de las próximas entregas
+Antes del alta, relacionar contrato externo, aceptación escrita, revisión de
+condiciones, oportunidad/propuesta originales, moneda, partidas, precio por
+periodo, vigencia, preaviso y términos de pago. Revisar facturas existentes,
+cancelaciones, sustituciones, cobertura ya facturada y primer periodo pendiente.
 
-1. Vínculo por acuerdo/periodo con facturas existentes, sin retimbrar históricos.
-2. Preparación fiscal por periodo con idempotencia y recuperación de resultado incierto.
-3. Notificaciones internas y borradores de correo sujetos a autorización explícita;
-   mensajería requiere destinatario/canal autorizados y registro de entrega.
-4. CIMA: facturado, cobrado y pendiente, sin sumar mensualidades como ventas nuevas.
-5. Autofacturación de cliente y emisión recurrente bajo políticas explícitas.
+La misma requestId y términos recuperan el mismo acuerdo. Otra requestId con
+condiciones iniciales idénticas y cliente resuelto se rechaza, también si ambas
+altas llegan simultáneamente. Es una protección por huella del contenido inicial:
+cambiar título, representación decimal u otros términos puede producir una
+huella distinta. No sustituye el manifiesto por identidad externa del contrato.
 
-Estas etapas son pendientes, no prestaciones entregadas por este PR. La sesión
-única de CDC también permanece como trabajo separado.
+R1 no guarda aún el vínculo periodo–factura ni un corte inicial de migración.
+No usar effectiveFrom para falsear el inicio histórico: la primera revisión
+debe empezar con el contrato. No automatizar históricos o emisión de periodos
+anteriores. Comprobar pago pertenece a la conciliación posterior; no es requisito
+para activar comercialmente un acuerdo con aceptación y términos completos.
 
-## Resultado de esta preparación
+## Verificación automatizada
 
-- 63 pruebas aprobadas en seis archivos: dominio, renovaciones, HTTP/SQL con
-  PostgreSQL WASM, interfaz DOM, layout y navegación.
-- TypeScript, ESLint de archivos modificados y build Next.js aprobados.
-- La aceptación Chromium local quedó pendiente: el lanzador disponible no tiene
-  su binario y la descarga del navegador devolvió HTTP 403. El workflow conserva
-  la prueba visual de escritorio/móvil, pero no se ejecutó CI de esta entrega.
-- Cambio conservado localmente. Publicar la rama/PR requiere resolver la
-  autorización explícita de publicación; no se fusionó ni desplegó.
+El workflow R1 tiene dos trabajos sin credenciales operativas:
+
+1. Dominio, renovaciones, HTTP/SQL PGlite, DOM, layout y navegación; TypeScript;
+   recorrido Chromium mensual y anual en 1360 y 390 px con HTTP sintético.
+2. PostgreSQL 17 desechable en el runner: SQL del piloto aplicado dos veces,
+   handlers/repositorio con un rol de prueba sin BYPASSRLS, conexiones de servidor
+   independientes, idempotencia y duplicidad concurrentes, revisión competidora,
+   revocación concurrente y alcance RLS transaccional.
+
+La base PostgreSQL de ensayo debe estar vacía, llamarse recurring_ci_test, residir
+en loopback y usar el usuario de ensayo recurring_ci_admin. El adaptador rechaza
+URLs remotas y nunca lee DATABASE_URL. El SQL ejecutado por esta suite afecta
+exclusivamente a la base desechable del runner: no es una migración de staging
+ni de producción. Los grants de esa fixture no son un paquete de permisos de
+producción; en particular, los locks FOR SHARE necesitan privilegios adicionales
+que deben resolverse con el diseño del rol operativo.
+
+Resultados anteriores verificados: CI 46129733079 aprobó 58 pruebas en 4 archivos,
+TypeScript y Chromium mensual sintético. Esa ejecución usó la base anterior
+66c44ece y no acredita la presente integración. Consultar las comprobaciones del
+head actualizado del PR para el resultado de esta revisión; no reutilizar el
+verde anterior como autorización de activación.
+
+## Pendiente antes de activar
+
+- Verificar el resultado de CI del head final y su compatibilidad con main actual.
+- Identificar staging y la base/rol que realmente usa el despliegue; confirmar
+  conexión aislada, grants efectivos y ausencia de superusuario/BYPASSRLS.
+- Validar la migración sobre una copia autorizada del esquema vigente y ensayar
+  apagado no destructivo. El build no ejecuta la migración.
+- Recorrer ambos modelos con Clerk real, cuentas nominadas y HTTP/BD reales.
+  El navegador de CI sigue usando transporte sintético.
+- Revisar una ficha mensual y una anual con su identidad comercial e históricos,
+  sin emitir facturas ni duplicar ventas.
+
+La rama y el PR están publicados para revisión. Fusión, migraciones operativas,
+habilitación de capacidad y activación de producción permanecen pendientes.
+No se han cargado clientes reales ni cambiado configuraciones o credenciales.
+
+## Próximas entregas
+
+1. Vínculo de acuerdos/periodos con facturas existentes, sin retimbrar históricos.
+2. Preparación fiscal por periodo, idempotencia y recuperación de resultado incierto.
+3. Notificaciones internas y borradores; envío de correo sujeto a autorización.
+4. CIMA: facturado, cobrado y pendiente, conservando la venta original.
+5. Autofacturación y emisión recurrente con políticas explícitas.
+
+Estas etapas no se entregan por #138. Los eventos locales no equivalen a
+preservación Recordia/HotVault y la sesión única de CDC es trabajo separado.

@@ -383,12 +383,14 @@ function RoleBadge({ role }: { role: string }) {
 
 function UsersTab({
   canManageAllTenants = false,
+  globalScope = false,
   onUserDeleted,
   onUserUpdated,
   tenantOptions,
   users,
 }: {
   canManageAllTenants?: boolean;
+  globalScope?: boolean;
   onUserDeleted: (userId: string) => void;
   onUserUpdated: (user: AppUserSummary) => void;
   tenantOptions: ActiveTenantOption[];
@@ -411,12 +413,13 @@ function UsersTab({
   const [editSuperAdminEmail, setEditSuperAdminEmail] = useState("");
   const [editSuperAdminPhone, setEditSuperAdminPhone] = useState("");
   const [editSuperAdminContactEmail, setEditSuperAdminContactEmail] = useState("");
+  const scopeQuery = globalScope ? "?scope=global" : "";
 
   async function toggleActive(userId: string) {
     setPending(userId);
     setError(null);
     try {
-      const res = await fetch(`/api/settings/users/${userId}`, { method: "PATCH" });
+      const res = await fetch(`/api/settings/users/${userId}${scopeQuery}`, { method: "PATCH" });
       const data = (await res.json()) as { error?: string; user?: AppUserSummary };
       if (!res.ok || !data.user) throw new Error(data.error ?? "Error al actualizar usuario");
       onUserUpdated(data.user);
@@ -461,10 +464,10 @@ function UsersTab({
         phone: editPhone || null,
         role: editRole,
         sellerCode: editSellerCode || null,
-        tenantId: canManageAllTenants ? editTenantId : undefined,
+        tenantId: globalScope ? editTenantId : undefined,
       };
 
-      const res = await fetch(`/api/settings/users/${editingUserId}`, {
+      const res = await fetch(`/api/settings/users/${editingUserId}${scopeQuery}`, {
         body: JSON.stringify(payload),
         headers: { "Content-Type": "application/json" },
         method: "PATCH",
@@ -507,7 +510,7 @@ function UsersTab({
     setError(null);
 
     try {
-      const res = await fetch(`/api/settings/users/${editingSuperAdminSellerCodeUserId}`, {
+      const res = await fetch(`/api/settings/users/${editingSuperAdminSellerCodeUserId}${scopeQuery}`, {
         body: JSON.stringify({
           contactEmail: editSuperAdminContactEmail || null,
           email: editSuperAdminEmail || null,
@@ -536,7 +539,7 @@ function UsersTab({
     setResendSuccess(null);
 
     try {
-      const res = await fetch(`/api/settings/users/${user.userId}/resend-access`, {
+      const res = await fetch(`/api/settings/users/${user.userId}/resend-access${scopeQuery}`, {
         method: "POST",
       });
       const data = (await res.json()) as { error?: string; ok?: boolean };
@@ -562,7 +565,7 @@ function UsersTab({
     setError(null);
 
     try {
-      const res = await fetch(`/api/settings/users/${user.userId}`, { method: "DELETE" });
+      const res = await fetch(`/api/settings/users/${user.userId}${scopeQuery}`, { method: "DELETE" });
       const data = (await res.json()) as { deleted?: boolean; error?: string };
 
       if (!res.ok || !data.deleted) throw new Error(data.error ?? "No se pudo borrar el usuario");
@@ -634,7 +637,7 @@ function UsersTab({
               type="email"
               value={editContactEmail}
             />
-            <select
+            {globalScope ? <select
               className="rounded-lg border border-zinc-400 bg-white px-3 py-2 text-sm text-zinc-900"
               onChange={(event) => setEditTenantId(event.target.value)}
               required
@@ -645,7 +648,7 @@ function UsersTab({
                   {tenant.name}
                 </option>
               ))}
-            </select>
+            </select> : null}
           </div>
           <div className="flex gap-2">
             <button
@@ -842,16 +845,18 @@ function UsersTab({
         </table>
       </div>
       {users.length === 0 && (
-        <p className="text-sm text-zinc-500">No hay usuarios para este tenant.</p>
+        <p className="text-sm text-zinc-500">{globalScope ? "No hay usuarios registrados." : "No hay usuarios para esta empresa."}</p>
       )}
     </div>
   );
 }
 
 function CreateUserForm({
+  globalScope = false,
   onCreated,
   tenantOptions,
 }: {
+  globalScope?: boolean;
   onCreated: (user: AppUserSummary) => void;
   tenantOptions: ActiveTenantOption[];
 }) {
@@ -863,12 +868,12 @@ function CreateUserForm({
   const [phone, setPhone] = useState("");
   const [contactEmail, setContactEmail] = useState("");
   const [role, setRole] = useState<"user" | "admin" | "owner">("user");
-  const [tenantId, setTenantId] = useState("");
+  const [tenantId, setTenantId] = useState(globalScope ? "" : (tenantOptions[0]?.id ?? ""));
   const [userId, setUserId] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
-  const canSelectTenant = tenantOptions.length > 0;
+  const canSelectTenant = globalScope;
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -892,11 +897,11 @@ function CreateUserForm({
         phone: phone || null,
         role,
         sellerCode: sellerCode || null,
-        tenantId: canSelectTenant ? tenantId : undefined,
+        tenantId: tenantId || undefined,
         userId: userId.trim() || undefined,
       };
 
-      const res = await fetch("/api/settings/users", {
+      const res = await fetch(`/api/settings/users${globalScope ? "?scope=global" : ""}`, {
         body: JSON.stringify(payload),
         headers: { "Content-Type": "application/json" },
         method: "POST",
@@ -2241,6 +2246,40 @@ function IssuerProfilesTab({
 
 const VALID_TABS: Tab[] = ["tenant", "operation", "users", "issuer", "policy"];
 
+export function GlobalUsersAdministration({
+  users,
+  tenantOptions,
+}: {
+  users: AppUserSummary[];
+  tenantOptions: ActiveTenantOption[];
+}) {
+  const [usersState, setUsersState] = useState(users);
+
+  return (
+    <section className="space-y-5 rounded-xl border border-zinc-200 bg-white p-6 shadow-sm">
+      <header className="space-y-2 border-b border-zinc-200 pb-4">
+        <p className="text-sm font-semibold text-amber-800">Superadmin · Todas las empresas</p>
+        <h1 className="text-2xl font-semibold text-zinc-900">Administración global</h1>
+        <p className="text-sm text-zinc-700">Gestiona usuarios y empresas de toda la plataforma.</p>
+        <Link className="inline-block text-sm font-medium text-blue-800 underline" href="/configuracion?tab=users">
+          Volver a la empresa activa
+        </Link>
+      </header>
+      <CreateTenantForm />
+      <CreateUserForm globalScope tenantOptions={tenantOptions} onCreated={(user) => setUsersState((prev) => [user, ...prev])} />
+      <h2 className="text-lg font-semibold text-zinc-900">Usuarios de todas las empresas ({usersState.length})</h2>
+      <UsersTab
+        canManageAllTenants
+        globalScope
+        users={usersState}
+        tenantOptions={tenantOptions}
+        onUserDeleted={(userId) => setUsersState((prev) => prev.filter((user) => user.userId !== userId))}
+        onUserUpdated={(updated) => setUsersState((prev) => prev.map((user) => user.userId === updated.userId ? updated : user))}
+      />
+    </section>
+  );
+}
+
 export function SettingsShell({
   gmailAvailable = false,
   operationMode = "consultative",
@@ -2330,10 +2369,16 @@ export function SettingsShell({
       <div className="flex flex-col gap-2 border-b border-zinc-200 pb-4">
         <p className="text-sm uppercase tracking-[0.18em] text-zinc-500">Tenant activo</p>
         <h1 className="text-2xl font-semibold text-zinc-900">Configuración de {tenantName}</h1>
+        <p className="text-sm text-zinc-700">Los usuarios y la configuración corresponden a {tenantName}.</p>
+        {canManageAllTenants ? (
+          <Link className="self-start text-sm font-semibold text-blue-800 underline" href="/administracion-global">
+            Administración global · Todas las empresas
+          </Link>
+        ) : null}
         {canSwitchTenant && tenantOptions.length > 1 ? (
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <label className="text-xs font-medium uppercase tracking-[0.12em] text-zinc-500" htmlFor="settings-tenant-selector">
-              Asociar a empresa
+              Empresa activa
             </label>
             <select
               className="min-w-[260px] rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900"
@@ -2393,7 +2438,6 @@ export function SettingsShell({
           mercadoLibreAvailable={mercadoLibreAvailable} /> : null}
         {tab === "tenant" && canViewTenantConfig && (
           <div className="space-y-4">
-            {canManageAllTenants ? <CreateTenantForm /> : null}
             {canManageAllTenants ? <TenantCapabilitiesPanel key={tenantId} tenantId={tenantId} tenantName={tenantName}
               initialEnabled={threatDownImportEnabled} /> : null}
             {canManageAllTenants ? <TenantCapabilitiesPanel key={`${tenantId}-evidence`} tenantId={tenantId} tenantName={tenantName}
@@ -2417,8 +2461,9 @@ export function SettingsShell({
         {tab === "users" && canManageUsers && (
           <div className="space-y-4">
             <CreateUserForm
+              key={tenantId}
               onCreated={pushUser}
-              tenantOptions={tenantOptions}
+              tenantOptions={tenantOptions.filter((option) => option.id === tenantId)}
             />
             {canManageAllTenants ? <TestEmailForm tenantName={tenantName} /> : null}
             <UsersTab
@@ -2429,7 +2474,7 @@ export function SettingsShell({
               onUserUpdated={(updated) => {
                 setUsersState((prev) => prev.map((user) => (user.userId === updated.userId ? updated : user)));
               }}
-              tenantOptions={tenantOptions}
+              tenantOptions={tenantOptions.filter((option) => option.id === tenantId)}
               users={usersState}
             />
           </div>

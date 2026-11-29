@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { boundary, subscriptionMode, type RecurringAction, type RecurringTerms, type RecurringView, type RecurringWorkspace } from "@/lib/domain/recurring-services";
+import { boundary, subscriptionMode, todayInZone, type RecurringAction, type RecurringTerms, type RecurringView, type RecurringWorkspace } from "@/lib/domain/recurring-services";
 import { RecurringRenewalNotice } from "./recurring-renewal-notice";
 
 const button="min-h-11 rounded-lg border border-zinc-400 px-4 py-2 text-sm font-semibold disabled:opacity-50";
@@ -31,7 +31,7 @@ export function RecurringServicesPanel({tenantId,initialWorkspace}:{tenantId:str
   function select(agreement:RecurringView) {
     setSelected(agreement);setTerms(agreement.terms);setError(null);setNotice(null);setEvidence('');setUncertain(false);
     requestId.current=null;setCount(subscriptionMode(agreement.terms)==='annual'?1:3);
-    try{setFrom(agreement.periods.length?agreement.periods.at(-1)!.end:boundary(agreement.terms,0));}catch{setFrom('');}
+    try{setFrom(agreement.status==='paused'&&subscriptionMode(agreement.terms)==='annual'?todayInZone(agreement.terms.timezone):agreement.periods.length?agreement.periods.at(-1)!.end:boundary(agreement.terms,0));}catch{setFrom('');}
   }
   async function act(action:RecurringAction) {
     setBusy(true);setError(null);setNotice(null);
@@ -63,6 +63,7 @@ export function RecurringServicesPanel({tenantId,initialWorkspace}:{tenantId:str
   }
   const locked=busy||uncertain||selected?.status==='ended';
   const dirty=selected!==null && JSON.stringify(terms)!==JSON.stringify(selected.terms);
+  const annualResume=selected?.status==='paused'&&subscriptionMode(selected.terms)==='annual';
   return <div className="space-y-6 text-zinc-950">
     <header><h1 className="text-2xl font-bold">Suscripciones</h1><p className="mt-2 text-zinc-700">Mensual renovable y anual con pago único. Acuerdos y periodos por cliente · SynAppsSys.</p>
       <p className="mt-2 rounded-lg border border-indigo-300 bg-indigo-50 p-3 text-sm">Esta etapa organiza el servicio y su calendario. La emisión de facturas, los pagos y los envíos se revisan por separado.</p></header>
@@ -114,13 +115,14 @@ export function RecurringServicesPanel({tenantId,initialWorkspace}:{tenantId:str
       {selected?.missing.length?<p className="mt-3 text-sm text-amber-950">Para activar falta: {selected.missing.join(', ')}.</p>:null}
       {dirty?<p className="mt-3 text-sm text-amber-950">Guarda los cambios antes de decidir o registrar periodos.</p>:null}
       {selected&&selected.status!=='ended'?<fieldset disabled={busy||uncertain||dirty} className="mt-5 space-y-3 border-t border-zinc-300 pt-4"><legend className="font-semibold">Decisión explícita sobre el acuerdo guardado</legend>
+        <p className="text-sm text-zinc-700">Pausar detiene el registro de periodos; conserva la cobertura, la vigencia y los periodos ya registrados. La reanudación anual usa la fecha de hoy y no extiende el contrato.</p>
         <label className="block">Motivo y evidencia de esta decisión<input className={input} value={evidence} maxLength={2000} onChange={e=>setEvidence(e.target.value)}/></label>
-        <div className="flex flex-wrap gap-3">{(selected.status==='draft'?['activate','end']:selected.status==='active'?['pause','end']:['resume','end']).map(action=><button key={action} className={button} disabled={evidence.trim().length<3} onClick={()=>void act(action==='resume'?{action:'resume',id:selected.id,expectedRevision:selected.revision,resumeOn:from,evidence}:{action:action as 'activate'|'pause'|'end',id:selected.id,expectedRevision:selected.revision,evidence})}>{({activate:'Activar con evidencia',pause:'Pausar',resume:'Reanudar desde fecha seleccionada',end:'Terminar acuerdo'})[action]}</button>)}</div>
+        <div className="flex flex-wrap gap-3">{(selected.status==='draft'?['activate','end']:selected.status==='active'?['pause','end']:['resume','end']).map(action=><button key={action} className={button} disabled={evidence.trim().length<3} onClick={()=>void act(action==='resume'?{action:'resume',id:selected.id,expectedRevision:selected.revision,resumeOn:from,evidence}:{action:action as 'activate'|'pause'|'end',id:selected.id,expectedRevision:selected.revision,evidence})}>{({activate:'Activar con evidencia',pause:'Pausar',resume:annualResume?'Reanudar vigencia anual':'Reanudar desde fecha seleccionada',end:'Terminar acuerdo'})[action]}</button>)}</div>
       </fieldset>:null}
     </section>
     {selected?<section className="rounded-xl border border-zinc-300 bg-white p-4"><h2 className="text-xl font-semibold">Calendario del acuerdo guardado</h2>
       <p className="mt-1 text-sm text-zinc-700">Fechas en {selected.terms.timezone}. Sólo periodos completos; día 31 se ajusta al fin de mes sin cambiar el ancla.</p>
-      <div className="mt-3 flex flex-wrap items-end gap-3"><label>Inicio de periodo o reanudación<input type="date" className={input} value={from} disabled={busy||uncertain} onChange={e=>setFrom(e.target.value)}/></label><label>Número de periodos<input type="number" min={1} max={24} className={input} value={count} disabled={busy||uncertain} onChange={e=>setCount(Number(e.target.value))}/></label><button className={button} disabled={busy||uncertain||dirty||selected.status!=='active'} onClick={()=>void act({action:'generate',id:selected.id,expectedRevision:selected.revision,from,count})}>Registrar periodos</button></div>
+      <div className="mt-3 flex flex-wrap items-end gap-3"><label>{annualResume?'Fecha de reanudación anual':'Inicio de periodo o reanudación'}<input type="date" className={input} value={from} readOnly={annualResume} disabled={busy||uncertain} onChange={e=>setFrom(e.target.value)}/></label><label>Número de periodos<input type="number" min={1} max={24} className={input} value={count} disabled={busy||uncertain} onChange={e=>setCount(Number(e.target.value))}/></label><button className={button} disabled={busy||uncertain||dirty||selected.status!=='active'} onClick={()=>void act({action:'generate',id:selected.id,expectedRevision:selected.revision,from,count})}>Registrar periodos</button></div>
       <div className="mt-4 overflow-x-auto"><table className="w-full text-left text-sm"><caption className="mb-2 text-left">Periodos planeados · no son facturas ni pagos · últimos 120</caption><thead><tr>{['Inicio','Fin exclusivo','Preparar','Pago esperado','Revisión'].map(t=><th className="p-2" key={t} scope="col">{t}</th>)}</tr></thead><tbody>{selected.periods.map(period=><tr className="border-t border-zinc-200" key={period.start}><td className="p-2 whitespace-nowrap">{day(period.start)}</td><td className="p-2 whitespace-nowrap">{day(period.end)}</td><td className="p-2 whitespace-nowrap">{day(period.prepareOn)}</td><td className="p-2 whitespace-nowrap">{day(period.dueOn)}</td><td className="p-2">{period.termsRevision}</td></tr>)}</tbody></table></div>
       {selected.periods.length===0?<p className="mt-2">Todavía no hay periodos registrados.</p>:null}
     </section>:null}

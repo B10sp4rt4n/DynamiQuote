@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {assertSubscriptionPilot,subscriptionMode,assertActivatable,boundary,planPeriods,recurringTermsSchema,missingTerms,type RecurringTerms} from './recurring-services';
+import {assertSubscriptionPilot,subscriptionMode,assertActivatable,boundary,planPeriods,recurringTermsSchema,missingTerms,resumeGenerationFloor,type RecurringTerms} from './recurring-services';
 export const syntheticTerms=():RecurringTerms=>({title:'Servicio sintético',clientId:'synthetic-client',contractKind:'fixed_term',startsOn:'2030-01-31',endsOn:'2031-01-31',autoRenew:false,noticeDays:30,cadence:'monthly',basis:'advance',anchorDay:31,timezone:'America/Mexico_City',dueDays:10,currency:'MXN',effectiveFrom:'2030-01-31',acceptanceEvidence:'Contrato sintético',lines:[{lineId:'line-1',description:'Servicio de prueba',sku:null,quantity:'2',unitPrice:'125.2500'}]});
 describe('Recurring contract calendar',()=>{
  it('preserves the original day 31 through February',()=>{const t=syntheticTerms();expect([0,1,2].map(i=>boundary(t,i))).toEqual(['2030-01-31','2030-02-28','2030-03-31']);});
@@ -13,6 +13,19 @@ describe('Recurring contract calendar',()=>{
 });
 
 describe('Subscription pilot modalities',()=>{
+ it('resumes annual planning today in the same coverage and rejects future or expired resumption',()=>{
+  const t={...syntheticTerms(),cadence:'annual' as const};
+  expect(resumeGenerationFloor(t,'2030-06-15','2030-06-15')).toBe(t.startsOn);
+  expect(()=>resumeGenerationFloor(t,'2030-06-16','2030-06-15')).toThrow('fecha de hoy');
+  expect(()=>resumeGenerationFloor(t,'2031-01-31','2031-01-31')).toThrow('vigencia');
+  expect(()=>resumeGenerationFloor(t,'2030-01-30','2030-01-30')).toThrow('vigencia');
+ });
+ it('keeps monthly resumption at a current or future complete period boundary',()=>{
+  const t={...syntheticTerms(),contractKind:'month_to_month' as const};
+  expect(resumeGenerationFloor(t,'2030-03-31','2030-03-15')).toBe('2030-03-31');
+  expect(()=>resumeGenerationFloor(t,'2030-03-15','2030-03-15')).toThrow('límite');
+  expect(()=>resumeGenerationFloor(t,'2030-02-28','2030-03-15')).toThrow('límite');
+ });
  it('supports monthly renewable and one annual period without implicitly renewing',()=>{
   const monthly={...syntheticTerms(),contractKind:'month_to_month' as const,endsOn:null};
   expect(()=>assertSubscriptionPilot(monthly)).not.toThrow();
