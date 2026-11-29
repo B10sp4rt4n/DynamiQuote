@@ -52,10 +52,10 @@ Notas comerciales permite incorporar y editar el aviso de cambios de precio.
 Ese texto no actualiza precios por sí mismo. Cambiar importes o preferencias de
 un acuerdo activo usa la revisión futura y los límites ya existentes.
 
-Esta entrega guarda preferencias y destinatario: no genera avisos, recibos ni
-CFDI, no registra pagos ni prepara o manda correo. Vincular la factura real con
-el periodo, preparar documentos y revisar su envío son las siguientes etapas.
-No se habilita un envío recurrente por guardar estas preferencias.
+La configuración documental guarda preferencias y destinatario: no genera
+avisos, recibos ni CFDI, no registra pagos ni prepara o manda correo. R2 añade
+la conciliación con facturas existentes, descrita abajo. Preparar documentos y
+revisar su envío siguen pendientes. Guardar preferencias no habilita envíos.
 
 ## Conciliación de facturas por periodo (R2)
 
@@ -178,7 +178,7 @@ verde anterior como autorización de activación.
 
 La rama y el PR están publicados para revisión. Fusión, migraciones operativas,
 habilitación de capacidad y activación de producción permanecen pendientes.
-No se han cargado clientes reales ni cambiado configuraciones o credenciales.
+No se han incorporado acuerdos reales al piloto ni modificado producción.
 
 ## Próximas entregas
 
