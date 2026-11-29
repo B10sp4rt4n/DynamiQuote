@@ -22,6 +22,41 @@ El acuerdo anual no acredita un pago recibido ni determina PUE/PPD. La pantalla
 registra condiciones comerciales y planea periodos: no emite CFDI, registra pagos,
 crea oportunidades ni manda comunicaciones.
 
+## Documentos opcionales y destinatario
+
+La empresa decide los documentos de cada acuerdo, de forma independiente:
+factura por periodo, aviso de cobro y recibo de pago. Ninguno se activa por el
+solo hecho de ser mensual; todos comienzan sin seleccionar. El recibo se elige
+expresamente y, cuando se implemente su preparación, dependerá de un pago
+confirmado. No se exige recibo ni aviso para facturar o activar una suscripción.
+
+El flujo comercial de SynAppsSys es factura mensual al administrador asignado
+de cada cliente. El botón «Usar sólo factura para el administrador» selecciona
+factura, deja aviso y recibo apagados y exige elegir al destinatario. No cambia
+la modalidad ni configura otros acuerdos o empresas. Otras empresas pueden
+gestionar la entrega por su cuenta o elegir los documentos que requieran.
+
+La asignación usa el contacto principal o un contacto adicional con correo
+del cliente exacto y del tenant vendedor. El servidor valida esta pertenencia
+al guardar y al activar; no elige personas por nombre ni reutiliza el destinatario
+al cambiar de cliente. La consulta usa las mismas puertas y ámbito de
+Suscripciones. El rol operativo necesita SELECT en client_contacts, además de
+los permisos existentes sobre clients; verificar este permiso en staging.
+
+Las preferencias y las notas comerciales se conservan en la revisión del
+acuerdo. Las condiciones de los periodos anteriores mantienen su snapshot.
+Los registros existentes sin preferencias conservan su contenido y huella de
+alta originales. No se añade una política implícita a los acuerdos históricos.
+
+Notas comerciales permite incorporar y editar el aviso de cambios de precio.
+Ese texto no actualiza precios por sí mismo. Cambiar importes o preferencias de
+un acuerdo activo usa la revisión futura y los límites ya existentes.
+
+Esta entrega guarda preferencias y destinatario: no genera avisos, recibos ni
+CFDI, no registra pagos ni prepara o manda correo. Vincular la factura real con
+el periodo, preparar documentos y revisar su envío son las siguientes etapas.
+No se habilita un envío recurrente por guardar estas preferencias.
+
 ## Pausa y reanudación
 
 Pausar detiene el registro de periodos. No suspende la cobertura comercial, amplía

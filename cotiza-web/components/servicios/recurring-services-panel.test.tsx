@@ -16,6 +16,29 @@ beforeEach(()=>{vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);vi.stubGlobal('fe
 afterEach(async()=>{await act(async()=>root.unmount());host.remove();vi.unstubAllGlobals();vi.useRealTimers();});
 async function open(){await act(async()=>root.render(<RecurringServicesPanel tenantId="synthetic" initialWorkspace={workspace()}/>));await act(async()=>button('Abrir acuerdo').click());}
 it('uses server-loaded data and prevents planning over unsaved terms',async()=>{await open();expect(fetcher).not.toHaveBeenCalled();expect(button('Registrar periodos').disabled).toBe(false);await change('Nombre del servicio','Revisión sin guardar');expect(button('Registrar periodos').disabled).toBe(true);expect(host.textContent).toContain('Guarda los cambios');expect(input('Precio unitario').value).toBe('125.2500');});
+it('keeps receipts and notices optional for legacy agreements without changing their saved terms',async()=>{
+ await open();
+ expect([...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].map(c=>c.checked)).toEqual([false,false,false]);
+ expect(button('Registrar periodos').disabled).toBe(false);
+ expect(host.textContent).toContain('El recibo es opcional');expect(fetcher).not.toHaveBeenCalled();
+});
+it('saves invoice-only delivery to the explicitly assigned client administrator with commercial notes',async()=>{
+ await act(async()=>root.render(<RecurringServicesPanel tenantId="synthetic" initialWorkspace={workspace()}/>));
+ await change('Nombre del servicio','Mensual sólo factura');
+ await act(async()=>{const client=host.querySelector('select[aria-label="Cliente"]') as HTMLSelectElement;client.value='synthetic-client';client.dispatchEvent(new Event('change',{bubbles:true}));});
+ fetcher.mockResolvedValueOnce({ok:true,json:async()=>({contacts:[{id:'billing-contact',name:'Administradora del cliente',email:'admin@example.test'}]})});
+ await act(async()=>button('Usar sólo factura para el administrador').click());
+ expect([...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].map(c=>c.checked)).toEqual([true,false,false]);
+ expect(fetcher.mock.calls[0][0]).toContain('contactsFor=synthetic-client');
+ await act(async()=>{const contact=host.querySelector('select[aria-label="Administrador destinatario"]') as HTMLSelectElement;contact.value='billing-contact';contact.dispatchEvent(new Event('change',{bubbles:true}));});
+ await act(async()=>button('Agregar aviso sobre cambios de precio').click());
+ fetcher.mockResolvedValueOnce({ok:true,json:async()=>({agreement:agreement()})});
+ await act(async()=>button('Guardar borrador').click());
+ const submitted=JSON.parse(fetcher.mock.calls[1][1].body);
+ expect(submitted).toMatchObject({action:'create',terms:{clientId:'synthetic-client',documents:{invoice:true,collectionNotice:false,paymentReceipt:false,delivery:'assigned_contact',recipientContactId:'billing-contact'}}});
+ expect(submitted.terms.commercialNotes).toContain('Los precios están sujetos a cambios');
+ expect(fetcher).toHaveBeenCalledTimes(2);
+});
 it('blocks writes after an uncertain result and recovers the committed state',async()=>{await open();fetcher.mockRejectedValueOnce(new TypeError('Network interrupted'));await act(async()=>button('Registrar periodos').click());expect(button('Registrar periodos').disabled).toBe(true);expect(button('Nuevo acuerdo').disabled).toBe(true);fetcher.mockResolvedValueOnce({ok:true,json:async()=>({agreement:{...agreement(),status:'paused',revision:3}})});await act(async()=>button('Consultar resultado antes de continuar').click());expect(host.textContent).toContain('SR-0000000001 · Pausado');expect(button('Registrar periodos').disabled).toBe(true);expect(button('Nuevo acuerdo').disabled).toBe(false);expect(fetcher.mock.calls[0][0]).toBe('/api/recurring-services');expect(JSON.parse(fetcher.mock.calls[0][1].body).action).toBe('generate');expect(fetcher.mock.calls[1][1].headers['X-Tenant-Context']).toBe('synthetic');});
 it('clears displayed customer terms after access is revoked',async()=>{await open();fetcher.mockResolvedValueOnce({ok:false,status:404,json:async()=>({error:'Piloto no disponible'})});await act(async()=>button('Registrar periodos').click());expect(input('Nombre del servicio').value).toBe('');expect(button('Guardar borrador').disabled).toBe(true);expect(host.textContent).not.toContain('Cliente sintético');});
 it('shows saved contractual renewal dates and the existing customer route without a write',async()=>{await open();expect(host.textContent).toContain('Renovación · próximos 30 días');expect(host.textContent).toContain('Último día del contrato: 30/01/2031');expect(host.textContent).toContain('Preaviso: 01/01/2031');expect(host.textContent).toContain('America/Mexico_City');expect(host.querySelector('a[href="/clientes/synthetic-client"]')?.textContent).toBe('Ver ficha del cliente');expect(fetcher).not.toHaveBeenCalled();await change('Fin exclusivo (primer día fuera del contrato)','2035-01-31');expect(host.textContent).toContain('Último día del contrato: 30/01/2031');});

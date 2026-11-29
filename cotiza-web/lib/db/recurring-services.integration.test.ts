@@ -26,19 +26,21 @@ suite('Recurring pilot PostgreSQL and HTTP',()=>{
   else {const {PGlite}=await import(/* @vite-ignore */ process.env.PGLITE_MODULE!);db=new PGlite() as Database;}
   await db.exec(`CREATE TABLE tenants(tenant_id text PRIMARY KEY,slug text,active boolean DEFAULT true);
    CREATE TABLE app_users(user_id text PRIMARY KEY,tenant_id text,role text,active boolean DEFAULT true);
-   CREATE TABLE clients(client_id text PRIMARY KEY,tenant_id text,company text,active boolean DEFAULT true);
+   CREATE TABLE clients(client_id text PRIMARY KEY,tenant_id text,company text,active boolean DEFAULT true,contact_name text,contact_email text);
+   CREATE TABLE client_contacts(contact_id text PRIMARY KEY,client_id text,tenant_id text,first_name text,last_name text,email text);
    CREATE TABLE tenant_capabilities(tenant_id text,capability_key text,enabled boolean,updated_by text,PRIMARY KEY(tenant_id,capability_key));
    CREATE TABLE tenant_capability_events(event_id text,tenant_id text,capability_key text,previous_enabled boolean,enabled boolean,changed_by text);
    INSERT INTO tenants VALUES('${tenantId}','sys',true),('other','other',true);
    INSERT INTO app_users VALUES('synthetic-operator','${tenantId}','admin',true);
-   INSERT INTO clients VALUES('synthetic-client','${tenantId}','Cliente sintético',true),('foreign','other','Otro cliente',true);`);
+   INSERT INTO clients VALUES('synthetic-client','${tenantId}','Cliente sintético',true,'Administradora principal','admin@example.test'),('foreign','other','Otro cliente',true,'Ajeno','foreign@example.test'),('same-tenant-other-client','${tenantId}','Segundo cliente',true,NULL,NULL);
+   INSERT INTO client_contacts VALUES('billing-contact','synthetic-client','${tenantId}','Ana','Prueba','billing@example.test'),('without-email','synthetic-client','${tenantId}','Sin','Correo',NULL),('foreign-contact','foreign','other','Otro','Tenant','other@example.test'),('other-client-contact','same-tenant-other-client','${tenantId}','Otro','Cliente','otherclient@example.test');`);
   const migration=await readFile(new URL('../../prisma/manual/20261116_recurring_services_r1.sql',import.meta.url),'utf8');
   await db.exec(migration);await db.exec(migration);
   expect((await db.query('SELECT * FROM tenant_capability_events')).rows).toHaveLength(1);
   expect((await db.query('SELECT enabled FROM tenant_capabilities')).rows[0].enabled).toBe(false);
   if(postgres) await db.exec(`CREATE ROLE recurring_ci_runtime;
    GRANT USAGE ON SCHEMA public TO recurring_ci_runtime;
-   GRANT SELECT ON tenants,tenant_capabilities,app_users,clients TO recurring_ci_runtime;
+   GRANT SELECT ON tenants,tenant_capabilities,app_users,clients,client_contacts TO recurring_ci_runtime;
    GRANT UPDATE(tenant_id) ON tenants,tenant_capabilities TO recurring_ci_runtime;
    GRANT UPDATE(user_id) ON app_users TO recurring_ci_runtime;
    GRANT UPDATE(client_id) ON clients TO recurring_ci_runtime;
@@ -65,6 +67,34 @@ suite('Recurring pilot PostgreSQL and HTTP',()=>{
   const response=await POST(request({action:'create',requestId:randomUUID(),terms:{...terms(),contractKind:'fixed_term',cadence:'monthly'}}));
   expect(response.status).toBe(422);
   expect((await db.query('SELECT count(*) AS total FROM recurring_agreements')).rows[0].total).toBe(before);
+ });
+ it('persists invoice-only preferences and the assigned administrator without making receipts a requirement',async()=>{
+  const t={...terms(),commercialNotes:'Cambios de precio con aviso previo',documents:{invoice:true,collectionNotice:false,paymentReceipt:false,delivery:'assigned_contact' as const,recipientContactId:'billing-contact'}};
+  const response=await POST(request({action:'create',requestId:randomUUID(),terms:t}));
+  expect(response.status).toBe(200);const a=(await response.json()).agreement;
+  const active=await state(a,'activate');expect(active.missing).toEqual([]);
+  const planned=await generate(active);expect(planned.periods).toHaveLength(3);
+  expect((await getRecurring(actor,a.id)).terms).toEqual(t);
+  expect((await db.query('SELECT snapshot FROM recurring_agreement_versions WHERE agreement_id=$1',[a.id])).rows[0].snapshot).toEqual(t);
+  expect(planned.periods.every(p=>p.state==='planned')).toBe(true);
+ });
+ it('returns only contacts of the active client in the authorized company and rejects foreign assignments',async()=>{
+  const url='https://pilot.example.test/api/recurring-services?contactsFor=';
+  const response=await GET(new Request(url+'synthetic-client',{headers:{'x-tenant-context':tenantId}}));
+  expect(response.status).toBe(200);expect((await response.json()).contacts.map((c:{id:string})=>c.id).sort()).toEqual(['billing-contact','primary']);
+  expect((await GET(new Request(url+'foreign',{headers:{'x-tenant-context':tenantId}}))).status).toBe(422);
+  for(const recipientContactId of ['foreign-contact','other-client-contact','without-email']) {
+   await expect(create({...terms(),documents:{invoice:true,collectionNotice:false,paymentReceipt:false,delivery:'assigned_contact',recipientContactId}})).rejects.toMatchObject({status:422});
+  }
+ });
+ it('allows a draft before assigning its administrator and revalidates the saved contact on activation',async()=>{
+  const documents={invoice:true,collectionNotice:false,paymentReceipt:false,delivery:'assigned_contact' as const,recipientContactId:null as string|null};
+  const incomplete=await create({...terms(),documents});expect(incomplete.missing).toContain('Administrador destinatario');
+  await expect(state(incomplete,'activate')).rejects.toMatchObject({status:422});
+  const a=await create({...terms(),title:'Destinatario por revalidar',documents:{...documents,recipientContactId:'billing-contact'}});
+  await db.query("UPDATE client_contacts SET email=NULL WHERE contact_id='billing-contact'");
+  try {await expect(state(a,'activate')).rejects.toMatchObject({status:422});}
+  finally {await db.query("UPDATE client_contacts SET email='billing@example.test' WHERE contact_id='billing-contact'");}
  });
  it('registers the annual period once without implicitly renewing or billing',async()=>{
   const a=await state(await create({...terms(),contractKind:'fixed_term',cadence:'annual'}),'activate');

@@ -16,6 +16,22 @@ const nullableDate = date.nullable();
 const money = z.string().regex(/^(0|[1-9]\d{0,7})(\.\d{1,4})?$/, "Precio decimal no negativo, hasta 4 decimales").nullable();
 const quantity = z.string().regex(/^(0|[1-9]\d{0,7})(\.\d{1,4})?$/, "Cantidad decimal válida").refine(v => /[1-9]/.test(v), "La cantidad debe ser mayor a cero").nullable();
 const timezone = z.string().max(100).refine(v => { try { new Intl.DateTimeFormat("es-MX", { timeZone: v }); return true; } catch { return false; } }, "Zona horaria IANA inválida");
+export const recurringDocumentPolicySchema = z.object({
+  invoice: z.boolean(),
+  collectionNotice: z.boolean(),
+  paymentReceipt: z.boolean(),
+  delivery: z.enum(["manual", "assigned_contact"]),
+  recipientContactId: z.string().min(1).max(200).nullable(),
+}).strict();
+export type RecurringDocumentPolicy = z.infer<typeof recurringDocumentPolicySchema>;
+export type RecurringBillingContact = { id: string; name: string; email: string };
+export const PRICE_CHANGE_COMMERCIAL_NOTE = "Los precios están sujetos a cambios. Cualquier ajuste se comunicará previamente y se aplicará conforme a las condiciones de contratación o renovación.";
+export function defaultRecurringDocumentPolicy(): RecurringDocumentPolicy {
+  return { invoice: false, collectionNotice: false, paymentReceipt: false, delivery: "manual", recipientContactId: null };
+}
+export function hasRecurringDocuments(policy: RecurringDocumentPolicy): boolean {
+  return policy.invoice || policy.collectionNotice || policy.paymentReceipt;
+}
 export const recurringTermsSchema = z.object({
   title: z.string().trim().min(3).max(150),
   clientId: z.string().min(1).max(200).nullable(),
@@ -29,6 +45,9 @@ export const recurringTermsSchema = z.object({
   currency: z.enum(["MXN", "USD", "EUR"]).nullable(),
   effectiveFrom: nullableDate,
   acceptanceEvidence: z.string().trim().max(2000),
+  commercialNotes: z.string().trim().max(4000).optional(),
+  // Optional for legacy snapshots: adding defaults during parsing would change intake hashes.
+  documents: recurringDocumentPolicySchema.optional(),
   lines: z.array(z.object({
     lineId: z.string().min(1).max(100), description: z.string().trim().min(1).max(500),
     sku: z.string().trim().max(100).nullable(), quantity, unitPrice: money,
@@ -36,6 +55,7 @@ export const recurringTermsSchema = z.object({
 }).strict().superRefine((v, ctx) => {
   if (new Set(v.lines.map(l => l.lineId)).size !== v.lines.length) ctx.addIssue({code:"custom", message:"Cada partida necesita una identidad única"});
   if (v.startsOn && v.endsOn && v.endsOn <= v.startsOn) ctx.addIssue({code:"custom", message:"El fin exclusivo debe ser posterior al inicio"});
+  if (v.documents?.recipientContactId && !v.clientId) ctx.addIssue({code:"custom", message:"Selecciona el cliente antes de asignar su administrador"});
 });
 export type RecurringTerms = z.infer<typeof recurringTermsSchema>;
 export type RecurringStatus = "draft" | "active" | "paused" | "ended";
@@ -62,6 +82,7 @@ export function missingTerms(t: RecurringTerms): string[] {
     ["Días de pago", t.dueDays !== null], ["Moneda", !!t.currency],
     ["Aceptación / contrato", t.acceptanceEvidence.length >= 3], ["Fecha efectiva", !!t.effectiveFrom],
     ["Partidas y precios", t.lines.length > 0 && t.lines.every(l => l.quantity !== null && l.unitPrice !== null)],
+    ["Administrador destinatario", !t.documents || !hasRecurringDocuments(t.documents) || t.documents.delivery !== "assigned_contact" || !!t.documents.recipientContactId],
   ];
   return fields.filter(([, ok]) => !ok).map(([label]) => label);
 }

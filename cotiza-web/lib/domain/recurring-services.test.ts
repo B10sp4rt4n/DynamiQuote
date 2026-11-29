@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {assertSubscriptionPilot,subscriptionMode,assertActivatable,boundary,planPeriods,recurringTermsSchema,missingTerms,resumeGenerationFloor,type RecurringTerms} from './recurring-services';
+import {assertSubscriptionPilot,subscriptionMode,assertActivatable,boundary,defaultRecurringDocumentPolicy,planPeriods,recurringTermsSchema,missingTerms,resumeGenerationFloor,type RecurringTerms} from './recurring-services';
 export const syntheticTerms=():RecurringTerms=>({title:'Servicio sintético',clientId:'synthetic-client',contractKind:'fixed_term',startsOn:'2030-01-31',endsOn:'2031-01-31',autoRenew:false,noticeDays:30,cadence:'monthly',basis:'advance',anchorDay:31,timezone:'America/Mexico_City',dueDays:10,currency:'MXN',effectiveFrom:'2030-01-31',acceptanceEvidence:'Contrato sintético',lines:[{lineId:'line-1',description:'Servicio de prueba',sku:null,quantity:'2',unitPrice:'125.2500'}]});
 describe('Recurring contract calendar',()=>{
  it('preserves the original day 31 through February',()=>{const t=syntheticTerms();expect([0,1,2].map(i=>boundary(t,i))).toEqual(['2030-01-31','2030-02-28','2030-03-31']);});
@@ -13,6 +13,23 @@ describe('Recurring contract calendar',()=>{
 });
 
 describe('Subscription pilot modalities',()=>{
+ it('preserves legacy intake contents without adding document or note defaults',()=>{
+  const t=syntheticTerms();expect(recurringTermsSchema.parse(t)).toEqual(t);
+  expect(defaultRecurringDocumentPolicy()).toEqual({invoice:false,collectionNotice:false,paymentReceipt:false,delivery:'manual',recipientContactId:null});
+ });
+ it('allows monthly invoicing without a notice or receipt and requires the chosen administrator only for assigned delivery',()=>{
+  const t={...syntheticTerms(),contractKind:'month_to_month' as const,documents:{...defaultRecurringDocumentPolicy(),invoice:true}};
+  expect(()=>assertActivatable(t)).not.toThrow();
+  expect(missingTerms({...t,documents:{...t.documents,delivery:'assigned_contact'}})).toContain('Administrador destinatario');
+  expect(missingTerms({...t,documents:{...t.documents,delivery:'assigned_contact',recipientContactId:'primary'}})).not.toContain('Administrador destinatario');
+  expect(()=>assertActivatable({...t,documents:{...t.documents,paymentReceipt:true}})).not.toThrow();
+ });
+ it('validates optional notes and never accepts an automatic emission instruction as a document preference',()=>{
+  expect(recurringTermsSchema.safeParse({...syntheticTerms(),commercialNotes:'Ajustes con preaviso',documents:defaultRecurringDocumentPolicy()}).success).toBe(true);
+  expect(recurringTermsSchema.safeParse({...syntheticTerms(),commercialNotes:'x'.repeat(4001)}).success).toBe(false);
+  expect(recurringTermsSchema.safeParse({...syntheticTerms(),documents:{...defaultRecurringDocumentPolicy(),autoSend:true}}).success).toBe(false);
+  expect(recurringTermsSchema.safeParse({...syntheticTerms(),clientId:null,documents:{...defaultRecurringDocumentPolicy(),recipientContactId:'primary'}}).success).toBe(false);
+ });
  it('resumes annual planning today in the same coverage and rejects future or expired resumption',()=>{
   const t={...syntheticTerms(),cadence:'annual' as const};
   expect(resumeGenerationFloor(t,'2030-06-15','2030-06-15')).toBe(t.startsOn);

@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { boundary, subscriptionMode, todayInZone, type RecurringAction, type RecurringTerms, type RecurringView, type RecurringWorkspace } from "@/lib/domain/recurring-services";
+import { boundary, defaultRecurringDocumentPolicy, hasRecurringDocuments, PRICE_CHANGE_COMMERCIAL_NOTE, subscriptionMode, todayInZone, type RecurringAction, type RecurringBillingContact, type RecurringDocumentPolicy, type RecurringTerms, type RecurringView, type RecurringWorkspace } from "@/lib/domain/recurring-services";
 import { RecurringRenewalNotice } from "./recurring-renewal-notice";
 
 const button="min-h-11 rounded-lg border border-zinc-400 px-4 py-2 text-sm font-semibold disabled:opacity-50";
@@ -14,6 +14,7 @@ export function RecurringServicesPanel({tenantId,initialWorkspace}:{tenantId:str
   const [terms,setTerms]=useState<RecurringTerms>(emptyTerms),[busy,setBusy]=useState(false),[error,setError]=useState<string|null>(null);
   const [uncertain,setUncertain]=useState(false),[notice,setNotice]=useState<string|null>(null),[clientSearch,setClientSearch]=useState('');
   const [evidence,setEvidence]=useState(''),[from,setFrom]=useState(''),[count,setCount]=useState(3);
+  const [billingContacts,setBillingContacts]=useState<{clientId:string;items:RecurringBillingContact[];error:string|null}|null>(null);
   const requestId=useRef<string|null>(null),controller=useRef<AbortController|null>(null);
   const headers={'X-Tenant-Context':tenantId};
   const load=useCallback(async(search='',before?:string)=>{
@@ -28,6 +29,22 @@ export function RecurringServicesPanel({tenantId,initialWorkspace}:{tenantId:str
     finally{if(!abort.signal.aborted)setBusy(false);}
   },[tenantId]);
   useEffect(()=>{let disposed=false;queueMicrotask(()=>{if(!disposed&&!initialWorkspace)void load();});return()=>{disposed=true;controller.current?.abort();};},[load,initialWorkspace]);
+  const documents=terms.documents??defaultRecurringDocumentPolicy();
+  const needsContact=hasRecurringDocuments(documents)&&documents.delivery==='assigned_contact';
+  useEffect(()=>{
+    const clientId=terms.clientId;
+    if(!clientId||!needsContact)return;
+    const abort=new AbortController();
+    async function readContacts() {
+      try {
+        const response=await fetch(`/api/recurring-services?${new URLSearchParams({contactsFor:clientId!})}`,{headers:{'X-Tenant-Context':tenantId},cache:'no-store',signal:abort.signal});
+        const data=await response.json();
+        if(!response.ok)throw Error(data.error??'No se pudieron consultar los contactos');
+        if(!abort.signal.aborted)setBillingContacts({clientId:clientId!,items:data.contacts,error:null});
+      }catch(failure){if(!abort.signal.aborted)setBillingContacts({clientId:clientId!,items:[],error:failure instanceof Error?failure.message:'No se pudieron consultar los contactos'});}
+    }
+    void readContacts();return()=>abort.abort();
+  },[tenantId,terms.clientId,needsContact]);
   function select(agreement:RecurringView) {
     setSelected(agreement);setTerms(agreement.terms);setError(null);setNotice(null);setEvidence('');setUncertain(false);
     requestId.current=null;setCount(subscriptionMode(agreement.terms)==='annual'?1:3);
@@ -57,6 +74,9 @@ export function RecurringServicesPanel({tenantId,initialWorkspace}:{tenantId:str
     finally{setBusy(false);}
   }
   function field<K extends keyof RecurringTerms>(key:K,value:RecurringTerms[K]) {setTerms(t=>({...t,[key]:value}));}
+  function documentField<K extends keyof RecurringDocumentPolicy>(key:K,value:RecurringDocumentPolicy[K]) {
+    setTerms(t=>({...t,documents:{...defaultRecurringDocumentPolicy(),...t.documents,[key]:value}}));
+  }
   function save() {
     if(selected)void act({action:'revise',id:selected.id,expectedRevision:selected.revision,terms});
     else {requestId.current??=crypto.randomUUID();void act({action:'create',requestId:requestId.current,terms});}
@@ -86,7 +106,7 @@ export function RecurringServicesPanel({tenantId,initialWorkspace}:{tenantId:str
           <legend className="mb-3 font-semibold">Cliente y contratación</legend>
           <label>Nombre del servicio<input required minLength={3} maxLength={150} className={input} value={terms.title} onChange={e=>field('title',e.target.value)}/></label>
           <label>Buscar cliente<input className={input} value={clientSearch} onChange={e=>setClientSearch(e.target.value)}/><button type="button" className={`${button} mt-1`} onClick={()=>void load(clientSearch)}>Buscar en mi empresa</button></label>
-          <label>Cliente<select aria-label="Cliente" className={input} value={terms.clientId??''} onChange={e=>field('clientId',e.target.value||null)}><option value="">Pendiente de seleccionar</option>{terms.clientId&&!workspace?.clients.some(c=>c.id===terms.clientId)?<option value={terms.clientId}>Cliente del acuerdo · {terms.clientId}</option>:null}{workspace?.clients.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+          <label>Cliente<select aria-label="Cliente" className={input} value={terms.clientId??''} onChange={e=>{const clientId=e.target.value||null;setBillingContacts(null);setTerms(t=>({...t,clientId,...(t.documents?{documents:{...t.documents,recipientContactId:null}}:{})}));}}><option value="">Pendiente de seleccionar</option>{terms.clientId&&!workspace?.clients.some(c=>c.id===terms.clientId)?<option value={terms.clientId}>Cliente del acuerdo · {terms.clientId}</option>:null}{workspace?.clients.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
           <p className="self-end text-sm">{workspace?.clientsTruncated?'Se muestran 50 clientes; afina la búsqueda. ':''}<Link className="inline-flex min-h-11 items-center text-blue-800 underline" href="/configuracion/clientes">Dar de alta o revisar clientes</Link></p>
           <label>Modalidad<select aria-label="Modalidad" className={input} value={subscriptionMode(terms)??''} onChange={e=>{const mode=e.target.value;setTerms(t=>({...t,contractKind:mode==='monthly'?'month_to_month':mode==='annual'?'fixed_term':null,cadence:mode==='monthly'?'monthly':mode==='annual'?'annual':null}));setCount(mode==='annual'?1:3);}}><option value="">Pendiente de seleccionar</option><option value="monthly">Mensual renovable</option><option value="annual">Anual con pago único</option></select></label>
           <p className="self-end text-sm text-zinc-700">Anual facturado mensualmente: previsto para una etapa posterior. Cada periodo pertenece al acuerdo; no es una venta nueva.</p>
@@ -108,6 +128,31 @@ export function RecurringServicesPanel({tenantId,initialWorkspace}:{tenantId:str
             <button type="button" className={button} onClick={()=>field('lines',terms.lines.filter((_,j)=>j!==i))}>Quitar partida {i+1}</button>
           </div>)}
           <button type="button" className={`${button} mt-3`} disabled={terms.lines.length>=50} onClick={()=>field('lines',[...terms.lines,{lineId:crypto.randomUUID(),description:'',sku:null,quantity:null,unitPrice:null}])}>Agregar partida</button>
+        </fieldset>
+        <fieldset disabled={locked} className="space-y-3 rounded-lg border border-zinc-300 p-4">
+          <legend className="px-1 font-semibold">Documentos y destinatario · decisión de la empresa</legend>
+          <p className="text-sm text-zinc-700">Cada documento se elige por separado para este acuerdo. El recibo es opcional, incluso en servicios mensuales. Estas preferencias se guardan; esta etapa no emite ni envía documentos.</p>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={documents.invoice} onChange={e=>documentField('invoice',e.target.checked)}/>Factura por periodo</label>
+            <label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={documents.collectionNotice} onChange={e=>documentField('collectionNotice',e.target.checked)}/>Aviso de cobro opcional</label>
+            <label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={documents.paymentReceipt} onChange={e=>documentField('paymentReceipt',e.target.checked)}/>Recibo de pago opcional</label>
+          </div>
+          <p className="text-sm text-zinc-700">Si la empresa elige recibo de pago, se prepara cuando el pago esté confirmado. La factura mensual puede ser el único documento para el cliente.</p>
+          <button type="button" className={button} onClick={()=>field('documents',{invoice:true,collectionNotice:false,paymentReceipt:false,delivery:'assigned_contact',recipientContactId:documents.recipientContactId})}>Usar sólo factura para el administrador</button>
+          {hasRecurringDocuments(documents)?<label className="block">Entrega prevista<select aria-label="Entrega prevista" className={input} value={documents.delivery} onChange={e=>field('documents',{...documents,delivery:e.target.value as RecurringDocumentPolicy['delivery'],recipientContactId:null})}><option value="manual">Entrega gestionada por la empresa</option><option value="assigned_contact">Al administrador asignado de este cliente</option></select></label>:null}
+          {needsContact?<>
+            <label className="block">Administrador destinatario<select aria-label="Administrador destinatario" className={input} value={documents.recipientContactId??''} disabled={!terms.clientId||billingContacts?.clientId!==terms.clientId||!!billingContacts?.error} onChange={e=>documentField('recipientContactId',e.target.value||null)}>
+              <option value="">Seleccionar contacto del cliente</option>
+              {documents.recipientContactId&&!billingContacts?.items.some(c=>c.id===documents.recipientContactId)?<option value={documents.recipientContactId}>Destinatario guardado · verificar contacto</option>:null}
+              {(billingContacts?.clientId===terms.clientId?billingContacts.items:[]).map(c=><option key={c.id} value={c.id}>{c.name} · {c.email}</option>)}
+            </select></label>
+            <p className="text-sm text-zinc-700">{!terms.clientId?'Selecciona primero el cliente.':billingContacts?.clientId!==terms.clientId?'Consultando contactos del cliente…':billingContacts.error??(!billingContacts.items.length?'Este cliente necesita un contacto con correo en su ficha.':'Selecciona expresamente al administrador que recibirá los documentos.')} La selección no autoriza un envío.</p>
+          </>:null}
+        </fieldset>
+        <fieldset disabled={locked} className="space-y-2">
+          <legend className="font-semibold">Notas comerciales</legend>
+          <label className="block">Condiciones y observaciones opcionales<textarea className={input} rows={3} maxLength={4000} value={terms.commercialNotes??''} onChange={e=>field('commercialNotes',e.target.value)}/></label>
+          <button type="button" className={button} disabled={(terms.commercialNotes?.length??0)+PRICE_CHANGE_COMMERCIAL_NOTE.length+2>4000||terms.commercialNotes?.includes(PRICE_CHANGE_COMMERCIAL_NOTE)} onClick={()=>field('commercialNotes',[terms.commercialNotes,PRICE_CHANGE_COMMERCIAL_NOTE].filter(Boolean).join('\n\n'))}>Agregar aviso sobre cambios de precio</button>
         </fieldset>
         <label className="block">Referencia de aceptación o contratación<textarea className={input} rows={3} maxLength={2000} value={terms.acceptanceEvidence} disabled={locked} onChange={e=>field('acceptanceEvidence',e.target.value)}/></label>
         <button disabled={locked||!workspace} className={`${button} bg-zinc-900 text-white`}>{selected?.status==='active'||selected?.status==='paused'?'Guardar revisión futura':'Guardar borrador'}</button>

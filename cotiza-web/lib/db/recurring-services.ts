@@ -5,7 +5,7 @@ import { prisma } from "@/lib/db/prisma";
 import { RECURRING_CAPABILITY, RECURRING_TENANT_ID, RECURRING_TENANT_SLUG,
   RecurringError, assertSubscriptionPilot, assertActivatable, isBoundary, missingTerms, planPeriods,
   recurringActionSchema, resumeGenerationFloor, reviewRecurringRenewal, todayInZone, type RecurringAction, type RecurringStatus,
-  type RecurringTerms, type RecurringView, type RecurringWorkspace } from "@/lib/domain/recurring-services";
+  type RecurringBillingContact, type RecurringTerms, type RecurringView, type RecurringWorkspace } from "@/lib/domain/recurring-services";
 
 export type RecurringActor = { tenantId: string; actorId: string };
 type Tx = Prisma.TransactionClient;
@@ -41,6 +41,31 @@ async function checkClient(tx: Tx, tenantId: string, clientId: string | null) {
   const clients=await tx.$queryRaw<{client_id:string}[]>`SELECT client_id FROM clients
     WHERE tenant_id=${tenantId} AND client_id=${clientId} AND active=true FOR SHARE`;
   if(!clients.length) throw new RecurringError("Selecciona un cliente activo de esta empresa",422);
+}
+async function billingContacts(tx: Tx, tenantId: string, clientId: string): Promise<RecurringBillingContact[]> {
+  const rows = await tx.$queryRaw<RecurringBillingContact[]>`
+    SELECT 'primary' AS id, COALESCE(NULLIF(c.contact_name,''),c.company) AS name, c.contact_email AS email
+    FROM clients c WHERE c.tenant_id=${tenantId} AND c.client_id=${clientId} AND c.active=true
+      AND c.contact_email IS NOT NULL AND length(trim(c.contact_email))>0
+    UNION ALL
+    SELECT cc.contact_id AS id, trim(concat_ws(' ',cc.first_name,cc.last_name)) AS name, cc.email
+    FROM client_contacts cc JOIN clients c ON c.client_id=cc.client_id AND c.tenant_id=cc.tenant_id
+    WHERE c.tenant_id=${tenantId} AND c.client_id=${clientId} AND c.active=true
+      AND cc.email IS NOT NULL AND length(trim(cc.email))>0
+    ORDER BY name,id`;
+  return rows.filter(c => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.email));
+}
+export async function listRecurringBillingContacts(actor: RecurringActor, clientId: string): Promise<RecurringBillingContact[]> {
+  return scoped(actor, async tx => {
+    await checkClient(tx,actor.tenantId,clientId);
+    return billingContacts(tx,actor.tenantId,clientId);
+  });
+}
+async function checkBillingContact(tx: Tx, tenantId: string, terms: RecurringTerms) {
+  const id=terms.documents?.recipientContactId;
+  if (!id) return;
+  const contacts=terms.clientId?await billingContacts(tx,tenantId,terms.clientId):[];
+  if (!contacts.some(c => c.id===id)) throw new RecurringError("Selecciona un administrador con correo vigente de este cliente y empresa",422);
 }
 function dateString(value: Date | string) { return typeof value==="string"?value.slice(0,10):value.toISOString().slice(0,10); }
 type PeriodRow={agreement_id:string;coverage_start:Date;coverage_end:Date;prepare_on:Date;due_on:Date;terms_revision:number;state:string};
@@ -111,6 +136,7 @@ export async function actOnRecurring(actor: RecurringActor, input: RecurringActi
         if(duplicate[0]) throw new RecurringError(`Ya existe un acuerdo con estas condiciones: ${duplicate[0].agreement_number}. Revisa el acuerdo original antes de otra alta`);
       }
       await checkClient(tx,actor.tenantId,action.terms.clientId);
+      await checkBillingContact(tx,actor.tenantId,action.terms);
       const sequence=await tx.$queryRaw<{next_number:bigint}[]>`INSERT INTO recurring_counters(tenant_id,next_number)
         VALUES(${actor.tenantId},1) ON CONFLICT(tenant_id) DO UPDATE SET next_number=recurring_counters.next_number+1 RETURNING next_number`;
       const number=`SR-${String(sequence[0].next_number).padStart(10,'0')}`,id=randomUUID();
@@ -127,6 +153,7 @@ export async function actOnRecurring(actor: RecurringActor, input: RecurringActi
     if(action.action==='revise') {
       assertSubscriptionPilot(action.terms);
       await checkClient(tx,actor.tenantId,action.terms.clientId);
+      await checkBillingContact(tx,actor.tenantId,action.terms);
       if(row.status!=='draft') {
         if(!sameSchedule(row.terms,action.terms)) throw new RecurringError("Un acuerdo activo conserva cliente, moneda y calendario; requiere revisión contractual separada");
         const t=action.terms;
@@ -159,7 +186,7 @@ export async function actOnRecurring(actor: RecurringActor, input: RecurringActi
       // Idempotent generation does not change commercial revision or imply a fiscal preparation.
       return view(tx,actor.tenantId,row);
     } else {
-      if(action.action==='activate') {if(row.status!=='draft') throw new RecurringError("Sólo se activa un borrador");assertSubscriptionPilot(row.terms);assertActivatable(row.terms);await checkClient(tx,actor.tenantId,row.terms.clientId);row.status='active';}
+      if(action.action==='activate') {if(row.status!=='draft') throw new RecurringError("Sólo se activa un borrador");assertSubscriptionPilot(row.terms);assertActivatable(row.terms);await checkClient(tx,actor.tenantId,row.terms.clientId);await checkBillingContact(tx,actor.tenantId,row.terms);row.status='active';}
       if(action.action==='pause') {if(row.status!=='active') throw new RecurringError("Sólo se pausa un acuerdo activo");row.status='paused';}
       if(action.action==='resume') {
         assertSubscriptionPilot(row.terms);

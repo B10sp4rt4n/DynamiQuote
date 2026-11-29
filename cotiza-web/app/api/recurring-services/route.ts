@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { authorizeRecurring } from "@/lib/recurring-access";
-import { actOnRecurring,listRecurring,findRecurringRequest } from "@/lib/db/recurring-services";
+import { actOnRecurring,listRecurring,findRecurringRequest,listRecurringBillingContacts } from "@/lib/db/recurring-services";
 import { RecurringError,recurringActionSchema } from "@/lib/domain/recurring-services";
 
 export const dynamic='force-dynamic';
@@ -12,6 +12,11 @@ function failure(error:unknown) {
 export async function GET(request:Request) {
   try {
     const actor=await authorizeRecurring(request),url=new URL(request.url);
+    const contactsFor=url.searchParams.get('contactsFor');
+    if(contactsFor!==null) {
+      if(!contactsFor.trim() || contactsFor.length>200)return NextResponse.json({error:'Cliente inválido'},{status:422});
+      return NextResponse.json({contacts:await listRecurringBillingContacts(actor,contactsFor)},{headers:{'Cache-Control':'no-store'}});
+    }
     const requestId=url.searchParams.get('requestId');
     if(requestId!==null) {
       if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId))return NextResponse.json({error:'Clave de alta inválida'},{status:422});
