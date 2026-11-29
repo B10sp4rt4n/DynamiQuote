@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { boundary, defaultRecurringDocumentPolicy, hasRecurringDocuments, PRICE_CHANGE_COMMERCIAL_NOTE, subscriptionMode, todayInZone, type RecurringAction, type RecurringBillingContact, type RecurringDocumentPolicy, type RecurringTerms, type RecurringView, type RecurringWorkspace } from "@/lib/domain/recurring-services";
 import { RecurringRenewalNotice } from "./recurring-renewal-notice";
+import { RecurringBillingPanel } from "./recurring-billing-panel";
 
 const button="min-h-11 rounded-lg border border-zinc-400 px-4 py-2 text-sm font-semibold disabled:opacity-50";
 const input="mt-1 min-h-11 w-full rounded-lg border border-zinc-400 bg-white px-3 py-2 text-zinc-950 disabled:bg-zinc-100";
@@ -171,5 +172,6 @@ export function RecurringServicesPanel({tenantId,initialWorkspace}:{tenantId:str
       <div className="mt-4 overflow-x-auto"><table className="w-full text-left text-sm"><caption className="mb-2 text-left">Periodos planeados · no son facturas ni pagos · últimos 120</caption><thead><tr>{['Inicio','Fin exclusivo','Preparar','Pago esperado','Revisión'].map(t=><th className="p-2" key={t} scope="col">{t}</th>)}</tr></thead><tbody>{selected.periods.map(period=><tr className="border-t border-zinc-200" key={period.start}><td className="p-2 whitespace-nowrap">{day(period.start)}</td><td className="p-2 whitespace-nowrap">{day(period.end)}</td><td className="p-2 whitespace-nowrap">{day(period.prepareOn)}</td><td className="p-2 whitespace-nowrap">{day(period.dueOn)}</td><td className="p-2">{period.termsRevision}</td></tr>)}</tbody></table></div>
       {selected.periods.length===0?<p className="mt-2">Todavía no hay periodos registrados.</p>:null}
     </section>:null}
+    {selected?<RecurringBillingPanel key={`${selected.id}:${selected.revision}`} tenantId={tenantId} agreementId={selected.id} revision={selected.revision} locked={locked||dirty}/>:null}
   </div>;
 }

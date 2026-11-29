@@ -34,11 +34,17 @@ try {
   browser=await chromium.launch({headless:true,...(process.env.CHROMIUM_EXECUTABLE?{executablePath:process.env.CHROMIUM_EXECUTABLE}:{}),args:['--no-sandbox','--disable-dev-shm-usage',...(process.env.RECURRING_CHROMIUM_SINGLE_PROCESS?['--single-process','--no-zygote','--no-process-singleton']:[])]});
   const page=await browser.newPage({viewport:{width,height:1000},timezoneId:'America/Mexico_City'}),errors=[],writes=[];
   await page.clock.setFixedTime(new Date('2030-06-15T18:00:00Z'));
-  page.on('pageerror',error=>errors.push(error.message));let agreement=null,drop=false,sequence=0;
+  page.on('pageerror',error=>errors.push(error.message));let agreement=null,drop=false,sequence=0,billingLinked=false;const billingWrites=[];
+  const invoiceUuid='cccccccc-dddd-4eee-8fff-000000000000';
+  const billingData=()=>({periods:[{start:'2030-01-31',end:'2030-02-28',prepareOn:'2030-01-31',termsRevision:1,subtotal:'250.50',currency:'MXN',invoice:billingLinked?{id:'bbbbbbbb-cccc-4ddd-8eee-000000000000',uuid:invoiceUuid,proposalId:'synthetic-proposal',number:'A-1',issuedAt:'2030-03-02T10:00:00',subtotal:'250.50',currency:'MXN',linkedAt:'2030-03-03T10:00:00Z',replacesId:null,fiscalState:'unverified',checkedAt:null,satCheckedAt:null,replacementUuid:null,historyCount:1}:null}],totalPeriods:1,totalLinked:billingLinked?1:0,nextUnlinkedStart:billingLinked?null:'2030-01-31',candidates:[{proposalId:'synthetic-proposal',uuid:invoiceUuid,number:'A-1',issuedAt:'2030-03-02T10:00:00',subtotal:'250.50',currency:'MXN'}],candidatesTruncated:false});
   await page.route('**/*',async route=>{
    const req=route.request(),url=new URL(req.url());assert.equal(url.origin,origin);
    if(!url.pathname.startsWith('/api/'))return route.continue();
    assert.equal(req.headers()['x-tenant-context'],'synthetic-tenant');
+   if(url.pathname.endsWith('/billing')) {
+    if(req.method()==='POST'){const body=req.postDataJSON();billingWrites.push(body);assert.equal(body.action,'link');assert.equal(body.start,'2030-01-31');assert.equal(body.expectedUuid,invoiceUuid);billingLinked=true;}
+    return route.fulfill({json:billingData()});
+   }
    if(req.method()==='GET'&&url.searchParams.has('contactsFor'))return route.fulfill({json:{contacts:[{id:'billing-contact',name:'Administradora sintética',email:'admin@example.test'}]}});
    if(req.method()==='GET')return route.fulfill({json:url.pathname.endsWith('/api/recurring-services')&&!url.searchParams.has('requestId')?{agreements:agreement?[agreement]:[],clients:[{id:'synthetic-client',name:'Cliente sintético'}],hasMore:false,clientsTruncated:false}:{agreement}});
    assert.equal(url.pathname,'/api/recurring-services');const body=req.postDataJSON();writes.push(body);
@@ -65,6 +71,10 @@ try {
   await page.getByLabel('Motivo y evidencia de esta decisión',{exact:true}).fill('Aceptación confirmada');await page.getByRole('button',{name:'Activar con evidencia',exact:true}).click();await page.getByRole('heading',{name:'SR-0000000001 · Activo',exact:true}).waitFor();
   await page.getByText('Renovación · próximos 30 días',{exact:true}).first().waitFor();assert.equal(await page.getByRole('link',{name:'Ver ficha del cliente',exact:true}).getAttribute('href'),'/clientes/synthetic-client');
   await page.getByRole('button',{name:'Registrar periodos',exact:true}).click();await page.getByRole('cell',{name:'28/02/2030',exact:true}).waitFor();await capture('calendar');
+  await page.getByRole('button',{name:'Ver facturación por periodo',exact:true}).click();await page.getByRole('button',{name:'Elegir factura para 31/01/2030',exact:true}).click();
+  await page.getByLabel('Factura existente del cliente',{exact:true}).selectOption('synthetic-proposal');await page.getByLabel('Evidencia del periodo que cubre la factura',{exact:true}).fill('Mensualidad sintética de enero');
+  await page.getByRole('button',{name:'Guardar vínculo de factura',exact:true}).click();await page.getByText('Factura vinculada · vigencia por verificar',{exact:true}).waitFor();await capture('invoice-linked');
+  assert.equal(await page.getByRole('link',{name:'Ver documento de origen',exact:true}).getAttribute('href'),'/propuestas?proposalId=synthetic-proposal');assert.equal(billingWrites.length,1);
   await page.getByLabel('Motivo y evidencia de esta decisión',{exact:true}).fill('Pausa acordada');drop=true;await page.getByRole('button',{name:'Pausar',exact:true}).click();await page.getByRole('alert').waitFor();assert.equal(await page.getByRole('button',{name:'Registrar periodos',exact:true}).isDisabled(),true);assert.equal(await page.getByRole('button',{name:'Nuevo acuerdo',exact:true}).isDisabled(),true);await capture('uncertain');
   await page.getByRole('button',{name:'Consultar resultado antes de continuar',exact:true}).click();await page.getByRole('heading',{name:'SR-0000000001 · Pausado',exact:true}).waitFor();assert.equal(await page.getByRole('button',{name:'Registrar periodos',exact:true}).isDisabled(),true);
   await page.getByLabel('Motivo y evidencia de esta decisión',{exact:true}).fill('Reanudación acordada');await page.getByLabel('Inicio de periodo o reanudación',{exact:true}).fill('2030-03-31');await page.getByRole('button',{name:'Reanudar desde fecha seleccionada',exact:true}).click();await page.getByRole('heading',{name:'SR-0000000001 · Activo',exact:true}).waitFor();await capture('resumed');
@@ -85,7 +95,7 @@ try {
   assert.equal(await page.getByLabel('Fecha de reanudación anual',{exact:true}).inputValue(),'2030-06-15');
   await page.getByLabel('Motivo y evidencia de esta decisión',{exact:true}).fill('Reanudación de planeación anual');await page.getByRole('button',{name:'Reanudar vigencia anual',exact:true}).click();await page.getByRole('heading',{name:'SR-0000000002 · Activo',exact:true}).waitFor();
   assert.equal(writes.at(-1).resumeOn,'2030-06-15');assert.equal(agreement.terms.endsOn,'2031-01-01');assert.equal(agreement.periods.length,1);await capture('annual-resumed');
-  assert.deepEqual(errors,[]);assert.equal(writes.length,10);results.push({width,errors,mutations:writes.length,modalities:['monthly','annual']});await browser.close();browser=null;
+  assert.deepEqual(errors,[]);assert.equal(writes.length,10);results.push({width,errors,mutations:writes.length,billingMutations:billingWrites.length,modalities:['monthly','annual']});await browser.close();browser=null;
  }
  await writeFile(path.join(artifacts,'results.json'),JSON.stringify({synthetic:true,results},null,2));console.log(JSON.stringify({ok:true,results}));
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}

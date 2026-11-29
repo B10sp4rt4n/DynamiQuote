@@ -32,6 +32,7 @@ async function scoped<T>(actor: RecurringActor, operation: (tx: Tx) => Promise<T
     return operation(tx);
   },{maxWait:5000,timeout:15000});
 }
+export { scoped as withRecurringScope };
 async function event(tx: Tx, actor: RecurringActor, id: string, type: string, payload: unknown) {
   await tx.$executeRaw`INSERT INTO recurring_events(event_id,tenant_id,agreement_id,event_type,actor_id,payload)
     VALUES(${randomUUID()}::uuid,${actor.tenantId},${id}::uuid,${type},${actor.actorId},${JSON.stringify(payload)}::jsonb)`;

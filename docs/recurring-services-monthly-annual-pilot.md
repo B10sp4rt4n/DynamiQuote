@@ -1,6 +1,6 @@
 # Suscripciones CDC: piloto mensual y anual
 
-Actualización del 29 de noviembre de 2026. Integración para revisión; piloto apagado.
+Actualización del 29 de noviembre de 2026. Integración para revisión; producción apagada.
 
 ## Alcance
 
@@ -57,6 +57,52 @@ CFDI, no registra pagos ni prepara o manda correo. Vincular la factura real con
 el periodo, preparar documentos y revisar su envío son las siguientes etapas.
 No se habilita un envío recurrente por guardar estas preferencias.
 
+## Conciliación de facturas por periodo (R2)
+
+«Facturación por periodo» muestra los periodos con su subtotal y revisión de
+condiciones, la factura vinculada y el primer periodo registrado sin vínculo.
+La asignación de cobertura es explícita y requiere una referencia escrita:
+no se infiere un mes a partir de la fecha de emisión. Un periodo sin vínculo
+significa que falta conciliarlo, no demuestra que nunca haya sido facturado.
+
+Esta etapa admite una factura completa por periodo, ya timbrada y guardada en
+Cotiza. Verifica el cliente exacto a través de la cotización de origen de la
+propuesta; comprueba UUID, estructura CFDI 4.0 de ingreso, RFC emisor y receptor,
+moneda y subtotal neto de descuentos. Compara el importe con la revisión guardada
+del periodo usando aritmética decimal y redondeo final a centavos. No valida
+sellos ni sustituye una consulta fiscal. Facturas externas no importadas,
+agrupadas o con cobertura parcial quedan para conciliación adicional.
+
+El vínculo guarda UUID, propuesta, borrador fiscal, huella SHA-256 del XML,
+cabecera del documento, cobertura, actor y evidencia. No cambia la factura,
+propuesta, venta original ni revisión comercial. Repetir el mismo vínculo lo
+recupera. Los locks y restricciones de unicidad impiden asignar un UUID a dos
+periodos o crear dos facturas iniciales para la misma cobertura.
+
+Vincular no acredita pago ni vigencia. «Revisar vigencia» sólo lee cancelación
+y observaciones SAT ya guardadas por Digestor; no solicita una consulta nueva,
+un timbre ni cancelación. La respuesta debe corresponder al mismo UUID. Una
+observación positiva se muestra con fecha y caduca a las 24 horas; errores,
+cancelación pendiente y respuestas inciertas mantienen el aviso de revisión.
+Una cancelación confirmada se conserva. Para agregar otra factura al mismo
+periodo se exige esa cancelación y el UUID de reemplazo si la evidencia lo
+declara. Se encadena el nuevo vínculo al anterior; la pantalla expone hasta
+20 referencias anteriores y el contador completo. No declara por sí misma
+una sustitución fiscal ni la ejecuta.
+
+La migración aditiva `20261129_recurring_invoice_links.sql` se aplica después
+de R1 y crea únicamente vínculos y observaciones append-only, con RLS forzado.
+El rol de la aplicación necesita SELECT, INSERT en ambas tablas y SELECT en
+proposals, quotes y formal_proposals. No necesita UPDATE/DELETE ni DDL sobre
+ellas. La API usa las mismas puertas de tenant, usuario y origen de R1. Una
+respuesta de escritura incierta obliga a releer antes de repetir.
+
+Se verificaron por lectura los permisos del rol de staging sobre contactos,
+clientes, propuestas y cotizaciones, sin CREATE de esquema. La sesión de Clerk
+del navegador de esta revisión no estaba abierta; no se sustituyó por un
+bootstrap ni se alteraron usuarios o autenticación. La comprobación de la
+pantalla con ese operador sigue pendiente del acceso normal.
+
 ## Pausa y reanudación
 
 Pausar detiene el registro de periodos. No suspende la cobertura comercial, amplía
@@ -86,7 +132,8 @@ altas llegan simultáneamente. Es una protección por huella del contenido inici
 cambiar título, representación decimal u otros términos puede producir una
 huella distinta. No sustituye el manifiesto por identidad externa del contrato.
 
-R1 no guarda aún el vínculo periodo–factura ni un corte inicial de migración.
+R2 guarda el vínculo periodo–factura; el corte inicial de migración y la
+incorporación de acuerdos reales siguen pendientes de revisión comercial.
 No usar effectiveFrom para falsear el inicio histórico: la primera revisión
 debe empezar con el contrato. No automatizar históricos o emisión de periodos
 anteriores. Comprobar pago pertenece a la conciliación posterior; no es requisito
@@ -135,11 +182,12 @@ No se han cargado clientes reales ni cambiado configuraciones o credenciales.
 
 ## Próximas entregas
 
-1. Vínculo de acuerdos/periodos con facturas existentes, sin retimbrar históricos.
+1. Conciliar acuerdos existentes con sus facturas e históricos mediante R2.
 2. Preparación fiscal por periodo, idempotencia y recuperación de resultado incierto.
 3. Notificaciones internas y borradores; envío de correo sujeto a autorización.
 4. CIMA: facturado, cobrado y pendiente, conservando la venta original.
 5. Autofacturación y emisión recurrente con políticas explícitas.
 
-Estas etapas no se entregan por #138. Los eventos locales no equivalen a
-preservación Recordia/HotVault y la sesión única de CDC es trabajo separado.
+La preparación fiscal, CIMA y los envíos no se entregan por #138. Los eventos
+locales no equivalen a preservación Recordia/HotVault y la sesión única de CDC
+es trabajo separado.

@@ -38,3 +38,20 @@ export function readInvoiceStamp(encoded: string, expectedUuid?: string | null) 
   if (!INVOICE_UUID_PATTERN.test(uuid) || (expectedUuid && uuid.toLowerCase() !== expectedUuid.toLowerCase())) throw Error("El UUID no coincide con el XML de la factura");
   return { uuid, bytes };
 }
+
+/** Identity from the already validated CFDI namespace, never from similarly named foreign nodes. */
+export function readInvoiceIdentity(encoded: string, expectedUuid: string) {
+  const stamp = readInvoiceStamp(encoded, expectedUuid);
+  const parsed = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: "@", parseAttributeValue: false }).parse(stamp.bytes.toString("utf8"));
+  const root = children(parsed, {}, CFDI, "Comprobante")[0];
+  const attribute = (node: Node, key: string) => String(node[`@${key}`] ?? "").trim();
+  const emitter = children(root.node, root.ns, CFDI, "Emisor")[0].node;
+  const receptor = children(root.node, root.ns, CFDI, "Receptor")[0].node;
+  return {
+    uuid: stamp.uuid.toLowerCase(), emitterRfc: attribute(emitter, "Rfc").toUpperCase(),
+    receptorRfc: attribute(receptor, "Rfc").toUpperCase(), currency: attribute(root.node, "Moneda"),
+    subtotal: attribute(root.node, "SubTotal"), discount: attribute(root.node, "Descuento") || "0",
+    number: [attribute(root.node, "Serie"), attribute(root.node, "Folio")].filter(Boolean).join("-"),
+    issuedAt: attribute(root.node, "Fecha"),
+  };
+}
