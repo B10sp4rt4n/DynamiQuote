@@ -21,6 +21,7 @@ import { invoiceBasisFingerprint } from "@/lib/domain/invoice-profile";
 
 import { verifyClassification } from "@/lib/db/fiscal-classifications";
 import { recoverInvoicePreparation } from "@/lib/db/invoice-preparations";
+import { getFiscalWorkspaceAccess } from "@/lib/suite/fiscal-workspace";
 
 type RouteContext = {
   params: Promise<{ proposalId: string }>;
@@ -33,7 +34,13 @@ export async function GET(_: Request, context: RouteContext) {
   }
 
   if (!isDigestorFiscalEnabledForTenant(tenant.id)) {
-    return NextResponse.json({ error: "La facturación no está habilitada para este tenant" }, { status: 403 });
+    const previewOnly = getFiscalWorkspaceAccess(tenant.id).previewOnly;
+    return NextResponse.json({
+      code: previewOnly ? "FISCAL_PREVIEW_UNAVAILABLE" : "FISCAL_NOT_ENABLED",
+      error: previewOnly
+        ? "La consulta fiscal no está disponible en esta vista previa. Abre la misma propuesta en Cotiza de producción para consultar su factura o prefactura."
+        : "La facturación no está habilitada para esta empresa.",
+    }, { status: 403, headers: { "Cache-Control": "no-store" } });
   }
 
   const { proposalId } = await context.params;

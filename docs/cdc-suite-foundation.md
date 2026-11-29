@@ -75,6 +75,8 @@ El menú inicialmente reutilizaba la comprobación de conexión operativa de Dig
 
 La visibilidad del espacio se separa de la capacidad operativa. Una asignación explícita CDC_FISCAL_PREVIEW_TENANT_ID, limitada a la rama de vista previa y al entorno VERCEL_ENV=preview, permite consultar las propuestas de la empresa activa mediante el lector y los permisos existentes. No habilita las APIs fiscales ni copia credenciales de producción. La página identifica el modo de consulta y omite la configuración operativa.
 
+La vista previa identifica la consulta comercial de propuestas y dirige la consulta de facturas/prefacturas al mismo documento en producción. Si se solicita directamente su estado fiscal, responde 403 sin leer la propuesta ni llamar a Digestor, con código `FISCAL_PREVIEW_UNAVAILABLE` sólo para la empresa asignada a esa vista previa. Una empresa sin capacidad fiscal recibe un código distinto; el mensaje no atribuye la limitación del entorno a un permiso personal.
+
 ## Criterios comunes
 
 La homologación semántica y su cobertura se definen en [CDC: criterios comunes v1](cdc-common-criteria.md). El contrato `cdc-criteria/1` agrega lectura fiscal común a la base visual. Empresa, permisos, importes, referencias e historia tienen criterios de aceptación explícitos y una matriz de implementación.

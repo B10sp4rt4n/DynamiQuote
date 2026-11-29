@@ -42,8 +42,8 @@ it("shows the preview workspace without configuration or an operational claim", 
   mocks.context.mockResolvedValue({ id: "company-a", userId: "owner", userRole: "owner" });
   mocks.access.mockReturnValue({ visible: true, operationsEnabled: false, previewOnly: true });
   const html = renderToStaticMarkup(await FiscalPage());
-  expect(html).toContain("Vista previa de consulta");
-  expect(html).toContain("La emisión fiscal no está disponible");
+  expect(html).toContain("Vista previa de propuestas");
+  expect(html).toContain("La consulta de facturas y la emisión fiscal están disponibles en Cotiza de producción");
   expect(html).toContain("PROP-001");
   expect(html).not.toContain("Configuración fiscal");
   expect(html).not.toContain("consultar o preparar");

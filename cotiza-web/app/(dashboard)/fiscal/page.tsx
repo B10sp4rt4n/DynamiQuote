@@ -22,8 +22,8 @@ export default async function FiscalPage() {
   return <section className="rounded-xl border border-zinc-200 bg-white p-5 sm:p-6">
     <p className="text-xs font-semibold uppercase tracking-widest text-zinc-500">CDC Fiscal · Digestor Fiscal</p>
     <h1 className="mt-2 text-2xl font-semibold text-zinc-900">Documentos de tus propuestas</h1>
-    {access.previewOnly ? <p role="status" className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">Vista previa de consulta. La emisión fiscal no está disponible en este entorno.</p> : null}
-    <p className="mt-3 max-w-3xl text-sm text-zinc-600">{access.operationsEnabled ? "Abre una propuesta ganada para consultar o preparar sus documentos fiscales." : "Abre una propuesta ganada para revisar sus referencias y documentos disponibles."} Cada operación conserva sus permisos y confirmaciones.</p>
+    {access.previewOnly ? <p role="status" className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">Vista previa de propuestas. La consulta de facturas y la emisión fiscal están disponibles en Cotiza de producción.</p> : null}
+    <p className="mt-3 max-w-3xl text-sm text-zinc-600">{access.operationsEnabled ? "Abre una propuesta ganada para consultar o preparar sus documentos fiscales." : "Abre una propuesta ganada para revisar sus referencias comerciales. Para consultar su factura o prefactura, abre la misma propuesta en producción."} Cada operación conserva sus permisos y confirmaciones.</p>
     <p className="mt-3 text-xs text-zinc-500">Fuente: propuestas de Cotiza. Esta lista no representa el universo de facturas ni una consulta de estado al SAT.</p>
     {canSeeAll && access.operationsEnabled ? <Link href="/configuracion/facturacion" className="mt-4 inline-flex min-h-11 items-center rounded-lg border border-zinc-300 px-4 text-sm font-medium">Configuración fiscal</Link> : null}
     {page.items.length ? <ul className="mt-5 divide-y divide-zinc-200">
