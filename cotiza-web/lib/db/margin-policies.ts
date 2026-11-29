@@ -110,6 +110,16 @@ function mapRow(row: MarginPolicyRow | null, tenantId: string): MarginPolicySumm
 async function ensureMarginPolicyTable(): Promise<void> {
   if (marginPolicyTableReady) return;
 
+  // Existing schemas must be readable by runtime roles without CREATE privileges.
+  // Bootstrap remains available only when the table is actually absent.
+  const existing = await prisma.$queryRaw<{ present: boolean }[]>`
+    SELECT to_regclass('public.tenant_margin_policies') IS NOT NULL AS present
+  `;
+  if (existing[0]?.present === true) {
+    marginPolicyTableReady = true;
+    return;
+  }
+
   await prisma.$executeRawUnsafe(`
     CREATE TABLE IF NOT EXISTS tenant_margin_policies (
       tenant_id TEXT PRIMARY KEY REFERENCES tenants(tenant_id) ON DELETE CASCADE ON UPDATE CASCADE,
