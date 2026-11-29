@@ -184,6 +184,10 @@ export async function POST(request: Request, context: RouteContext) {
     }
     const draft = await createBillingDraft({
       currency,
+      commercialOrigin: process.env.DIGESTOR_CDC_ORIGIN_ENABLED === 'true' &&
+        tenant.id === process.env.DIGESTOR_FISCAL_TENANT_ID && !isDigestorFiscalSandboxTenant(tenant.id)
+        ? { cotiza_tenant_id: tenant.id, proposal_id: proposal.proposalId,
+            revision_fingerprint: invoiceBasisFingerprint(proposal) } : undefined,
       customerName: input.customerName,
       customerRegimen: input.customerRegimen,
       customerRfc: input.customerRfc,

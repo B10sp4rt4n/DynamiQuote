@@ -59,6 +59,7 @@ const request = (overrides: Record<string, unknown> = {}) => new Request("http:/
 });
 
 describe("no regenerar prefacturas timbradas", () => {
+  afterEach(() => vi.unstubAllEnvs());
   beforeEach(() => {
     vi.resetAllMocks();
     mocks.validate.mockResolvedValue({ valid: true });
@@ -71,6 +72,19 @@ describe("no regenerar prefacturas timbradas", () => {
     mocks.getTenantProfile.mockResolvedValue({ rfc: "AAA010101AAA", razonSocial: "Emisor", fiscalRegime: "601", fiscalZipCode: "06100" });
     mocks.createDraft.mockResolvedValue({ id: "d2" });
     mocks.saveDraft.mockResolvedValue(true);
+  });
+
+  it('sends structured origin only for the enabled authenticated company', async () => {
+    vi.stubEnv('DIGESTOR_CDC_ORIGIN_ENABLED', 'true');
+    vi.stubEnv('DIGESTOR_FISCAL_TENANT_ID', 't1');
+    expect((await POST(request(), ctx)).status).toBe(201);
+    expect(mocks.createDraft.mock.calls[0][0].commercialOrigin).toEqual({
+      cotiza_tenant_id: 't1', proposal_id: 'p1', revision_fingerprint: invoiceBasisFingerprint(proposalFixture),
+    });
+    mocks.createDraft.mockClear();
+    vi.stubEnv('DIGESTOR_FISCAL_TENANT_ID', 'another');
+    await POST(request(), ctx);
+    expect(mocks.createDraft.mock.calls[0][0].commercialOrigin).toBeUndefined();
   });
 
   it.each([
