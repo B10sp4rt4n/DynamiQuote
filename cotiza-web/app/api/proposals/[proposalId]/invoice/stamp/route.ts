@@ -2,6 +2,7 @@ import { isProposalVisibleToViewer } from "@/lib/db/proposals";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { readInvoiceStamp } from "@/lib/domain/invoice-stamp";
+import { confirmSavedCommercialOrigin } from '@/lib/integrations/commercial-origin-binding';
 
 import { getCurrentTenantContext } from "@/lib/auth/tenant-context";
 import { isDigestorFiscalEnabledForTenant, stampBillingDraft } from "@/lib/integrations/digestor-fiscal";
@@ -69,6 +70,10 @@ export async function POST(request: Request, context: RouteContext) {
 
   // El compare-and-set en BD evita que dos solicitudes concurrentes lancen
   // al PAC el mismo borrador. Ante timeout el estado queda en 'stamping'.
+  try { await confirmSavedCommercialOrigin(tenant.id, proposalId, invoice.draftId); }
+  catch {
+    return NextResponse.json({ error: 'La confirmación documental está pendiente. Reintenta; aún no se solicitó el timbrado.' }, { status: 503 });
+  }
   const claimed = await claimProposalInvoiceStampByTenant(tenant.id, proposalId, invoice.draftId);
   if (!claimed) {
     return NextResponse.json({ error: "La propuesta o prefactura cambió, o ya hay un timbrado iniciado. Recarga antes de continuar." }, { status: 409 });

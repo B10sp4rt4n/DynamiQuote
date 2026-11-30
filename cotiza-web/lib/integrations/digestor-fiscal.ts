@@ -238,6 +238,17 @@ export async function getBillingDraft(draftId: string): Promise<DigestorFiscalDr
   return mapDraft(raw);
 }
 
+export type CommercialBindingEvidence = { event_id: string; event_sha256: string; event_payload: string };
+export type CommercialBindingReceipt = {
+  confirmed: boolean; draft_id: string; event_id: string; event_sha256: string;
+  commercial_origin: { cotiza_tenant_id: string; proposal_id: string; revision_fingerprint: string };
+};
+export async function confirmBillingDraftOrigin(draftId: string, evidence: CommercialBindingEvidence) {
+  return request<CommercialBindingReceipt>(`/v1/billing/drafts/${encodeURIComponent(draftId)}/commercial-origin/confirm`, {
+    method: 'POST', body: JSON.stringify(evidence),
+  });
+}
+
 export type StampBillingDraftResult = {
   draft: DigestorFiscalDraft;
   ok: boolean;

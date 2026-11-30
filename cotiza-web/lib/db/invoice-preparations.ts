@@ -18,6 +18,32 @@ export function preparationEvent(tenantId: string, proposalId: string, draftId: 
     event_type: TYPE, event_hash, payload, created_at: new Date() };
 }
 
+export async function getCommittedCommercialBinding(tenantId: string, proposalId: string, draftId: string) {
+  // Read committed linkage and its audit evidence from the same database snapshot.
+  // Never reconstruct an acknowledgement from the browser's request alone.
+  return prisma.$transaction(async tx => {
+    const proposal = await tx.proposals.findFirst({
+      where: { tenant_id: tenantId, proposal_id: proposalId, invoice_draft_id: draftId, outcome: 'won' },
+      select: { proposal_id: true },
+    });
+    if (!proposal) return null;
+    const row = await tx.proposal_audit_events.findFirst({
+      where: { tenant_id: tenantId, proposal_id: proposalId, event_type: TYPE,
+        payload: { contains: JSON.stringify({ draftId }).slice(1, -1) } },
+      orderBy: [{ created_at: 'asc' }, { event_id: 'asc' }],
+      select: { event_id: true, event_hash: true, payload: true },
+    });
+    if (!row?.payload || createHash('sha256').update(row.payload).digest('hex') !== row.event_hash
+        || row.event_id !== `ipr_${row.event_hash}`) return null;
+    let data;
+    try { data = JSON.parse(row.payload); } catch { return null; }
+    if (data.version !== 1 || data.type !== TYPE || data.tenantId !== tenantId
+        || data.proposalId !== proposalId || data.draftId !== draftId
+        || !data.actorUserId || !data.emitter?.rfc || !createProposalInvoiceSchema.safeParse(data.input).success) return null;
+    return { event_id: row.event_id, event_sha256: row.event_hash, event_payload: row.payload };
+  }, { isolationLevel: 'RepeatableRead' });
+}
+
 export async function recoverInvoicePreparation(input: { tenantId: string; proposalId: string; draftId: string;
   actorUserId: string; fingerprint: string; emitter: InvoicePreparation["emitter"]; itemNumbers: number[] }) {
   const rows = await prisma.proposal_audit_events.findMany({

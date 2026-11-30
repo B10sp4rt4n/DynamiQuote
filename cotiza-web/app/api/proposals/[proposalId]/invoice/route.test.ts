@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
-vi.mock("@/lib/db/invoice-preparations", () => ({ recoverInvoicePreparation: async () => null }));
+vi.mock("@/lib/db/invoice-preparations", () => ({ recoverInvoicePreparation: async () => null,
+  getCommittedCommercialBinding: mocks.bindingEvidence }));
 vi.mock("@/lib/db/fiscal-classifications", () => ({ verifyClassification: mocks.verify }));
 
 const mocks = vi.hoisted(() => ({
+  bindingEvidence: vi.fn(),
+  confirmOrigin: vi.fn(),
   validate: vi.fn(),
   verify: vi.fn(),
   visible: vi.fn(),
@@ -20,6 +23,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/auth/tenant-context", () => ({ getCurrentTenantContext: mocks.tenant }));
 vi.mock("@/lib/integrations/digestor-fiscal", () => ({
+  confirmBillingDraftOrigin: mocks.confirmOrigin,
   isDigestorFiscalEnabledForTenant: mocks.enabled,
   createBillingDraft: mocks.createDraft,
   validateSatClassifications: mocks.validate,
@@ -85,6 +89,31 @@ describe("no regenerar prefacturas timbradas", () => {
     vi.stubEnv('DIGESTOR_FISCAL_TENANT_ID', 'another');
     await POST(request(), ctx);
     expect(mocks.createDraft.mock.calls[0][0].commercialOrigin).toBeUndefined();
+  });
+
+  it('confirms only after the local save and leaves a lost response recoverable', async () => {
+    vi.stubEnv('DIGESTOR_CDC_ORIGIN_ENABLED', 'true');vi.stubEnv('DIGESTOR_FISCAL_TENANT_ID', 't1');
+    const evidence={event_id:'ipr_'+'a'.repeat(64),event_sha256:'a'.repeat(64),
+      event_payload:JSON.stringify({input:{itemsFingerprint:invoiceBasisFingerprint(proposalFixture)}})};
+    mocks.bindingEvidence.mockResolvedValue(evidence);
+    mocks.confirmOrigin.mockRejectedValueOnce(new Error('response lost'));
+    const first=await POST(request(),ctx);
+    expect(first.status).toBe(201);
+    expect((await first.json()).deliveryBinding.state).toBe('pending');
+    expect(mocks.bindingEvidence.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.saveDraft.mock.invocationCallOrder[0]);
+    mocks.confirmOrigin.mockResolvedValue({confirmed:true,draft_id:'d2',event_id:evidence.event_id,
+      event_sha256:evidence.event_sha256,commercial_origin:{cotiza_tenant_id:'t1',proposal_id:'p1',
+        revision_fingerprint:invoiceBasisFingerprint(proposalFixture)}});
+    const second=await POST(request(),ctx);
+    expect((await second.json()).deliveryBinding.state).toBe('confirmed');
+    expect(mocks.confirmOrigin).toHaveBeenNthCalledWith(2,'d2',evidence);
+  });
+
+  it('never confirms a draft when the local compare-and-set loses', async () => {
+    vi.stubEnv('DIGESTOR_CDC_ORIGIN_ENABLED','true');vi.stubEnv('DIGESTOR_FISCAL_TENANT_ID','t1');
+    mocks.saveDraft.mockResolvedValue(false);
+    expect((await POST(request(),ctx)).status).toBe(409);
+    expect(mocks.bindingEvidence).not.toHaveBeenCalled();expect(mocks.confirmOrigin).not.toHaveBeenCalled();
   });
 
   it.each([

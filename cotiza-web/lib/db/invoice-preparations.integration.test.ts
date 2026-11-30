@@ -89,4 +89,16 @@ suite("Prefactura persistence against disposable PostgreSQL; catalog synthetic a
       expect((await db.proposals.findUniqueOrThrow({ where: { proposal_id: proposalId } })).invoice_draft_id).toBeNull();
     } finally { await db.$executeRawUnsafe("ALTER TABLE proposal_audit_events DROP CONSTRAINT synthetic_preparation_failure"); }
   });
+
+  it('replays a saved draft without duplicating evidence and attests only a current committed link',async()=>{
+    expect(await invoices.saveProposalInvoiceDraftByTenant(tenantId,proposalId,'synthetic-draft',null,preparation)).toBe(true);
+    // The original HTTP response was lost after commit; both old and current expected IDs are safe.
+    expect(await invoices.saveProposalInvoiceDraftByTenant(tenantId,proposalId,'synthetic-draft',null,preparation)).toBe(true);
+    expect(await db.proposal_audit_events.count({where:{tenant_id:tenantId,proposal_id:proposalId,event_type:'invoice_preparation_saved'}})).toBe(1);
+    const receipt=await preparations.getCommittedCommercialBinding(tenantId,proposalId,'synthetic-draft');
+    expect(receipt?.event_payload).toContain('synthetic-draft');
+    expect(await preparations.getCommittedCommercialBinding('other',proposalId,'synthetic-draft')).toBeNull();
+    await db.proposals.update({where:{proposal_id:proposalId},data:{invoice_draft_id:'other-draft'}});
+    expect(await preparations.getCommittedCommercialBinding(tenantId,proposalId,'synthetic-draft')).toBeNull();
+  });
 });
