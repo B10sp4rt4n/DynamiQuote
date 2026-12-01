@@ -108,6 +108,15 @@ suite("consolidation with actual PostgreSQL transactions", () => {
     const rejected = await api.actOnWin("a", "p", financial, { action: "decide", expectedRevision: 3, ruleId: "finance", decision: "rejected", evidence: "Crédito suspendido" });
     expect(rejected.state).toBe("blocked"); expect(rejected.requirements.find(r => r.id === "legal")?.decision).toBeNull();
     expect((await db.proposals.findUniqueOrThrow({ where: { proposal_id: "p" } })).outcome).toBeNull();
+    const { listAuthorizationWorklist } = await import("./authorization-worklist");
+    const sent = await listAuthorizationWorklist("a", seller);
+    const entry = sent.cases.find(item => item.proposalId === "p")!;
+    expect(entry.sentByMe).toBe(true); expect(entry.state).toBe("blocked");
+    expect(entry.decisions?.find(item => item.current && item.decision === "rejected")).toMatchObject({ actorName: "finance Synthetic", reason: "Crédito suspendido" });
+    expect(new Set(entry.decisions?.map(item => item.id)).size).toBe(entry.decisions?.length);
+    expect((await listAuthorizationWorklist("a", legal)).cases.find(item => item.proposalId === "p")).toMatchObject({ sentByMe: false, receivedByMe: true });
+    expect((await listAuthorizationWorklist("a", legal)).canSeeCompany).toBe(false);
+    await expect(listAuthorizationWorklist("a", { userId: "intruder", userRole: "owner", isSuperAdmin: false })).rejects.toMatchObject({ status: 403 });
   });
   it("detects document changes and requires an explicit fresh acceptance", async () => {
     await db.formal_proposals.update({ where: { proposal_doc_id: "formal-p" }, data: { currency: "USD" } });
@@ -304,5 +313,28 @@ suite("consolidation with actual PostgreSQL transactions", () => {
     await expect(api.actOnWin("a", "file-rollback", seller, { ...input, expectedPolicyRevision: procurementPolicy.revision }, file)).rejects.toMatchObject({ status: 422 });
     expect((await pool.query("SELECT count(*) FROM customer_acceptance_files WHERE proposal_id='file-rollback'")).rows[0].count).toBe("0");
     expect((await api.getWinView("a", "file-rollback", seller)).case).toBeNull();
+  });
+  it("preserves an internal rejection across correction and resubmission without duplicating the proposal or reopening discarded work", async () => {
+    const { listAuthorizationWorklist } = await import("./authorization-worklist");
+    const { clearProposalApprovalsByTenant } = await import("./proposal-approvals");
+    const id = "internal-history";
+    await db.proposals.create({ data: { proposal_id: id, tenant_id: "a", status: "rejected", created_by: "seller", created_by_user_id: "seller", created_at: new Date("2026-01-01") } });
+    await db.proposal_approvals.create({ data: { approval_id: "rejection-to-keep", tenant_id: "a", proposal_id: id, approver_user_id: "other-owner", approver_role: "owner", decision: "rejected", reason: "Corregir condiciones de pago", created_at: new Date("2026-10-02T18:00:00Z") } });
+    let work = await listAuthorizationWorklist("a", seller);
+    expect(work.cases.find(item => item.proposalId === id)).toMatchObject({ state: "internal_rejected", sentByMe: true, decisions: [expect.objectContaining({ reason: "Corregir condiciones de pago", actorName: "other-owner Synthetic", current: true })] });
+    await clearProposalApprovalsByTenant("a", id); await clearProposalApprovalsByTenant("a", id);
+    expect(await db.proposal_approvals.count({ where: { proposal_id: id } })).toBe(0);
+    expect(await db.proposal_audit_events.count({ where: { proposal_id: id, event_type: "internal_approval_decision" } })).toBe(1);
+    await db.proposals.update({ where: { proposal_id: id }, data: { status: "draft" } });
+    work = await listAuthorizationWorklist("a", seller);
+    expect(work.cases.filter(item => item.proposalId === id)).toHaveLength(1);
+    expect(work.cases.find(item => item.proposalId === id)).toMatchObject({ state: "internal_correction", decisions: [expect.objectContaining({ reason: "Corregir condiciones de pago", current: false })] });
+    await db.proposals.update({ where: { proposal_id: id }, data: { status: "in_review" } });
+    expect((await listAuthorizationWorklist("a", seller)).cases.find(item => item.proposalId === id)?.state).toBe("internal_pending");
+    await db.proposals.update({ where: { proposal_id: id }, data: { outcome: "discarded" } });
+    expect((await listAuthorizationWorklist("a", seller)).cases.find(item => item.proposalId === id)?.state).toBe("internal_withdrawn");
+    const { revision, ...configuration } = await api.getWinPolicy("a");
+    await api.saveWinPolicy("a", seller, { ...configuration, reviewNoticeUserIds: [seller.userId] }, revision);
+    expect((await listAuthorizationWorklist("a", { userId: "other-owner", userRole: "owner", isSuperAdmin: false })).cases.find(item => item.proposalId === id)?.receivedByMe).toBe(true);
   });
 });

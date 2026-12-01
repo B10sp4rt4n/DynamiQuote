@@ -58,6 +58,7 @@ async function liveActor(tx: Tx, tenantId: string, actor: WinActor): Promise<Win
   if (!["owner", "admin", "user", "superadmin"].includes(user.role)) throw new WinError("Rol no autorizado", 403);
   return { userId: actor.userId, userRole: user.role as WinActor["userRole"], isSuperAdmin: actor.isSuperAdmin && user.role === "superadmin" };
 }
+export function getLiveApprovalActor(tenantId: string, actor: WinActor) { return liveActor(prisma, tenantId, actor); }
 function canManage(actor: WinActor) { return actor.isSuperAdmin || actor.userRole === "owner"; }
 function canSeeAll(actor: WinActor) { return canManage(actor) || actor.userRole === "admin"; }
 async function document(tx: Tx, tenantId: string, proposalId: string, actor: WinActor) {
@@ -96,7 +97,7 @@ export async function listWinCases(tenantId: string, inputActor: WinActor): Prom
         WHERE i.tenant_id=p.tenant_id AND i.proposal_id=p.proposal_id AND i.status<>'deleted') i ON true
       WHERE c.tenant_id=${tenantId} ORDER BY (c.snapshot->>'acceptedAt') DESC,c.proposal_id`;
     const visible = rows.filter(row => canSeeAll(actor) || row.created_by_user_id === actor.userId || row.snapshot.rules.some(rule => mayApprove(rule, actor, row.created_by_user_id)));
-    const ids = [...new Set(visible.flatMap(row => [row.snapshot.acceptedBy, ...row.snapshot.rules.flatMap(rule => rule.approverUserIds)]))];
+    const ids = [...new Set(visible.flatMap(row => [row.snapshot.acceptedBy, ...row.snapshot.rules.flatMap(rule => rule.approverUserIds), ...Object.values(row.snapshot.decisions).map(decision => decision.actorId)]))];
     const users = ids.length ? await tx.app_users.findMany({ where: { tenant_id: tenantId, user_id: { in: ids } }, select: { user_id: true, first_name: true, last_name: true } }) : [];
     const names = new Map(users.map(user => [user.user_id, `${user.first_name} ${user.last_name}`.trim() || "Responsable por confirmar"]));
     const roles = { owner: "Propietario de la empresa", admin: "Administrador", user: "Usuario autorizado", superadmin: "Superadministrador" };
@@ -108,6 +109,10 @@ export async function listWinCases(tenantId: string, inputActor: WinActor): Prom
         state = project(tenantId, row.proposal_id, { revision: current.policyRevision, rules: current.rules }, current, doc, actor).state;
       }
       return { proposalId: row.proposal_id, proposalNumber: row.proposal_number, customer: row.recipient_company,
+        phase: "consolidation" as const, sentByMe: row.created_by_user_id === actor.userId || current.acceptedBy === actor.userId,
+        receivedByMe: current.rules.some(rule => mayApprove(rule, actor, row.created_by_user_id)), requestedAt: current.acceptedAt, requesterName: names.get(current.acceptedBy) ?? "Responsable registrado",
+        decisions: current.rules.flatMap(rule => { const decision = current.decisions[rule.id]; return decision ? [{ id: `${current.acceptedAt}:${rule.id}:${decision.actorId}:${decision.decision}:${decision.recordedAt}`, label: rule.label, decision: decision.decision,
+          actorName: names.get(decision.actorId) ?? "Responsable registrado", recordedAt: decision.recordedAt, reason: decision.evidence || "Sin motivo registrado", current: true }] : []; }),
         projectName: approvalProjectName(row.title, row.proposal_name, row.subject), opportunityNumber: row.opportunity_number,
         amount: row.total_price === null ? null : Number(row.total_price), currency: row.currency,
         acceptedOn: current.acceptedOn, acceptedByName: names.get(current.acceptedBy) ?? "Responsable registrado", state,

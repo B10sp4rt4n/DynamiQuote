@@ -1,5 +1,27 @@
 # Consolidación de ganada por empresa
 
+## Seguimiento del solicitante y del autorizador
+
+Autorizaciones ofrece «Mis solicitudes» (creador/solicitante) y «Por autorizar»
+(responsables asignados o autores de una decisión interna). Incluye tanto
+aprobación interna como validación del cierre, con un solo expediente por
+propuesta. Pendientes, rechazos y autorizadas se distinguen; una autorización
+interna no se presenta como aceptación del cliente ni como ganada consolidada.
+Owner/admin/superadmin conservan su consulta de empresa mediante un selector de
+alcance. Ese selector no concede facultades nuevas para aprobar.
+
+Cada perspectiva puede exportarse a PDF con sus filtros, responsables, fechas,
+motivos y decisiones anteriores. La API vuelve a comprobar identidad, empresa,
+alcance y perspectiva; cambiar parámetros no amplía la visibilidad del usuario.
+Los rechazos de validación no declaran perdida la oportunidad. Las propuestas
+descartadas o perdidas no vuelven a la cola de autorización.
+
+Los eventos existentes de consolidación permiten reconstruir decisiones de
+ciclos anteriores, retirando repeticiones de la misma decisión. Al limpiar las
+aprobaciones internas por corrección o reenvío se archivan en la misma
+transacción antes de retirarlas del conjunto vigente. No se reconstruyen motivos
+ni autores que no fueron registrados. No requiere migración ni envíos nuevos.
+
 La aceptación del cliente abre un circuito con la versión exacta de la propuesta
 y la política vigente de su empresa. Mientras falte un OK, `proposals.outcome`
 permanece vacío: no suma revenue ganado ni habilita preparar una factura nueva.

@@ -9,7 +9,7 @@ let root: Root, container: HTMLDivElement;
 const sample = (overrides: Partial<ApprovalCaseSummary> = {}): ApprovalCaseSummary => ({
   proposalId: "internal-uuid-1", proposalNumber: "PROP-001", customer: "Cliente sintético", projectName: "Hidrolavadora",
   opportunityNumber: "OPP-001", amount: 27170, currency: "MXN", acceptedOn: "2026-11-26", acceptedByName: "Vendedor de prueba",
-  state: "pending", completed: 0, required: 1, pendingRequirements: [{ label: "Autorización del propietario", responsible: "Ana Autorizadora", observed: false }], ...overrides,
+  sentByMe: true, receivedByMe: true, state: "pending", completed: 0, required: 1, pendingRequirements: [{ label: "Autorización del propietario", responsible: "Ana Autorizadora", observed: false }], ...overrides,
 });
 beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); container = document.createElement("div"); document.body.append(container); root = createRoot(container); });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
@@ -25,7 +25,7 @@ it("distinguishes projects for the same client, shows the approver and links to 
   expect(cards[0].textContent).toContain("0 de 1 autorizaciones completas");
   expect(cards[0].querySelector("a")?.getAttribute("href")).toBe("/autorizaciones/internal-uuid-1");
   expect(container.textContent).not.toContain("internal-uuid");
-  expect(cards[0].textContent).toContain("Revisar mi validación"); expect(cards[1].textContent).toContain("Ver validaciones");
+  expect(cards[0].textContent).toContain("Ver validaciones"); expect(cards[1].textContent).toContain("Ver validaciones");
 });
 it("keeps withdrawn cases in history and searches a specific project without treating withdrawal as pending", async () => {
   await act(async () => root.render(<ApprovalsBoard tenantId="tenant-a" tenantName="Empresa de prueba" cases={[sample(), sample({ proposalId: "withdrawn", proposalNumber: "PROP-003", projectName: "Vaporizador", state: "cancelled" })]} notices={[]} />));
@@ -35,13 +35,13 @@ it("keeps withdrawn cases in history and searches a specific project without tre
   const input = container.querySelector("input")!;
   await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "PROP-003"); input.dispatchEvent(new Event("input", { bubbles: true })); });
   expect(container.querySelectorAll("article")).toHaveLength(1); expect(container.querySelector("details")?.open).toBe(true);
-  expect(container.textContent).toContain("No hay aceptaciones que coincidan");
+  expect(container.textContent).toContain("No hay solicitudes en autorización que coincidan");
 });
 it("separates internal approval from customer acceptance and avoids inventing names or currencies", async () => {
   await act(async () => root.render(<ApprovalsBoard tenantId="tenant-a" tenantName="Empresa de prueba" cases={[sample({ state: "evidence_pending", amount: 0, currency: null })]} notices={[{
     key: "internal:x", proposalId: "x", proposalNumber: "PROP-004", recipientCompany: "Otro cliente", projectName: "Contrato", kind: "internal", requirements: ["Autorización interna"], href: "/propuestas?proposalId=x", requestKey: "r1",
   }]} />));
-  expect(container.textContent).toContain("Esta etapa no acredita la aceptación del cliente");
+  expect(container.textContent).toContain("Seguimiento de mis solicitudes");
   expect(container.querySelector("article")?.textContent).toContain("Respaldo escrito pendiente");
   expect(container.querySelector("dd")?.textContent).toBe("Por confirmar");
   expect(approvalProjectName(null, "", "Propuesta Comercial")).toBe("Proyecto sin nombre");
@@ -60,4 +60,15 @@ it("carries the active company, search and selected scope into both printable an
   expect(params.get("q")).toBe("Hidrolavadora"); expect(params.get("scope")).toBe("history");
   const download = [...container.querySelectorAll("a")].find(link => link.textContent === "Descargar PDF")!;
   expect(new URL(download.href).searchParams.get("download")).toBe("1");
+});
+it("separates sent from received requests and shows a rejection with author, date and reason in the selected PDF perspective", async () => {
+  const rejected = sample({ proposalId: "rejected-own", proposalNumber: "PROP-RECHAZADA", phase: "internal", state: "internal_rejected", receivedByMe: false,
+    requestedAt: "2026-12-01T17:00:00Z", requesterName: "Vendedor", decisions: [{ id: "decision-1", label: "Autorización interna", decision: "rejected", actorName: "Ana Autorizadora", recordedAt: "2026-12-01T18:00:00Z", reason: "Falta corregir forma de pago", current: true }] });
+  await act(async () => root.render(<ApprovalsBoard tenantId="tenant-a" tenantName="Empresa" cases={[rejected, sample({ proposalId: "received-only", sentByMe: false })]} notices={[]} />));
+  expect(container.querySelectorAll("article")).toHaveLength(1); expect(container.textContent).toContain("Falta corregir forma de pago");
+  expect(container.textContent).toContain("Rechazó: Ana Autorizadora"); expect(container.textContent).toContain("Solicitud enviada");
+  await act(async () => [...container.querySelectorAll("button")].find(button => button.textContent === "Por autorizar")!.click());
+  expect(container.querySelectorAll("article")).toHaveLength(1); expect(container.querySelector("article")?.textContent).not.toContain("PROP-RECHAZADA");
+  const link = [...container.querySelectorAll("a")].find(a => a.textContent === "Abrir para imprimir")!;
+  expect(new URL(link.href).searchParams.get("perspective")).toBe("received"); expect(new URL(link.href).searchParams.get("audience")).toBe("personal");
 });

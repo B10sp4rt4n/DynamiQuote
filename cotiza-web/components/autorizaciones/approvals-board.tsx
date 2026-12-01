@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import type { ApprovalNotice } from "@/lib/db/won-consolidation";
-import { APPROVAL_CASE_STATES, isApprovalHistory, type ApprovalCaseSummary } from "@/lib/domain/approval-worklist";
+import { APPROVAL_CASE_STATES, approvalMatchesPerspective, approvalTimestamp, isApprovalHistory, isApprovalPending, isApprovalRejected, isApprovalAuthorized, type ApprovalCaseSummary, type ApprovalPerspective, type ApprovalAudience } from "@/lib/domain/approval-worklist";
 import { ApprovalReportActions } from "./approval-report-actions";
 
 function calendarDate(value: string) {
@@ -19,6 +19,7 @@ function ApprovalCard({ item, notice }: { item: ApprovalCaseSummary; notice?: Ap
   const status = APPROVAL_CASE_STATES[item.state];
   const history = isApprovalHistory(item);
   const ready = item.state === "pending" && item.completed === item.required;
+  const rejection = item.decisions?.find(decision => decision.current && decision.decision === "rejected");
   return <article className={`min-w-0 overflow-hidden rounded-xl border bg-white ${history ? "border-zinc-300" : "border-amber-300"}`} aria-label={`${item.customer || "Cliente por confirmar"} · ${item.projectName} · ${item.proposalNumber || "Sin folio"}`}>
     <div className={`flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 text-sm font-semibold ${ready ? "border-blue-300 bg-blue-50 text-blue-950" : status.tone}`}>
       <span>{ready ? "Lista para consolidar" : status.label}</span>
@@ -26,6 +27,7 @@ function ApprovalCard({ item, notice }: { item: ApprovalCaseSummary; notice?: Ap
     </div>
     <div className="space-y-4 p-4">
       <div className="break-words">
+        <p className="mb-2 text-xs font-semibold text-zinc-700">{item.phase === "internal" ? "Aprobación interna de propuesta" : "Validación del cierre aceptado"}</p>
         <p className="text-xs font-semibold uppercase tracking-wide text-zinc-600">Cliente</p>
         <h3 className="mt-1 text-lg font-bold leading-snug text-zinc-950">{item.customer || "Cliente por confirmar"}</h3>
         <p className="mt-2 text-base font-semibold text-zinc-800">{item.projectName}</p>
@@ -33,8 +35,12 @@ function ApprovalCard({ item, notice }: { item: ApprovalCaseSummary; notice?: Ap
       </div>
       <dl className="grid gap-3 border-y border-zinc-200 py-3 text-sm sm:grid-cols-2">
         <div><dt className="text-zinc-600">Importe antes de IVA</dt><dd className="mt-1 font-semibold text-zinc-950">{item.amount !== null && item.currency ? `${item.amount.toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${item.currency}` : "Por confirmar"}</dd></div>
-        <div><dt className="text-zinc-600">Aceptación registrada</dt><dd className="mt-1 font-semibold text-zinc-950">{calendarDate(item.acceptedOn)}</dd></div>
+        <div><dt className="text-zinc-600">{item.phase === "internal" ? "Solicitud enviada" : "Aceptación registrada"}</dt><dd className="mt-1 font-semibold text-zinc-950">{item.phase === "internal" ? approvalTimestamp(item.requestedAt) : calendarDate(item.acceptedOn)}</dd></div>
       </dl>
+      {isApprovalRejected(item) ? <div className="space-y-1 break-words rounded-lg border border-rose-300 bg-rose-50 p-3 text-sm text-rose-950">
+        <p className="font-bold">Rechazo registrado</p>
+        {rejection ? <><p>Rechazó: <strong>{rejection.actorName}</strong> · {approvalTimestamp(rejection.recordedAt)}</p><p className="whitespace-pre-wrap">Motivo: {rejection.reason}</p></> : <p>El estado indica rechazo, pero no hay una decisión nominal con motivo registrada para esta revisión.</p>}
+      </div> : null}
       {!history ? <div className="space-y-2 text-sm">
         <p className="font-semibold text-zinc-900">{item.completed} de {item.required} autorizaciones completas</p>
         <p className="text-zinc-700">{ready ? "Las autorizaciones están completas. Falta consolidar el cierre." : status.next}</p>
@@ -43,50 +49,57 @@ function ApprovalCard({ item, notice }: { item: ApprovalCaseSummary; notice?: Ap
           <p className="mt-1">Responsable: <strong>{requirement.responsible || "Por asignar"}</strong></p>
         </li>)}</ul> : null}
       </div> : <p className="text-sm text-zinc-700">{status.next}</p>}
-      <p className="break-words text-sm text-zinc-600">Registró la aceptación: {item.acceptedByName}.</p>
-      <Link href={`/autorizaciones/${encodeURIComponent(item.proposalId)}`} className={`inline-flex min-h-11 w-full items-center justify-center rounded-lg px-4 py-2 text-center text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${history ? "border border-zinc-400 bg-white text-zinc-900 hover:bg-zinc-100" : "bg-blue-800 text-white hover:bg-blue-900"}`}>
-        {history ? "Ver historial" : notice ? "Revisar mi validación" : "Ver validaciones"}<span className="sr-only"> de {item.proposalNumber || item.projectName}</span>
+      <p className="break-words text-sm text-zinc-600">{item.phase === "internal" ? `Solicitó: ${item.requesterName || "Solicitante registrado"}.` : `Registró la aceptación: ${item.acceptedByName}.`}</p>
+      {item.decisions?.length ? <details className="rounded-lg border border-zinc-300 p-3 text-sm"><summary className="min-h-8 cursor-pointer font-semibold">Decisiones e historial ({item.decisions.length})</summary>
+        <ul className="mt-2 space-y-3">{item.decisions.map(decision => <li key={decision.id} className="break-words border-t border-zinc-200 pt-2">
+          <p className="font-semibold">{{ approved: "Autorizada", rejected: "Rechazada", waived: "Excepción autorizada", overridden: "Autorización excepcional" }[decision.decision]} · {decision.label}</p>
+          <p>{decision.actorName} · {approvalTimestamp(decision.recordedAt)} · {decision.current ? "Revisión actual" : "Historial"}</p><p className="whitespace-pre-wrap">{decision.reason}</p>
+        </li>)}</ul></details> : null}
+      <Link href={item.phase === "internal" ? `/propuestas?proposalId=${encodeURIComponent(item.proposalId)}` : `/autorizaciones/${encodeURIComponent(item.proposalId)}`} className={`inline-flex min-h-11 w-full items-center justify-center rounded-lg px-4 py-2 text-center text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${history ? "border border-zinc-400 bg-white text-zinc-900 hover:bg-zinc-100" : "bg-blue-800 text-white hover:bg-blue-900"}`}>
+        {item.phase === "internal" ? "Revisar propuesta" : history ? "Ver historial" : notice ? "Revisar mi validación" : "Ver validaciones"}<span className="sr-only"> de {item.proposalNumber || item.projectName}</span>
       </Link>
     </div>
   </article>;
 }
 
-export function ApprovalsBoard({ cases, notices, tenantId, tenantName }: { cases: ApprovalCaseSummary[]; notices: ApprovalNotice[]; tenantId: string; tenantName: string }) {
+export function ApprovalsBoard({ cases, notices, tenantId, tenantName, canSeeCompany = false }: { cases: ApprovalCaseSummary[]; notices: ApprovalNotice[]; tenantId: string; tenantName: string; canSeeCompany?: boolean }) {
   const [search, setSearch] = useState("");
+  const [perspective, setPerspective] = useState<ApprovalPerspective>(() => cases.some(item => item.sentByMe) ? "sent" : "received");
+  const [audience, setAudience] = useState<ApprovalAudience>(() => canSeeCompany && !cases.some(item => item.sentByMe || item.receivedByMe) ? "company" : "personal");
   const query = searchable(search.trim());
-  const matches = (values: Array<string | null | undefined>) => !query || searchable(values.filter(Boolean).join(" ")).includes(query);
-  const pending = cases.filter(item => !isApprovalHistory(item));
-  const history = cases.filter(isApprovalHistory);
-  const visible = pending.filter(item => matches([item.customer, item.projectName, item.proposalNumber, item.opportunityNumber]));
-  const visibleHistory = history.filter(item => matches([item.customer, item.projectName, item.proposalNumber, item.opportunityNumber]));
-  const internal = notices.filter(item => item.kind === "internal");
-  const visibleInternal = internal.filter(item => matches([item.recipientCompany, item.projectName, item.proposalNumber]));
-  const ownNotices = new Map(notices.filter(item => item.kind === "consolidation").map(item => [item.proposalId, item]));
+  const viewCases = cases.filter(item => approvalMatchesPerspective(item, perspective, audience));
+  const matches = (item: ApprovalCaseSummary) => !query || searchable([item.customer, item.projectName, item.proposalNumber, item.opportunityNumber].filter(Boolean).join(" ")).includes(query);
+  const visible = viewCases.filter(matches);
+  const pending = visible.filter(isApprovalPending), rejected = visible.filter(isApprovalRejected), history = visible.filter(isApprovalHistory);
+  const ready = visible.filter(item => isApprovalAuthorized(item) && !isApprovalHistory(item));
+  const ownNotices = new Map(notices.map(item => [item.proposalId, item]));
+  const heading = audience === "company" ? perspective === "sent" ? "Solicitudes emitidas por la empresa" : "Autorizaciones de la empresa" : perspective === "sent" ? "Seguimiento de mis solicitudes" : "Solicitudes recibidas para autorizar";
+  const grid = (items: ApprovalCaseSummary[]) => <div className="grid items-start gap-4 xl:grid-cols-2">{items.map(item => <ApprovalCard key={item.proposalId} item={item} notice={perspective === "received" ? ownNotices.get(item.proposalId) : undefined} />)}</div>;
   return <div className="space-y-6 text-zinc-900 [color-scheme:light]">
-    <div className="grid gap-3 sm:grid-cols-3">
-      <div className="rounded-xl border border-amber-300 bg-amber-50 p-4"><p className="text-3xl font-bold text-amber-950">{pending.length}</p><p className="mt-1 font-semibold text-amber-950">Aceptaciones por validar</p></div>
-      <div className="rounded-xl border border-blue-300 bg-blue-50 p-4"><p className="text-3xl font-bold text-blue-950">{notices.length}</p><p className="mt-1 font-semibold text-blue-950">Requieren tu aprobación</p></div>
-      <div className="rounded-xl border border-zinc-300 bg-zinc-100 p-4"><p className="text-3xl font-bold text-zinc-900">{history.length}</p><p className="mt-1 font-semibold text-zinc-800">Casos en historial</p></div>
+    <div role="tablist" aria-label="Perspectiva de autorizaciones" className="flex flex-wrap gap-2">
+      {([['sent','Mis solicitudes'],['received','Por autorizar']] as const).map(([value,label]) => <button key={value} type="button" role="tab" id={`approval-tab-${value}`} aria-controls="approval-perspective-panel" aria-selected={perspective === value} onClick={() => setPerspective(value)} className={`min-h-11 rounded-lg border px-4 py-2 text-sm font-bold focus-visible:outline-2 focus-visible:outline-blue-700 ${perspective === value ? "border-blue-800 bg-blue-800 text-white" : "border-zinc-400 bg-white text-zinc-900"}`}>{label}</button>)}
     </div>
-    <label className="block text-sm font-semibold text-zinc-800">Buscar por cliente, proyecto o folio
-      <input type="search" maxLength={200} value={search} onChange={event => setSearch(event.target.value)} placeholder="Ej. Price Shoes, hidrolavadora o PROP-2026-0303" className="mt-2 min-h-11 w-full rounded-lg border border-zinc-400 bg-white px-3 py-2 font-normal text-zinc-950 placeholder:text-zinc-500 focus-visible:outline-2 focus-visible:outline-blue-700" />
-    </label>
-    <ApprovalReportActions tenantId={tenantId} tenantName={tenantName} cases={cases} search={search} />
-    <section aria-labelledby="accepted-projects-heading" className="space-y-4">
-      <div><h2 id="accepted-projects-heading" className="text-xl font-bold text-zinc-950">Aceptaciones por validar ({visible.length})</h2><p className="mt-1 text-sm text-zinc-700">Cada ficha identifica un proyecto y muestra qué falta para consolidarlo como ganado.</p></div>
-      <p className="sr-only" role="status">{visible.length} aceptaciones y {visibleInternal.length} revisiones internas coinciden con la búsqueda.</p>
-      {visible.length ? <div className="grid items-start gap-4 xl:grid-cols-2">{visible.map(item => <ApprovalCard key={item.proposalId} item={item} notice={ownNotices.get(item.proposalId)} />)}</div> : <p className="rounded-lg border border-zinc-300 bg-zinc-50 p-4 text-sm text-zinc-700">{query ? "No hay aceptaciones que coincidan con la búsqueda." : "No hay aceptaciones pendientes de validación visibles para ti."}</p>}
-    </section>
-    {internal.length ? <section aria-labelledby="internal-reviews-heading" className="space-y-3 rounded-xl border border-blue-300 bg-blue-50 p-4">
-      <h2 id="internal-reviews-heading" className="text-lg font-bold text-blue-950">Revisión interna de propuestas ({visibleInternal.length})</h2>
-      <p className="text-sm text-blue-950">Requieren tu autorización interna. Esta etapa no acredita la aceptación del cliente.</p>
-      <ul className="space-y-3">{visibleInternal.map(item => <li key={item.key}><Link href={item.href} className="block min-h-11 break-words rounded-lg border border-blue-300 bg-white p-4 text-blue-950 hover:border-blue-700 focus-visible:outline-2 focus-visible:outline-blue-700"><strong className="block">{item.recipientCompany}</strong><span className="mt-1 block font-semibold">{item.projectName || "Proyecto sin nombre"}</span><span className="mt-1 block text-sm">{item.proposalNumber} · {item.requirements.join(" · ")}</span><span className="mt-2 block text-sm font-semibold underline">Revisar propuesta →</span></Link></li>)}</ul>
-      {!visibleInternal.length ? <p className="text-sm text-blue-950">No hay revisiones internas que coincidan con la búsqueda.</p> : null}
-    </section> : null}
-    {history.length ? <details key={query ? "search" : "idle"} open={query ? true : undefined} className="rounded-xl border border-zinc-300 bg-zinc-50 p-4">
-      <summary className="min-h-11 cursor-pointer py-2 font-semibold text-zinc-800">Historial: ganadas y aceptaciones retiradas ({visibleHistory.length})</summary>
-      <div className="mt-3 grid items-start gap-4 xl:grid-cols-2">{visibleHistory.map(item => <ApprovalCard key={item.proposalId} item={item} />)}</div>
-      {!visibleHistory.length ? <p className="text-sm text-zinc-700">No hay casos en historial que coincidan con la búsqueda.</p> : null}
-    </details> : null}
+    <div role="tabpanel" id="approval-perspective-panel" aria-labelledby={`approval-tab-${perspective}`} className="space-y-5">
+      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center"><div><h2 className="text-xl font-bold">{heading}</h2><p className="mt-1 text-sm text-zinc-700">{perspective === "sent" ? "Consulta quién debe resolver y el resultado de cada solicitud." : "Consulta las solicitudes asignadas y las decisiones emitidas."}</p></div>
+        {canSeeCompany ? <label className="text-sm font-semibold">Alcance<select aria-label="Alcance de autorizaciones" value={audience} onChange={event => setAudience(event.target.value as ApprovalAudience)} className="mt-1 block min-h-11 rounded-lg border border-zinc-400 bg-white px-3 py-2 text-zinc-950"><option value="personal">Mi actividad</option><option value="company">Empresa</option></select></label> : null}
+      </div>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <div className="rounded-xl border border-amber-300 bg-amber-50 p-4"><p className="text-3xl font-bold text-amber-950">{pending.length}</p><p className="mt-1 font-semibold text-amber-950">En autorización</p></div>
+        <div className="rounded-xl border border-rose-300 bg-rose-50 p-4"><p className="text-3xl font-bold text-rose-950">{rejected.length}</p><p className="mt-1 font-semibold text-rose-950">Rechazadas</p></div>
+        <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-4"><p className="text-3xl font-bold text-emerald-950">{visible.filter(isApprovalAuthorized).length}</p><p className="mt-1 font-semibold text-emerald-950">Autorizadas</p></div>
+      </div>
+      <label className="block text-sm font-semibold text-zinc-800">Buscar por cliente, proyecto o folio
+        <input type="search" maxLength={200} value={search} onChange={event => setSearch(event.target.value)} placeholder="Ej. Price Shoes, hidrolavadora o PROP-2026-0303" className="mt-2 min-h-11 w-full rounded-lg border border-zinc-400 bg-white px-3 py-2 font-normal text-zinc-950 placeholder:text-zinc-500 focus-visible:outline-2 focus-visible:outline-blue-700" />
+      </label>
+      <ApprovalReportActions key={`${perspective}:${audience}`} tenantId={tenantId} tenantName={tenantName} cases={viewCases} search={search} perspective={perspective} audience={audience} />
+      <p className="sr-only" role="status">{visible.length} expedientes coinciden con la búsqueda.</p>
+      {rejected.length ? <section aria-labelledby="rejected-heading" className="space-y-3"><h2 id="rejected-heading" className="text-xl font-bold text-rose-950">Rechazadas ({rejected.length})</h2>{grid(rejected)}</section> : null}
+      <section aria-labelledby="accepted-projects-heading" className="space-y-3"><h2 id="accepted-projects-heading" className="text-xl font-bold">En autorización ({pending.length})</h2>
+        {pending.length ? grid(pending) : <p className="rounded-lg border border-zinc-300 bg-zinc-50 p-4 text-sm text-zinc-700">{query ? "No hay solicitudes en autorización que coincidan con la búsqueda." : "No hay solicitudes en autorización en esta vista."}</p>}
+      </section>
+      {ready.length ? <section className="space-y-3" aria-label="Autorizadas pendientes de cierre"><h2 className="text-xl font-bold">Autorizadas, pendientes de cierre ({ready.length})</h2>{grid(ready)}</section> : null}
+      {history.length ? <details key={query ? "search" : "idle"} open={query ? true : undefined} className="rounded-xl border border-zinc-300 bg-zinc-50 p-4"><summary className="min-h-11 cursor-pointer py-2 font-semibold text-zinc-800">Historial: autorizadas y retiradas ({history.length})</summary><div className="mt-3">{grid(history)}</div></details> : null}
+      {!visible.length ? <p className="text-sm text-zinc-700">No hay expedientes para esta perspectiva y búsqueda.</p> : null}
+    </div>
   </div>;
 }

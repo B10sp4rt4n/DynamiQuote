@@ -4,7 +4,7 @@ import type { ApprovalReport } from "@/lib/domain/approval-report";
 export function approvalReportCase(overrides: Partial<ApprovalCaseSummary> = {}): ApprovalCaseSummary {
   return { proposalId: "synthetic-internal-id", proposalNumber: "PROP-TEST-001", opportunityNumber: "OPP-TEST-001", customer: "Cliente de prueba",
     projectName: "Adquisición de hidrolavadora", amount: 27170, currency: "MXN", acceptedOn: "2026-11-26", acceptedByName: "Andrés Vendedor de Prueba",
-    state: "pending", completed: 0, required: 1, pendingRequirements: [{ label: "Autorización de la responsable", responsible: "Andrea Autorizadora de Prueba", observed: false }], ...overrides };
+    sentByMe: true, receivedByMe: true, phase: "consolidation", state: "pending", completed: 0, required: 1, pendingRequirements: [{ label: "Autorización de la responsable", responsible: "Andrea Autorizadora de Prueba", observed: false }], ...overrides };
 }
 export function approvalReportFixture(cases?: ApprovalCaseSummary[]): ApprovalReport {
   return { tenantName: "Empresa de limpieza de prueba", generatedBy: "Usuario de prueba", generatedAt: "2026-12-01T05:30:00.000Z", scope: "pending", search: "",
