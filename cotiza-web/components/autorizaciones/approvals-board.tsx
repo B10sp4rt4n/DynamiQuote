@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import type { ApprovalNotice } from "@/lib/db/won-consolidation";
 import { APPROVAL_CASE_STATES, isApprovalHistory, type ApprovalCaseSummary } from "@/lib/domain/approval-worklist";
+import { ApprovalReportActions } from "./approval-report-actions";
 
 function calendarDate(value: string) {
   const parsed = new Date(`${value}T12:00:00Z`);
@@ -50,7 +51,7 @@ function ApprovalCard({ item, notice }: { item: ApprovalCaseSummary; notice?: Ap
   </article>;
 }
 
-export function ApprovalsBoard({ cases, notices }: { cases: ApprovalCaseSummary[]; notices: ApprovalNotice[] }) {
+export function ApprovalsBoard({ cases, notices, tenantId, tenantName }: { cases: ApprovalCaseSummary[]; notices: ApprovalNotice[]; tenantId: string; tenantName: string }) {
   const [search, setSearch] = useState("");
   const query = searchable(search.trim());
   const matches = (values: Array<string | null | undefined>) => !query || searchable(values.filter(Boolean).join(" ")).includes(query);
@@ -68,8 +69,9 @@ export function ApprovalsBoard({ cases, notices }: { cases: ApprovalCaseSummary[
       <div className="rounded-xl border border-zinc-300 bg-zinc-100 p-4"><p className="text-3xl font-bold text-zinc-900">{history.length}</p><p className="mt-1 font-semibold text-zinc-800">Casos en historial</p></div>
     </div>
     <label className="block text-sm font-semibold text-zinc-800">Buscar por cliente, proyecto o folio
-      <input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Ej. Price Shoes, hidrolavadora o PROP-2026-0303" className="mt-2 min-h-11 w-full rounded-lg border border-zinc-400 bg-white px-3 py-2 font-normal text-zinc-950 placeholder:text-zinc-500 focus-visible:outline-2 focus-visible:outline-blue-700" />
+      <input type="search" maxLength={200} value={search} onChange={event => setSearch(event.target.value)} placeholder="Ej. Price Shoes, hidrolavadora o PROP-2026-0303" className="mt-2 min-h-11 w-full rounded-lg border border-zinc-400 bg-white px-3 py-2 font-normal text-zinc-950 placeholder:text-zinc-500 focus-visible:outline-2 focus-visible:outline-blue-700" />
     </label>
+    <ApprovalReportActions tenantId={tenantId} tenantName={tenantName} cases={cases} search={search} />
     <section aria-labelledby="accepted-projects-heading" className="space-y-4">
       <div><h2 id="accepted-projects-heading" className="text-xl font-bold text-zinc-950">Aceptaciones por validar ({visible.length})</h2><p className="mt-1 text-sm text-zinc-700">Cada ficha identifica un proyecto y muestra qué falta para consolidarlo como ganado.</p></div>
       <p className="sr-only" role="status">{visible.length} aceptaciones y {visibleInternal.length} revisiones internas coinciden con la búsqueda.</p>

@@ -13,6 +13,6 @@ export default async function WinApprovalsPage() {
     {process.env.COTIZA_APPROVAL_ENABLED === "true" && process.env.COTIZA_APPROVAL_TENANT_ID === tenant.id ? <Link className="block min-h-11 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-950" href="/autorizacion-verificable">Piloto premium · Autorización verificable y expediente Recordia</Link> : null}
     <p className="text-sm text-zinc-700">{tenant.name} · Aceptaciones que puedes consultar por tu responsabilidad o acceso comercial.</p>
     {tenant.isSuperAdmin || tenant.userRole === "owner" ? <Link className="block text-sm text-blue-800 underline" href="/configuracion/consolidacion">Configurar reglas de esta empresa</Link> : null}
-    <ApprovalsBoard key={tenant.id} cases={cases} notices={notices} />
+    <ApprovalsBoard key={tenant.id} tenantId={tenant.id} tenantName={tenant.name} cases={cases} notices={notices} />
   </section>;
 }

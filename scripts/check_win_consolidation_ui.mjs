@@ -12,6 +12,7 @@ const require = createRequire(root + 'package.json');
 const { build } = require(process.env.ESBUILD_MODULE || 'esbuild');
 const out = await mkdtemp(path.join(tmpdir(), 'cotiza-win-ui-'));
 const artifacts = path.resolve(process.env.WIN_UI_SCREENSHOTS || 'artifacts/win-consolidation');
+const reportPdf = process.env.APPROVAL_REPORT_PDF ? await readFile(process.env.APPROVAL_REPORT_PDF) : null;
 await mkdir(artifacts, { recursive: true });
 await build({ stdin: { contents: `import React from 'react';import {createRoot} from 'react-dom/client';
 import {WinConsolidationPanel} from ${JSON.stringify(root + 'components/propuestas/win-consolidation-panel.tsx')};
@@ -24,7 +25,7 @@ const approvalCases=['Accesorios','Compra de equipos','Tienda de prueba','Hidrol
   proposalId:'case-'+index,proposalNumber:'PROP-TEST-00'+index,customer:index<2?'Cliente sintético A':'Cliente sintético B',projectName,opportunityNumber:'OPP-TEST-00'+index,
   amount:1000*(index+1),currency:'MXN',acceptedOn:'2026-11-26',acceptedByName:'Vendedor sintético',state:index===5?'cancelled':'pending',completed:0,required:1,
   pendingRequirements:[{label:'Autorización del propietario',responsible:'Ana Autorizadora',observed:false}]}));
-window.showApprovals=()=>app.render(<main className="mx-auto max-w-6xl bg-white p-4"><ApprovalsBoard cases={approvalCases} notices={[{key:'consolidation:case-0',proposalId:'case-0',proposalNumber:'PROP-TEST-000',recipientCompany:'Cliente sintético A',kind:'consolidation',requirements:['Autorización del propietario'],href:'/autorizaciones/case-0',requestKey:'synthetic'}]}/></main>);
+window.showApprovals=()=>app.render(<main className="mx-auto max-w-6xl bg-white p-4"><ApprovalsBoard tenantId="synthetic-a" tenantName="Empresa sintética" cases={approvalCases} notices={[{key:'consolidation:case-0',proposalId:'case-0',proposalNumber:'PROP-TEST-000',recipientCompany:'Cliente sintético A',kind:'consolidation',requirements:['Autorización del propietario'],href:'/autorizaciones/case-0',requestKey:'synthetic'}]}/></main>);
 window.showPolicy=()=>app.render(<main className="mx-auto max-w-4xl p-4"><WinPolicyPanel initial={{revision:0,rules:[]}} tenantId="synthetic-a" tenantName="Empresa sintética" users={[]}/></main>);
 window.showWin=()=>app.render(<main className="mx-auto max-w-4xl p-4"><WinConsolidationPanel proposalId="synthetic-proposal" tenantId="synthetic-a"/></main>);
 window.showBell=()=>app.render(<main className="mx-auto max-w-4xl p-4"><div className="flex justify-end rounded-lg bg-white p-4"><ExpiryAlertsBell tenantId="synthetic-a"/></div></main>);
@@ -57,9 +58,14 @@ try {
     const errors = [], writes = [];
     page.on('pageerror', e=>errors.push(e.message));
     let view, procurement, drop = false, purchaseDrop = false, approvalsResolved = false;
-    await page.route('**/*', async route => {
+    await page.context().route('**/*', async route => {
       const req = route.request(), url = new URL(req.url()); assert.equal(url.origin, origin);
       if (!url.pathname.startsWith('/api/')) return route.continue();
+      if (url.pathname === '/api/authorizations/report') {
+        assert.equal(req.method(),'GET');assert.equal(url.searchParams.get('tenant'),'synthetic-a');
+        assert.ok(reportPdf,'Generate the actual report PDF before exercising its download');
+        return route.fulfill({status:200,headers:{'Content-Type':'application/pdf','Content-Disposition':(url.searchParams.get('download')==='1'?'attachment':'inline')+'; filename="Autorizaciones_prueba.pdf"'},body:reportPdf});
+      }
       if (url.pathname.endsWith('/consolidation/email-preview')) {
         const form=await new Response(req.postDataBuffer(),{headers:{'Content-Type':req.headers()['content-type']}}).formData();
         assert.equal(JSON.parse(form.get('data')).action,'preview-email');assert.equal(form.get('file').name,'confirmacion.eml');
@@ -117,8 +123,21 @@ try {
     assert.equal(await page.getByRole('link',{name:/Revisar mi validación/}).getAttribute('href'),'/autorizaciones/case-0');
     assert.equal(await page.getByText('Ana Autorizadora',{exact:true}).count(),5);
     await capture('approval-worklist');
+    const printable=page.getByRole('link',{name:'Abrir para imprimir',exact:true});
+    assert.equal(new URL(await printable.getAttribute('href'),origin).searchParams.get('scope'),'pending');
+    if(reportPdf){
+      const downloadEvent=page.waitForEvent('download');
+      await page.getByRole('link',{name:'Descargar PDF',exact:true}).click();
+      const download=await downloadEvent;
+      assert.equal(download.suggestedFilename(),'Autorizaciones_prueba.pdf');
+      assert.deepEqual(await readFile(await download.path()),reportPdf);
+    }
     const search=page.getByRole('searchbox',{name:'Buscar por cliente, proyecto o folio'});
     await search.fill('hidrolavadora');assert.equal(await page.locator('article:visible').count(),2);
+    assert.equal(new URL(await printable.getAttribute('href'),origin).searchParams.get('q'),'hidrolavadora');
+    await page.getByLabel('Contenido del reporte',{exact:true}).selectOption('history');
+    assert.equal(new URL(await printable.getAttribute('href'),origin).searchParams.get('scope'),'history');
+    await page.getByLabel('Contenido del reporte',{exact:true}).selectOption('pending');
     await capture('approval-search');
     await search.fill('PROP-TEST-005');assert.equal(await page.locator('article:visible').count(),1);
     await page.getByText('Aceptación retirada',{exact:true}).waitFor();
