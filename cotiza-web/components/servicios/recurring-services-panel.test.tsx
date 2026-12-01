@@ -82,17 +82,41 @@ it('blocks writes after an uncertain result and recovers the committed state',as
 it('clears displayed customer terms after access is revoked',async()=>{await open();fetcher.mockResolvedValueOnce({ok:false,status:404,json:async()=>({error:'Piloto no disponible'})});await act(async()=>button('Registrar periodos').click());expect(input('Nombre del servicio').value).toBe('');expect(button('Guardar borrador').disabled).toBe(true);expect(host.textContent).not.toContain('Cliente sintético');});
 it('shows saved contractual renewal dates and the existing customer route without a write',async()=>{await open();expect(host.textContent).toContain('Renovación · próximos 30 días');expect(host.textContent).toContain('Último día del contrato: 30/01/2031');expect(host.textContent).toContain('Preaviso: 01/01/2031');expect(host.textContent).toContain('America/Mexico_City');expect(host.querySelector('a[href="/clientes/synthetic-client"]')?.textContent).toBe('Ver ficha del cliente');expect(fetcher).not.toHaveBeenCalled();await change('Fin exclusivo (primer día fuera del contrato)','2035-01-31');expect(host.textContent).toContain('Último día del contrato: 30/01/2031');});
 it('keeps expired contracts visible and does not claim automatic extension',async()=>{const view=agreement();view.terms={...view.terms,autoRenew:true};view.renewalReview=reviewRecurringRenewal(view.terms,view.status,new Date('2031-02-01T18:00:00Z'));await act(async()=>root.render(<RecurringServicesPanel tenantId="synthetic" initialWorkspace={{...workspace(),agreements:[view]}}/>));expect(host.textContent).toContain('Vigencia contractual cumplida · revisar continuidad');expect(host.textContent).toContain('Renovación automática pactada; confirmar continuidad y condiciones.');expect(button('Abrir acuerdo')).toBeTruthy();expect(fetcher).not.toHaveBeenCalled();});
-it('offers only the two pilot modalities and submits annual as a fixed yearly term',async()=>{
+it('submits the annual contract and invoice frequency as explicit independent choices',async()=>{
  await act(async()=>root.render(<RecurringServicesPanel tenantId="synthetic" initialWorkspace={workspace()}/>));
  await act(async()=>button('Nuevo acuerdo').click());
- const select=host.querySelector('select[aria-label="Modalidad"]') as HTMLSelectElement;
- expect([...select.options].map(o=>o.text)).toEqual(['Pendiente de seleccionar','Mensual renovable','Anual con pago único']);
- await act(async()=>{select.value='annual';select.dispatchEvent(new Event('change',{bubbles:true}));});
+ const select=host.querySelector('select[aria-label="Plazo contractual"]') as HTMLSelectElement;
+ expect([...select.options].map(o=>o.text)).toEqual(['Pendiente de seleccionar','Mes a mes, sin plazo mínimo','Plazo fijo']);
+ await act(async()=>{select.value='fixed_term';select.dispatchEvent(new Event('change',{bubbles:true}));});
+ const cadence=host.querySelector('select[aria-label="Frecuencia de facturación"]') as HTMLSelectElement;
+ expect(cadence.value).toBe('');
+ await act(async()=>{cadence.value='annual';cadence.dispatchEvent(new Event('change',{bubbles:true}));});
  await change('Nombre del servicio','Anual sintético');
  fetcher.mockResolvedValueOnce({ok:true,json:async()=>({agreement:agreement()})});
  await act(async()=>button('Guardar borrador').click());
  expect(JSON.parse(fetcher.mock.calls[0][1].body).terms).toMatchObject({contractKind:'fixed_term',cadence:'annual'});
  expect(host.textContent).toContain('Anual facturado mensualmente: previsto');
+});
+it('saves monthly invoicing without inventing a minimum term or renewal clause',async()=>{
+ await act(async()=>root.render(<RecurringServicesPanel tenantId="synthetic" initialWorkspace={workspace()}/>));
+ await change('Nombre del servicio','Mensual, plazo por confirmar');
+ const cadence=host.querySelector('select[aria-label="Frecuencia de facturación"]') as HTMLSelectElement;
+ await act(async()=>{cadence.value='monthly';cadence.dispatchEvent(new Event('change',{bubbles:true}));});
+ expect((host.querySelector('select[aria-label="Plazo contractual"]') as HTMLSelectElement).value).toBe('');
+ const saved=agreement();saved.status='draft';saved.terms={...saved.terms,contractKind:null,autoRenew:null,noticeDays:null};
+ fetcher.mockResolvedValueOnce({ok:true,json:async()=>({agreement:saved})});await act(async()=>button('Guardar borrador').click());
+ expect(JSON.parse(fetcher.mock.calls[0][1].body).terms).toMatchObject({cadence:'monthly',contractKind:null,autoRenew:null,noticeDays:null});
+ expect(host.textContent).toContain('Plazo contractual pendiente · Facturación mensual');
+});
+it('does not infer invoice frequency from a month-to-month term and keeps active schedules locked',async()=>{
+ await act(async()=>root.render(<RecurringServicesPanel tenantId="synthetic" initialWorkspace={workspace()}/>));
+ const contract=host.querySelector('select[aria-label="Plazo contractual"]') as HTMLSelectElement;
+ await act(async()=>{contract.value='month_to_month';contract.dispatchEvent(new Event('change',{bubbles:true}));});
+ expect((host.querySelector('select[aria-label="Frecuencia de facturación"]') as HTMLSelectElement).value).toBe('');
+ await act(async()=>button('Abrir acuerdo').click());
+ expect((host.querySelector('select[aria-label="Plazo contractual"]') as HTMLSelectElement).disabled).toBe(true);
+ expect((host.querySelector('select[aria-label="Frecuencia de facturación"]') as HTMLSelectElement).disabled).toBe(true);
+ expect(button('Registrar periodos').disabled).toBe(false);expect(fetcher).not.toHaveBeenCalled();
 });
 it('resumes annual planning with today in the agreement zone and explains unchanged coverage',async()=>{
  vi.useFakeTimers({toFake:['Date']});vi.setSystemTime(new Date('2030-06-15T18:00:00Z'));

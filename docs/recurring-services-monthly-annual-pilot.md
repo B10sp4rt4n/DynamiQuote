@@ -22,6 +22,21 @@ El acuerdo anual no acredita un pago recibido ni determina PUE/PPD. La pantalla
 registra condiciones comerciales y planea periodos: no emite CFDI, registra pagos,
 crea oportunidades ni manda comunicaciones.
 
+## Plazo contractual y frecuencia de facturación
+
+La pantalla registra ambos datos de forma independiente. Elegir facturación
+mensual no completa un contrato mes a mes, ni una cláusula de renovación o un
+preaviso. Elegir un plazo contractual tampoco completa la frecuencia. Un
+borrador conserva cada dato conocido y muestra los faltantes por separado.
+Las tarjetas muestran el plazo y la frecuencia guardados, aun cuando el otro
+dato siga pendiente. En acuerdos activos ambos selectores permanecen bloqueados
+para conservar el calendario y la revisión contractual.
+
+El servidor mantiene los límites existentes: servicio mes a mes con factura
+mensual y contrato de doce meses con factura anual. Anual facturado mensualmente
+y trimestral siguen fuera del piloto. Separar los controles no amplía las
+combinaciones admitidas ni activa un acuerdo con condiciones incompletas.
+
 ## Continuidad del servicio y origen comercial
 
 Una suscripción conserva un acuerdo y sus periodos mensuales. Registrar meses,
@@ -62,18 +77,15 @@ seguimiento, condiciones completas y aceptación. La antigüedad declarada no
 equivale a aceptación de términos contractuales. Revisiones posteriores conservan
 el corte y el antecedente. Los snapshots anteriores siguen sin valores añadidos.
 
-Para FRADMA, Salvador confirmó en esta conversación del 1 de diciembre de 2026:
-servicio iniciado antes de 2024, sin día exacto determinado; diciembre de 2026
-todavía no facturado. El borrador usa inicio exacto nulo, límite histórico
-exclusivo 2024-01-01 e inicio de seguimiento 2026-12-01. No se usa enero de 2024
-como fecha de alta ni se crea otra oportunidad.
+Las fechas, confirmaciones de partidas/precios, crédito y demás condiciones de
+los casos reales se conservan en el expediente privado y en su registro de
+staging. La incorporación usa el cliente exacto y conserva la antigüedad sin
+inventar un día inicial ni crear otra oportunidad. Una propuesta de otro
+servicio no justifica el acuerdo por compartir cliente.
 
-Se utiliza su cliente exacto y el origen «Servicio existente», con las últimas
-partidas conocidas de EDR/VPM/DNS y las facturas históricas verificadas. La
-propuesta de Email Security no justifica ese servicio. Las partidas/precios para
-diciembre, contrato/crédito/renovación/preaviso, aceptación y destinatario siguen
-pendientes de confirmación. Este cambio no carga ni activa un acuerdo real y no
-timbra diciembre. La conciliación de históricos continúa por cobertura y UUID.
+Se verificó la incorporación de un borrador real mediante Clerk en el ambiente
+aislado del piloto. Guardar ese borrador no lo activa ni emite facturas. La
+conciliación de históricos continúa por cobertura y UUID.
 
 ## Documentos opcionales y destinatario
 
