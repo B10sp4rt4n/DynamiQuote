@@ -37,6 +37,23 @@ it('shows the saved service identity and keeps provenance fixed on active agreem
  expect(input('Referencia estable del servicio').closest('fieldset')!.disabled).toBe(true);
  expect(button('Registrar periodos').disabled).toBe(false);expect(fetcher).not.toHaveBeenCalled();
 });
+it('saves a historical bound and the tracking cutoff with the exact start left empty',async()=>{
+ await act(async()=>root.render(<RecurringServicesPanel tenantId="synthetic" initialWorkspace={workspace()}/>));
+ await act(async()=>button('Incorporar servicio existente').click());
+ await change('Nombre del servicio','Servicio histórico');await change('Referencia estable del servicio','HISTORY');
+ await change('Inicio del seguimiento en Cotiza','2026-12-01');await change('Servicio iniciado antes de','2024-01-01');
+ await act(async()=>{const area=[...host.querySelectorAll('label')].find(l=>l.firstChild?.textContent==='Evidencia del antecedente histórico')!.querySelector('textarea')!;Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(area,'El usuario confirma inicio anterior a 2024');area.dispatchEvent(new Event('input',{bubbles:true}));});
+ fetcher.mockResolvedValueOnce({ok:true,json:async()=>({agreement:agreement()})});await act(async()=>button('Guardar borrador').click());
+ expect(JSON.parse(fetcher.mock.calls[0][1].body).terms).toMatchObject({startsOn:null,trackingStartsOn:'2026-12-01',serviceHistory:{startedBefore:'2024-01-01',evidence:'El usuario confirma inicio anterior a 2024'}});
+});
+it('clears the prior customer service identity and historical assertions when a draft changes client',async()=>{
+ const view=agreement();view.status='draft';view.terms={...view.terms,commercialOrigin:{kind:'existing_service',serviceReference:'SERVICE-A',originalSaleReference:'SALE-A'},trackingStartsOn:'2030-01-31',serviceHistory:{startedBefore:'2024-01-01',evidence:'Antecedente del cliente original'}};
+ await act(async()=>root.render(<RecurringServicesPanel tenantId="synthetic" initialWorkspace={{...workspace(),agreements:[view],clients:[...workspace().clients,{id:'other-client',name:'Segundo cliente'}]}}/>));
+ await act(async()=>button('Abrir acuerdo').click());
+ await act(async()=>{const select=host.querySelector('select[aria-label="Cliente"]') as HTMLSelectElement;select.value='other-client';select.dispatchEvent(new Event('change',{bubbles:true}));});
+ expect(input('Referencia estable del servicio').value).toBe('');expect(input('Inicio del seguimiento en Cotiza').value).toBe('');expect(input('Servicio iniciado antes de').value).toBe('');
+ expect(view.terms.serviceHistory?.evidence).toBe('Antecedente del cliente original');expect(fetcher).not.toHaveBeenCalled();
+});
 it('uses server-loaded data and prevents planning over unsaved terms',async()=>{await open();expect(fetcher).not.toHaveBeenCalled();expect(button('Registrar periodos').disabled).toBe(false);await change('Nombre del servicio','Revisión sin guardar');expect(button('Registrar periodos').disabled).toBe(true);expect(host.textContent).toContain('Guarda los cambios');expect(input('Precio unitario').value).toBe('125.2500');});
 it('keeps receipts and notices optional for legacy agreements without changing their saved terms',async()=>{
  await open();

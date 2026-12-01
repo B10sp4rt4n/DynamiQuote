@@ -45,13 +45,35 @@ concurrentes. Distintos servicios del cliente deben usar referencias distintas.
 Después de activar se conserva el origen completo en cada revisión. Los
 registros anteriores sin origen conservan su contenido y huella originales.
 
-Para incorporar FRADMA se utiliza su cliente exacto y el origen «Servicio
-existente», conservando los servicios EDR/VPM/DNS y las facturas históricas
-verificadas. La propuesta de Email Security no se utiliza para justificar ese
-servicio. Fecha inicial, condiciones contractuales y primer periodo pendiente
-deben confirmarse antes de activar; este cambio no carga un acuerdo real ni
-supone que diciembre esté pendiente. La conciliación de históricos continúa
-por cobertura explícita y UUID, sin volver a emitir documentos.
+### Antigüedad del servicio e inicio de seguimiento
+
+En servicios existentes mensuales, `startsOn` conserva el inicio exacto del
+servicio cuando se conoce; `serviceHistory.startedBefore` y su evidencia permiten
+dejar documentada una antigüedad aproximada, sin convertir el límite en fecha
+de inicio. `trackingStartsOn` establece por separado el primer periodo que se
+controlará. La revisión inicial usa esa fecha efectiva, y el calendario no admite
+generar periodos anteriores al corte. El historial previo se conserva y concilia
+por separado: no se reclasifica como deuda ni se vuelve a emitir automáticamente.
+
+El corte requiere origen «Servicio existente» y queda limitado a la modalidad
+mensual renovable del piloto. No modifica la cobertura de un acuerdo anual. Al
+activar se exige inicio exacto o antecedente histórico con evidencia, inicio de
+seguimiento, condiciones completas y aceptación. La antigüedad declarada no
+equivale a aceptación de términos contractuales. Revisiones posteriores conservan
+el corte y el antecedente. Los snapshots anteriores siguen sin valores añadidos.
+
+Para FRADMA, Salvador confirmó en esta conversación del 1 de diciembre de 2026:
+servicio iniciado antes de 2024, sin día exacto determinado; diciembre de 2026
+todavía no facturado. El borrador usa inicio exacto nulo, límite histórico
+exclusivo 2024-01-01 e inicio de seguimiento 2026-12-01. No se usa enero de 2024
+como fecha de alta ni se crea otra oportunidad.
+
+Se utiliza su cliente exacto y el origen «Servicio existente», con las últimas
+partidas conocidas de EDR/VPM/DNS y las facturas históricas verificadas. La
+propuesta de Email Security no justifica ese servicio. Las partidas/precios para
+diciembre, contrato/crédito/renovación/preaviso, aceptación y destinatario siguen
+pendientes de confirmación. Este cambio no carga ni activa un acuerdo real y no
+timbra diciembre. La conciliación de históricos continúa por cobertura y UUID.
 
 ## Documentos opcionales y destinatario
 
@@ -165,12 +187,13 @@ dato sólo tienen protección por huella inicial; cambiar título u otros térmi
 puede producir una huella distinta. La referencia interna tampoco sustituye la
 revisión de identidad externa del contrato y del manifiesto de incorporación.
 
-R2 guarda el vínculo periodo–factura; el corte inicial de migración y la
-incorporación de acuerdos reales siguen pendientes de revisión comercial.
-No usar effectiveFrom para falsear el inicio histórico: la primera revisión
-debe empezar con el contrato. No automatizar históricos o emisión de periodos
-anteriores. Comprobar pago pertenece a la conciliación posterior; no es requisito
-para activar comercialmente un acuerdo con aceptación y términos completos.
+R2 guarda el vínculo periodo–factura. El corte inicial mensual se registra en
+`trackingStartsOn`; la incorporación de acuerdos reales sigue pendiente de
+revisión comercial. No usar effectiveFrom o el corte para falsear el inicio
+histórico: la revisión inicial empieza con el contrato o con el inicio explícito
+del seguimiento. No automatizar históricos ni emitir periodos anteriores.
+Comprobar pago pertenece a conciliación posterior; no es requisito para activar
+comercialmente un acuerdo con aceptación y términos completos.
 
 ## Verificación automatizada
 

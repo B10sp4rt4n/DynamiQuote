@@ -4,7 +4,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { RECURRING_CAPABILITY, RECURRING_TENANT_ID, RECURRING_TENANT_SLUG,
   RecurringError, assertSubscriptionPilot, assertActivatable, isBoundary, missingTerms, planPeriods,
-  recurringActionSchema, resumeGenerationFloor, reviewRecurringRenewal, todayInZone, type RecurringAction, type RecurringStatus,
+  recurringActionSchema, recurringCalendarStart, resumeGenerationFloor, reviewRecurringRenewal, todayInZone, type RecurringAction, type RecurringStatus,
   type RecurringBillingContact, type RecurringTerms, type RecurringView, type RecurringWorkspace } from "@/lib/domain/recurring-services";
 
 export type RecurringActor = { tenantId: string; actorId: string };
@@ -132,8 +132,8 @@ async function version(tx: Tx,actor: RecurringActor,id:string,revision:number,te
     VALUES(${actor.tenantId},${id}::uuid,${revision},${terms.effectiveFrom}::date,${JSON.stringify(terms)}::jsonb,${actor.actorId})`;
 }
 function sameSchedule(a:RecurringTerms,b:RecurringTerms) {
-  return (['clientId','contractKind','startsOn','endsOn','autoRenew','noticeDays','cadence','basis','anchorDay','timezone','currency'] as const)
-    .every(key=>a[key]===b[key]);
+  return (['clientId','contractKind','startsOn','endsOn','autoRenew','noticeDays','cadence','basis','anchorDay','timezone','currency','trackingStartsOn'] as const)
+    .every(key=>a[key]===b[key]) && a.serviceHistory?.startedBefore===b.serviceHistory?.startedBefore && a.serviceHistory?.evidence===b.serviceHistory?.evidence;
 }
 export async function actOnRecurring(actor: RecurringActor, input: RecurringAction): Promise<RecurringView> {
   // The DB entrypoint also validates callers; routes alone are not a validation boundary.
@@ -178,7 +178,7 @@ export async function actOnRecurring(actor: RecurringActor, input: RecurringActi
         if(!sameSchedule(row.terms,action.terms)) throw new RecurringError("Un acuerdo activo conserva cliente, moneda y calendario; requiere revisión contractual separada");
         const t=action.terms;
         // Validate completeness using initial effective date, then require a distinct future boundary.
-        assertActivatable({...t,effectiveFrom:t.startsOn});
+        assertActivatable({...t,effectiveFrom:recurringCalendarStart(t)});
         if(!t.effectiveFrom || !isBoundary(t,t.effectiveFrom) || t.effectiveFrom<=row.terms.effectiveFrom! || t.effectiveFrom<=todayInZone(t.timezone) || (t.endsOn!==null && t.effectiveFrom>=t.endsOn)) throw new RecurringError("Selecciona una fecha efectiva futura en un límite de periodo",422);
         const latest=await tx.$queryRaw<{end:Date|null}[]>`SELECT max(coverage_end) AS end FROM recurring_periods WHERE tenant_id=${actor.tenantId} AND agreement_id=${row.agreement_id}::uuid`;
         if(latest[0]?.end && t.effectiveFrom<dateString(latest[0].end)) throw new RecurringError("La revisión no puede alterar periodos ya registrados");

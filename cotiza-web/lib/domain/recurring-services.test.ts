@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {assertSubscriptionPilot,subscriptionMode,assertActivatable,boundary,defaultRecurringDocumentPolicy,planPeriods,recurringTermsSchema,missingTerms,resumeGenerationFloor,type RecurringTerms} from './recurring-services';
+import {assertSubscriptionPilot,subscriptionMode,assertActivatable,boundary,defaultRecurringDocumentPolicy,planPeriods,recurringTermsSchema,missingTerms,resumeGenerationFloor,reviewRecurringRenewal,type RecurringTerms} from './recurring-services';
 export const syntheticTerms=():RecurringTerms=>({title:'Servicio sintético',clientId:'synthetic-client',contractKind:'fixed_term',startsOn:'2030-01-31',endsOn:'2031-01-31',autoRenew:false,noticeDays:30,cadence:'monthly',basis:'advance',anchorDay:31,timezone:'America/Mexico_City',dueDays:10,currency:'MXN',effectiveFrom:'2030-01-31',acceptanceEvidence:'Contrato sintético',lines:[{lineId:'line-1',description:'Servicio de prueba',sku:null,quantity:'2',unitPrice:'125.2500'}]});
 describe('Recurring contract calendar',()=>{
  it('preserves the original day 31 through February',()=>{const t=syntheticTerms();expect([0,1,2].map(i=>boundary(t,i))).toEqual(['2030-01-31','2030-02-28','2030-03-31']);});
@@ -13,6 +13,26 @@ describe('Recurring contract calendar',()=>{
 });
 
 describe('Subscription pilot modalities',()=>{
+ it('starts tracking in December without inventing the exact start of a service documented before 2024',()=>{
+  const t:RecurringTerms={...syntheticTerms(),contractKind:'month_to_month',startsOn:null,endsOn:null,anchorDay:1,effectiveFrom:'2026-12-01',trackingStartsOn:'2026-12-01',commercialOrigin:{kind:'existing_service',serviceReference:'HISTORICAL-SERVICE',originalSaleReference:''},serviceHistory:{startedBefore:'2024-01-01',evidence:'Declaración del cliente: el servicio comenzó antes de 2024'}};
+  const before=structuredClone(t);assertSubscriptionPilot(t);assertActivatable(t);
+  expect(recurringTermsSchema.parse(t).startsOn).toBeNull();
+  expect(planPeriods(t,'2026-12-01',2).map(p=>p.start)).toEqual(['2026-12-01','2027-01-01']);
+  expect(()=>planPeriods(t,'2026-11-01',1)).toThrow('límite de periodo');
+  expect(reviewRecurringRenewal(t,'active',new Date('2026-11-15T18:00:00Z')).state).toBe('open_ended');
+  expect(t).toEqual(before);
+  expect(()=>assertActivatable({...t,effectiveFrom:'2024-01-01'})).toThrow('primera revisión');
+  expect(()=>assertActivatable({...t,trackingStartsOn:'2023-01-01',effectiveFrom:'2023-01-01'})).toThrow('ya existía');
+ });
+ it('keeps historical intake explicit and refuses contradictory dates or an annual incorporation cutoff',()=>{
+  const t:RecurringTerms={...syntheticTerms(),startsOn:null,endsOn:null,commercialOrigin:{kind:'existing_service',serviceReference:'HISTORY',originalSaleReference:''},trackingStartsOn:'2030-01-31',serviceHistory:{startedBefore:'2024-01-01',evidence:'Declaración histórica'}};
+  expect(recurringTermsSchema.safeParse({...t,startsOn:'2024-01-01'}).success).toBe(false);
+  expect(recurringTermsSchema.safeParse({...t,commercialOrigin:{...t.commercialOrigin!,kind:'accepted_sale'}}).success).toBe(false);
+  expect(()=>assertSubscriptionPilot({...t,contractKind:'fixed_term',cadence:'annual'})).toThrow('corte de incorporación');
+  expect(missingTerms({...t,serviceHistory:{startedBefore:null,evidence:''}})).toContain('Inicio');
+  expect(missingTerms({...t,serviceHistory:{startedBefore:'2024-01-01',evidence:''}})).toContain('Evidencia del antecedente histórico');
+  expect(recurringTermsSchema.parse(syntheticTerms())).not.toHaveProperty('trackingStartsOn');
+ });
  it('incorporates an existing service without requiring a fictional original sale and preserves legacy snapshots',()=>{
   const t={...syntheticTerms(),commercialOrigin:{kind:'existing_service' as const,serviceReference:'  servicio   fradma  ',originalSaleReference:''}};
   const parsed=recurringTermsSchema.parse(t);

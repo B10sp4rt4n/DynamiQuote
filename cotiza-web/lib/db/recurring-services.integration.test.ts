@@ -85,6 +85,19 @@ suite('Recurring pilot PostgreSQL and HTTP',()=>{
   return {uuid,proposalId};
  };
  const link=(a:RecurringView,source:{uuid:string;proposalId:string},start='2030-01-31',end='2030-02-28',replacesId:string|null=null)=>actOnRecurringBilling(actor,a.id,{action:'link',expectedRevision:a.revision,start,end,expectedUuid:source.uuid,proposalId:source.proposalId,replacesId,evidence:'Mensualidad confirmada en referencia sintética'});
+ it('persists an approximate historical start separately from the first tracked month and preserves both in future revisions',async()=>{
+  const t:RecurringTerms={...terms(),startsOn:null,endsOn:null,anchorDay:1,trackingStartsOn:'2030-12-01',effectiveFrom:'2030-12-01',commercialOrigin:{kind:'existing_service',serviceReference:'BEFORE-2024',originalSaleReference:''},serviceHistory:{startedBefore:'2024-01-01',evidence:'Usuario declara servicio anterior a 2024'}};
+  const active=await state(await create(t),'activate');
+  expect(active.terms.startsOn).toBeNull();expect(active.renewalReview.state).toBe('open_ended');
+  const planned=await generate(active,'2030-12-01',1);expect(planned.periods.map(p=>p.start)).toEqual(['2030-12-01']);
+  await expect(generate(active,'2023-12-01',1)).rejects.toMatchObject({status:422});
+  const revised=await actOnRecurring(actor,{action:'revise',id:active.id,expectedRevision:active.revision,terms:{...t,effectiveFrom:'2031-01-01',lines:[{...t.lines[0],quantity:'3'}]}});
+  expect((await generate(revised,'2031-01-01',1)).periods).toHaveLength(2);
+  expect((await getRecurring(actor,active.id)).terms).toMatchObject({startsOn:null,trackingStartsOn:'2030-12-01',serviceHistory:t.serviceHistory});
+  await expect(actOnRecurring(actor,{action:'revise',id:revised.id,expectedRevision:revised.revision,terms:{...revised.terms,trackingStartsOn:'2030-11-01',effectiveFrom:'2031-02-01'}})).rejects.toMatchObject({status:409});
+  const versions=(await db.query('SELECT snapshot FROM recurring_agreement_versions WHERE agreement_id=$1 ORDER BY terms_revision',[active.id])).rows.map(r=>r.snapshot as RecurringTerms);
+  expect(versions.every(v=>v.startsOn===null&&v.serviceHistory?.startedBefore==='2024-01-01')).toBe(true);
+ });
  it('keeps monthly continuity, price revisions and invoice history in one existing service without adding sales',async()=>{
   const salesBefore=(await db.query('SELECT * FROM opportunities ORDER BY opportunity_id')).rows;
   const origin={kind:'existing_service' as const,serviceReference:'SERVICIO-001',originalSaleReference:''};

@@ -78,6 +78,17 @@ export function RecurringServicesPanel({tenantId,initialWorkspace}:{tenantId:str
   function documentField<K extends keyof RecurringDocumentPolicy>(key:K,value:RecurringDocumentPolicy[K]) {
     setTerms(t=>({...t,documents:{...defaultRecurringDocumentPolicy(),...t.documents,[key]:value}}));
   }
+  function changeClient(clientId: string | null) {
+    setBillingContacts(null);
+    setTerms(t=>{
+      const next={...t,clientId,...(t.documents?{documents:{...t.documents,recipientContactId:null}}:{})};
+      if(t.clientId&&t.clientId!==clientId){
+        delete next.trackingStartsOn;delete next.serviceHistory;
+        if(next.commercialOrigin)next.commercialOrigin={...next.commercialOrigin,serviceReference:'',originalSaleReference:''};
+      }
+      return next;
+    });
+  }
   function save() {
     if(selected)void act({action:'revise',id:selected.id,expectedRevision:selected.revision,terms});
     else {requestId.current??=crypto.randomUUID();void act({action:'create',requestId:requestId.current,terms});}
@@ -112,8 +123,8 @@ export function RecurringServicesPanel({tenantId,initialWorkspace}:{tenantId:str
           <legend className="px-1 font-semibold">Origen del acuerdo</legend>
           <label>Origen comercial<select aria-label="Origen comercial" className={input} value={terms.commercialOrigin?.kind??''} onChange={e=>{
             const kind=e.target.value;
-            if(!kind){setTerms(t=>{const next={...t};delete next.commercialOrigin;return next;});return;}
-            field('commercialOrigin',{kind:kind as 'existing_service'|'accepted_sale',serviceReference:terms.commercialOrigin?.serviceReference??'',originalSaleReference:terms.commercialOrigin?.originalSaleReference??''});
+            setTerms(t=>{const next={...t};if(kind)next.commercialOrigin={kind:kind as 'existing_service'|'accepted_sale',serviceReference:t.commercialOrigin?.serviceReference??'',originalSaleReference:t.commercialOrigin?.originalSaleReference??''};else delete next.commercialOrigin;
+              if(kind!=='existing_service'){delete next.trackingStartsOn;delete next.serviceHistory;}return next;});
           }}><option value="">Pendiente de identificar</option><option value="existing_service">Servicio existente</option><option value="accepted_sale">Venta aceptada</option></select></label>
           <p className="self-end text-sm text-indigo-950">El servicio existente se incorpora con su historial. Una mensualidad, factura o pago se conserva dentro del acuerdo.</p>
           {terms.commercialOrigin?<>
@@ -121,12 +132,18 @@ export function RecurringServicesPanel({tenantId,initialWorkspace}:{tenantId:str
             <label>Referencia de la venta original{terms.commercialOrigin.kind==='existing_service'?' (opcional)':''}<input className={input} maxLength={500} value={terms.commercialOrigin.originalSaleReference} onChange={e=>field('commercialOrigin',{...terms.commercialOrigin!,originalSaleReference:e.target.value})}/></label>
             <p className="text-sm text-indigo-950 sm:col-span-2">Usa una referencia interna estable por servicio del cliente. La referencia de venta es documental; puede identificar una oportunidad, propuesta o aceptación existente. El origen se conserva al activar.</p>
           </>:null}
+          {terms.commercialOrigin?.kind==='existing_service'?<>
+            <label>Inicio del seguimiento en Cotiza<input type="date" className={input} value={terms.trackingStartsOn??''} onChange={e=>field('trackingStartsOn',e.target.value||null)}/></label>
+            <label>Servicio iniciado antes de<input type="date" className={input} value={terms.serviceHistory?.startedBefore??''} onChange={e=>field('serviceHistory',{startedBefore:e.target.value||null,evidence:terms.serviceHistory?.evidence??''})}/></label>
+            <label className="sm:col-span-2">Evidencia del antecedente histórico<textarea className={input} rows={2} maxLength={2000} value={terms.serviceHistory?.evidence??''} onChange={e=>field('serviceHistory',{startedBefore:terms.serviceHistory?.startedBefore??null,evidence:e.target.value})}/></label>
+            <p className="text-sm text-indigo-950 sm:col-span-2">Si sólo se conoce que el servicio es anterior a un año, registra ese antecedente y conserva vacío el inicio exacto. El seguimiento define el primer periodo del calendario; los documentos anteriores se concilian como historial por separado.</p>
+          </>:null}
         </fieldset>
         <fieldset disabled={locked} className="grid gap-4 sm:grid-cols-2">
           <legend className="mb-3 font-semibold">Cliente y contratación</legend>
           <label>Nombre del servicio<input required minLength={3} maxLength={150} className={input} value={terms.title} onChange={e=>field('title',e.target.value)}/></label>
           <label>Buscar cliente<input className={input} value={clientSearch} onChange={e=>setClientSearch(e.target.value)}/><button type="button" className={`${button} mt-1`} onClick={()=>void load(clientSearch)}>Buscar en mi empresa</button></label>
-          <label>Cliente<select aria-label="Cliente" className={input} value={terms.clientId??''} onChange={e=>{const clientId=e.target.value||null;setBillingContacts(null);setTerms(t=>({...t,clientId,...(t.documents?{documents:{...t.documents,recipientContactId:null}}:{})}));}}><option value="">Pendiente de seleccionar</option>{terms.clientId&&!workspace?.clients.some(c=>c.id===terms.clientId)?<option value={terms.clientId}>Cliente del acuerdo · {terms.clientId}</option>:null}{workspace?.clients.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+          <label>Cliente<select aria-label="Cliente" className={input} value={terms.clientId??''} onChange={e=>changeClient(e.target.value||null)}><option value="">Pendiente de seleccionar</option>{terms.clientId&&!workspace?.clients.some(c=>c.id===terms.clientId)?<option value={terms.clientId}>Cliente del acuerdo · {terms.clientId}</option>:null}{workspace?.clients.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
           <p className="self-end text-sm">{workspace?.clientsTruncated?'Se muestran 50 clientes; afina la búsqueda. ':''}<Link className="inline-flex min-h-11 items-center text-blue-800 underline" href="/configuracion/clientes">Dar de alta o revisar clientes</Link></p>
           <label>Modalidad<select aria-label="Modalidad" className={input} value={subscriptionMode(terms)??''} onChange={e=>{const mode=e.target.value;setTerms(t=>({...t,contractKind:mode==='monthly'?'month_to_month':mode==='annual'?'fixed_term':null,cadence:mode==='monthly'?'monthly':mode==='annual'?'annual':null}));setCount(mode==='annual'?1:3);}}><option value="">Pendiente de seleccionar</option><option value="monthly">Mensual renovable</option><option value="annual">Anual con pago único</option></select></label>
           <p className="self-end text-sm text-zinc-700">Anual facturado mensualmente: previsto para una etapa posterior. Cada periodo pertenece al acuerdo; no es una venta nueva.</p>
