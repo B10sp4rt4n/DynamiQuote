@@ -61,6 +61,6 @@ function ConfirmationSession({ id }: { id: string }) {
         <button className={control} disabled={pending} onClick={() => decide("rejected")}>Rechazar</button></div></>
         : <p role="status" className="rounded-lg border border-zinc-300 bg-white p-4">{request.state === "approved" ? "Autorización recibida. El solicitante ya puede aplicar esta decisión una sola vez." : `Estado: ${request.state}`}</p>}
     </> : !error && token ? <p role="status">Consultando solicitud…</p> : null}
-    <Link href="/autorizacion-verificable" className="block text-sm underline">Mis credenciales y solicitudes</Link>
+    <Link href="/autorizacion-verificable" className={request?.state === "approved" ? primary : "block text-sm underline"}>{request?.state === "approved" ? "Volver al paso 3 y ejecutar ensayo" : "Volver a los pasos del ensayo"}</Link>
   </section>;
 }

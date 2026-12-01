@@ -1,7 +1,7 @@
 import type { ApprovalSnapshot } from "@/lib/domain/verified-authorization";
 
 export const control = "min-h-11 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 disabled:opacity-50";
-export const primary = `${control} border-zinc-900 bg-zinc-900 text-white`;
+export const primary = "min-h-11 rounded-lg border border-zinc-900 bg-zinc-900 px-3 py-2 text-sm font-medium text-white disabled:opacity-50";
 export function localTime(value: string) {
   return new Intl.DateTimeFormat("es-MX", { dateStyle: "medium", timeStyle: "short", timeZone: "America/Mexico_City" }).format(new Date(value));
 }

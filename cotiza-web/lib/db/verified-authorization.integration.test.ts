@@ -78,6 +78,17 @@ _bbox: for (let i = 0; i < 80; i++) { try { await admin.query("SELECT 1"); ready
   }, 60_000);
   afterAll(async () => { await db?.$disconnect(); await pool?.end(); if (pg) { pg.kill("SIGTERM"); await new Promise<void>(r => pg.once("exit", () => r())); } if (dir) rmSync(dir, { recursive: true, force: true }); vi.unstubAllEnvs(); });
 
+  it("refuses a dead-end request before the approver has a compatible authenticator", async () => {
+    await expect(api.createApproval(seller, purchase)).rejects.toMatchObject({ status: 409 });
+    expect(await db.approvalRequest.count()).toBe(0);
+  });
+  it("does not offer initial registration after its administrative window expires", async () => {
+    const until = process.env.COTIZA_APPROVAL_BOOTSTRAP_UNTIL!;
+    try {
+      vi.stubEnv("COTIZA_APPROVAL_BOOTSTRAP_UNTIL", new Date(0).toISOString());
+      expect((await api.approvalState(owner)).bootstrapConfigured).toBe(false);
+    } finally { vi.stubEnv("COTIZA_APPROVAL_BOOTSTRAP_UNTIL", until); }
+  });
   it("bootstraps exactly once and registers an actual ES256 credential", async () => {
     const intent = await api.prepareBootstrap(owner);
     await expect(api.bootstrapEnrollment(owner, intent.challengeId)).rejects.toMatchObject({ status: 403 });

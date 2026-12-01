@@ -109,8 +109,11 @@ export async function approvalState(actor: ApprovalActor) {
       ROOT_ROLES.includes(a.role) && nominatedApprover(a.userId, true) ? tx.approvalCredential.findMany({ where: { tenant_id: a.tenantId, issuer: a.issuer, revoked_at: null }, select: { id: true, user_id: true, label: true }, take: 200 }) : Promise.resolve([]),
     ]);
     const boot = bootstrapFresh(a.claims, new Date(), process.env.COTIZA_APPROVAL_BOOTSTRAP_UNTIL ?? "", (process.env.COTIZA_APPROVAL_BOOTSTRAP_USER_IDS ?? "").split(","), a.userId);
+    const bootstrapUntil = Date.parse(process.env.COTIZA_APPROVAL_BOOTSTRAP_UNTIL ?? "");
+    const bootstrapAvailable = bootstrapUntil > Date.now() && bootstrapUntil <= Date.now() + 86_400_000
+      && (process.env.COTIZA_APPROVAL_BOOTSTRAP_TICKET ?? "").length >= 32;
     return { tenant: { id: a.tenantId, name: a.tenantName }, actorId: a.userId, isManager: ROOT_ROLES.includes(a.role) && nominatedApprover(a.userId, true), singleDevice: approvalConfig().singleDevice,
-      bootstrapConfigured: ROOT_ROLES.includes(a.role) && nominatedApprover(a.userId, true) && (process.env.COTIZA_APPROVAL_BOOTSTRAP_USER_IDS ?? "").split(",").includes(a.userId), bootstrapFresh: boot,
+      bootstrapConfigured: bootstrapAvailable && ROOT_ROLES.includes(a.role) && nominatedApprover(a.userId, true) && (process.env.COTIZA_APPROVAL_BOOTSTRAP_USER_IDS ?? "").split(",").includes(a.userId), bootstrapFresh: boot,
       credentials: credentials.map(c => ({ id: c.id, label: c.label, deviceType: c.device_type, backedUp: c.backed_up, revokedAt: c.revoked_at?.toISOString() ?? null })),
       requests: requests.map(view), grants: grants.map(g => ({ id: g.id, expiresAt: g.expires_at.toISOString() })),
       managedCredentials: managedCredentials.map(c => ({ id: c.id, label: c.label, userId: c.user_id })),
@@ -122,6 +125,10 @@ export async function createApproval(actor: ApprovalActor, input: ApprovalInput)
   return transaction(actor, async (tx, a) => {
     await approver(tx, a, input.approverUserId, input.kind !== "purchase");
     if (input.kind !== "purchase") root(a);
+    const ready = await tx.approvalCredential.findFirst({ where: { tenant_id: a.tenantId, issuer: a.issuer,
+      user_id: input.approverUserId, rp_id: approvalConfig().rpId, revoked_at: null,
+      ...(approvalConfig().singleDevice ? { device_type: "singleDevice", backed_up: false } : {}) } });
+    if (!ready) throw new ApprovalError("La persona que autoriza debe registrar primero un autenticador compatible en el paso 1.", 409);
     if (input.kind === "enrollment") {
       const target = await tx.app_users.findFirst({ where: { tenant_id: a.tenantId, user_id: input.targetUserId, active: true } });
       if (!target) throw new ApprovalError("Usuario destinatario no disponible");
