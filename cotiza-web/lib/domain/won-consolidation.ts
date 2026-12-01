@@ -54,7 +54,7 @@ export type WinPolicyVersion = WinPolicy & { revision: number };
 export type WinView = {
   people?: Record<string, string>;
   tenantId: string; proposalId: string; policy: WinPolicyVersion; case: WinCase | null;
-  document?: { proposalNumber: string | null; quoteId: string | null; quoteName?: string | null; quoteVersion?: number | null; customer: string | null; amount: number | null; currency: string | null };
+  document?: { proposalNumber: string | null; quoteId: string | null; quoteName?: string | null; quoteVersion?: number | null; projectName?: string; opportunityNumber?: string | null; customer: string | null; amount: number | null; currency: string | null };
   state: "not_accepted" | "pending" | "evidence_pending" | "blocked" | "stale" | "consolidated" | "legacy" | "cancelled";
   canRecordAcceptance: boolean; canConsolidate: boolean; canCancel: boolean;
   requirements: Array<WinRule & { decision: WinDecision | null; canDecide: boolean; canWaive: boolean; waitingFor: string[] }>;

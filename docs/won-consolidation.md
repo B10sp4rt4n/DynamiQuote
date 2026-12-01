@@ -18,6 +18,11 @@ Los cierres históricos permanecen como están, sin reclasificación ni backfill
   aceptación. Sin requisitos aplicables consolida inmediatamente.
 - Menú → Autorizaciones: cada responsable consulta los circuitos que puede
   revisar. La ruta específica no concede acceso de edición al resto del CRM.
+  Las fichas identifican cliente, proyecto, folios de propuesta/oportunidad,
+  importe antes de IVA, fecha de aceptación, quién la registró y responsables
+  de los requisitos pendientes. La búsqueda filtra por cliente, proyecto o folio.
+  Los casos retirados y consolidados se consultan en el historial desplegable;
+  las revisiones internas se muestran aparte y no acreditan aceptación del cliente.
 - La campana muestra las solicitudes de aprobación interna que esperan al owner
   y los requisitos de consolidación que cada responsable ya puede atender. Las
   dependencias pendientes, respuestas registradas y circuitos retirados o con

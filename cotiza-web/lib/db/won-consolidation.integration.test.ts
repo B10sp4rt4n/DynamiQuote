@@ -85,6 +85,19 @@ suite("consolidation with actual PostgreSQL transactions", () => {
     expect(view.case?.policyRevision).toBe(1); expect(view.requirements).toHaveLength(2);
     expect(view.canConsolidate).toBe(false); expect(view.canRecordAcceptance).toBe(false);
   });
+  it("lists commercial identities and responsible people only within the viewer's permitted cases", async () => {
+    const cases = await api.listWinCases("a", financial);
+    expect(cases.find(item => item.proposalId === "p")).toMatchObject({
+      proposalNumber: "PROP-p", customer: "Synthetic customer", projectName: "Synthetic", opportunityNumber: "OPP-SYNTHETIC",
+      amount: 100, currency: "MXN", acceptedByName: "seller Synthetic", state: "pending", completed: 0, required: 2,
+      pendingRequirements: [{ label: "Autorización financiera", responsible: "Administrador", observed: false }, { label: "Contrato", responsible: "legal Synthetic", observed: false }],
+    });
+    expect(cases.some(item => item.proposalId === "minimal")).toBe(true); // Administrators retain their commercial access.
+    expect((await api.listWinCases("a", legal)).some(item => item.proposalId === "minimal")).toBe(false);
+    expect(await api.listWinCases("b", { userId: "intruder", userRole: "user", isSuperAdmin: false })).toEqual([]);
+    await expect(api.listWinCases("a", { userId: "intruder", userRole: "owner", isSuperAdmin: false })).rejects.toMatchObject({ status: 403 });
+    expect((await api.getWinView("a", "p", financial)).document).toMatchObject({ projectName: "Synthetic", opportunityNumber: "OPP-SYNTHETIC" });
+  });
   it("serializes decisions, records rejection without losing the deal and clears downstream OKs", async () => {
     const input = { action: "decide" as const, expectedRevision: 1, ruleId: "finance", decision: "approved" as const, evidence: "Crédito aprobado" };
     const concurrent = await Promise.allSettled([api.actOnWin("a", "p", financial, input), api.actOnWin("a", "p", financial, input)]);

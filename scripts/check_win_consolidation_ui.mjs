@@ -18,7 +18,13 @@ import {WinConsolidationPanel} from ${JSON.stringify(root + 'components/propuest
 import {WinPolicyPanel} from ${JSON.stringify(root + 'components/configuracion/win-policy-panel.tsx')};
 import {ExpiryAlertsBell} from ${JSON.stringify(root + 'components/layout/expiry-alerts-bell.tsx')};
 import {ProcurementDraftPanel} from ${JSON.stringify(root + 'components/compras/procurement-draft-panel.tsx')};
+import {ApprovalsBoard} from ${JSON.stringify(root + 'components/autorizaciones/approvals-board.tsx')};
 const app=createRoot(document.getElementById('root'));
+const approvalCases=['Accesorios','Compra de equipos','Tienda de prueba','Hidrolavadora','Adquisición de hidrolavadora','Vaporizador'].map((projectName,index)=>({
+  proposalId:'case-'+index,proposalNumber:'PROP-TEST-00'+index,customer:index<2?'Cliente sintético A':'Cliente sintético B',projectName,opportunityNumber:'OPP-TEST-00'+index,
+  amount:1000*(index+1),currency:'MXN',acceptedOn:'2026-11-26',acceptedByName:'Vendedor sintético',state:index===5?'cancelled':'pending',completed:0,required:1,
+  pendingRequirements:[{label:'Autorización del propietario',responsible:'Ana Autorizadora',observed:false}]}));
+window.showApprovals=()=>app.render(<main className="mx-auto max-w-6xl bg-white p-4"><ApprovalsBoard cases={approvalCases} notices={[{key:'consolidation:case-0',proposalId:'case-0',proposalNumber:'PROP-TEST-000',recipientCompany:'Cliente sintético A',kind:'consolidation',requirements:['Autorización del propietario'],href:'/autorizaciones/case-0',requestKey:'synthetic'}]}/></main>);
 window.showPolicy=()=>app.render(<main className="mx-auto max-w-4xl p-4"><WinPolicyPanel initial={{revision:0,rules:[]}} tenantId="synthetic-a" tenantName="Empresa sintética" users={[]}/></main>);
 window.showWin=()=>app.render(<main className="mx-auto max-w-4xl p-4"><WinConsolidationPanel proposalId="synthetic-proposal" tenantId="synthetic-a"/></main>);
 window.showBell=()=>app.render(<main className="mx-auto max-w-4xl p-4"><div className="flex justify-end rounded-lg bg-white p-4"><ExpiryAlertsBell tenantId="synthetic-a"/></div></main>);
@@ -104,7 +110,22 @@ try {
       return route.fulfill({ json: view });
     });
     const capture=async name=>{assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,'Overflow '+width+' '+colorScheme+' '+name);await page.screenshot({path:path.join(artifacts,`win-${width}-${colorScheme}-${name}.png`),fullPage:true});};
-    await page.goto(origin);await page.getByRole('heading',{name:'Reglas para consolidar ganada'}).waitFor();await capture('minimum-policy');
+    await page.goto(origin);
+    await page.evaluate(()=>window.showApprovals());
+    await page.getByRole('heading',{name:'Aceptaciones por validar (5)'}).waitFor();
+    assert.equal(await page.locator('article:visible').count(),5);
+    assert.equal(await page.getByRole('link',{name:/Revisar mi validación/}).getAttribute('href'),'/autorizaciones/case-0');
+    assert.equal(await page.getByText('Ana Autorizadora',{exact:true}).count(),5);
+    await capture('approval-worklist');
+    const search=page.getByRole('searchbox',{name:'Buscar por cliente, proyecto o folio'});
+    await search.fill('hidrolavadora');assert.equal(await page.locator('article:visible').count(),2);
+    await capture('approval-search');
+    await search.fill('PROP-TEST-005');assert.equal(await page.locator('article:visible').count(),1);
+    await page.getByText('Aceptación retirada',{exact:true}).waitFor();
+    await capture('approval-history');
+    await search.fill('');assert.equal(await page.locator('article:visible').count(),5);
+    assert.equal(writes.length,0,'Reading and filtering approvals must not write');
+    await page.evaluate(()=>window.showPolicy());await page.getByRole('heading',{name:'Reglas para consolidar ganada'}).waitFor();await capture('minimum-policy');
     await page.getByLabel(/Exigir respaldo escrito/).check();
     await page.getByLabel(/Preparar una requisición interna/).check();
     await page.getByRole('button',{name:'Agregar requisito'}).click();
