@@ -5,6 +5,7 @@ import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthe
   type AuthenticationResponseJSON, type RegistrationResponseJSON } from "@simplewebauthn/server";
 import { prisma } from "@/lib/db/prisma";
 import { buildApprovalUPL } from "../../scripts/approval-upl.mjs";
+import { APPROVAL_TIME_POLICY, approvalTimePolicy, executionDeadline } from "../../scripts/approval-time.mjs";
 import { approvalConfig, nominatedApprover, type ApprovalActor } from "@/lib/auth/verified-authorization";
 import { APPROVAL_POLICY, APPROVER_ROLES, ROOT_ROLES, VERIFIED_AUTHORIZATION, ApprovalError, assertCredentialPolicy,
   bootstrapFresh, canonical, digest, snapshotFor, tokenHash, tokenMatches, type ApprovalInput, type ApprovalSnapshot } from "@/lib/domain/verified-authorization";
@@ -63,15 +64,18 @@ async function approver(tx: Tx, actor: ApprovalActor, id: string, privileged: bo
   return user;
 }
 function view(row: ApprovalRequest) {
-  return { id: row.id, kind: row.kind, state: row.expires_at <= new Date() && ["pending", "approved"].includes(row.state) ? "expired" : row.state,
+  const deadline = executionDeadline(row.snapshot, row.expires_at, row.state === "rejected" ? null : row.decided_at);
+  return { id: row.id, kind: row.kind, state: deadline <= new Date() && ["pending", "approved"].includes(row.state) ? "expired" : row.state,
     initiatorUserId: row.initiator_id, approverUserId: row.approver_id, snapshot: row.snapshot,
-    payloadHash: row.payload_hash, createdAt: row.created_at.toISOString(), expiresAt: row.expires_at.toISOString(), result: row.result };
+    payloadHash: row.payload_hash, createdAt: row.created_at.toISOString(), expiresAt: deadline.toISOString(), requestExpiresAt: row.expires_at.toISOString(),
+    executionWindowSeconds: approvalTimePolicy(row.snapshot) ? APPROVAL_TIME_POLICY.execution_ms / 1000 : null, result: row.result };
 }
 async function requestRow(tx: Tx, actor: ApprovalActor, id: string) {
   const row = await tx.approvalRequest.findFirst({ where: { id, tenant_id: actor.tenantId, issuer: actor.issuer } });
   if (!row || (row.initiator_id !== actor.userId && row.approver_id !== actor.userId)) throw new ApprovalError("Solicitud no disponible", 404);
   if (digest(row.snapshot) !== row.payload_hash) throw new ApprovalError("El contenido ya no coincide con la solicitud", 409);
   const snapshot = row.snapshot as unknown as ApprovalSnapshot;
+  approvalTimePolicy(snapshot);
   if (snapshot.tenantId !== actor.tenantId || snapshot.input.kind !== row.kind || snapshot.input.approverUserId !== row.approver_id || snapshot.credentialPolicy !== (approvalConfig().singleDevice ? "singleDevice" : "registered")) throw new ApprovalError("Cambió el contexto o la política. Prepara una solicitud nueva.", 409);
   if (snapshot.tenantId !== actor.tenantId || snapshot.input.kind !== row.kind || snapshot.input.approverUserId !== row.approver_id || snapshot.policy !== APPROVAL_POLICY) throw new ApprovalError("El contexto de la operación no coincide con su contenido", 409);
   return row;
@@ -83,7 +87,11 @@ function authorizedLink(actor: ApprovalActor, row: ApprovalRequest, token: strin
   if (actor.userId !== row.approver_id || !tokenMatches(token, row.token_hash)) throw new ApprovalError("La solicitud requiere su enlace de confirmación y la cuenta destinataria");
 }
 async function expire(tx: Tx, actor: ApprovalActor) {
-  const rows = await tx.approvalRequest.findMany({ where: { tenant_id: actor.tenantId, issuer: actor.issuer, state: { in: ["pending", "approved"] }, expires_at: { lte: new Date() } } });
+  const now = new Date();
+  const candidates = await tx.approvalRequest.findMany({ where: { tenant_id: actor.tenantId, issuer: actor.issuer,
+    OR: [{ state: { in: ["pending", "approved"] }, expires_at: { lte: now } },
+      { state: "approved", decided_at: { lte: new Date(now.getTime() - APPROVAL_TIME_POLICY.execution_ms) } }] } });
+  const rows = candidates.filter(row => executionDeadline(row.snapshot, row.expires_at, row.decided_at) <= now);
   for (const row of rows) {
     await tx.approvalRequest.update({ where: { id: row.id }, data: { state: "expired" } });
     await event(tx, actor, caseId(row.id), "request.expired", { payload_hash: row.payload_hash });
@@ -121,8 +129,8 @@ export async function createApproval(actor: ApprovalActor, input: ApprovalInput)
     if (input.kind === "revocation" && !await tx.approvalCredential.findFirst({ where: { id: input.credentialId, tenant_id: a.tenantId, issuer: a.issuer, revoked_at: null } })) throw new ApprovalError("Credencial no disponible", 404);
     const token = randomBytes(32).toString("base64url"), snapshot = snapshotFor({ id: a.tenantId, name: a.tenantName }, input, approvalConfig().singleDevice);
     const row = await tx.approvalRequest.create({ data: { tenant_id: a.tenantId, issuer: a.issuer, initiator_id: a.userId, approver_id: input.approverUserId,
-      kind: input.kind, state: "pending", snapshot: json(snapshot), payload_hash: digest(snapshot), token_hash: tokenHash(token), expires_at: new Date(Date.now() + 300_000) } });
-    await event(tx, a, caseId(row.id), "request.created", { snapshot, payload_hash: row.payload_hash });
+      kind: input.kind, state: "pending", snapshot: json(snapshot), payload_hash: digest(snapshot), token_hash: tokenHash(token), expires_at: new Date(Date.now() + APPROVAL_TIME_POLICY.request_ms) } });
+    await event(tx, a, caseId(row.id), "request.created", { snapshot, payload_hash: row.payload_hash, request_expires_at_utc: row.expires_at.toISOString() });
     return { request: view(row), confirmationUrl: `${approvalConfig().origin}/confirmar-autorizacion/${row.id}#${token}` };
   });
 }
@@ -144,12 +152,12 @@ export async function approvalOptions(actor: ApprovalActor, id: string, token: s
     const allowed = credentials.filter(c => !approvalConfig().singleDevice || c.device_type === "singleDevice");
     if (!allowed.length) throw new ApprovalError("Registra primero una credencial compatible con la política de aprobación");
     const binding = { nonce: randomBytes(32).toString("base64url"), action_id: id, payload_hash: row.payload_hash, decision, approver: a.userId, tenant_id: a.tenantId, issuer: a.issuer };
-    const options = await generateAuthenticationOptions({ rpID: approvalConfig().rpId, userVerification: "required", timeout: 120_000,
+    const options = await generateAuthenticationOptions({ rpID: approvalConfig().rpId, userVerification: "required", timeout: APPROVAL_TIME_POLICY.challenge_ms,
       challenge: Buffer.from(digest(binding), "hex"),
       allowCredentials: allowed.map(c => ({ id: c.credential_id })) });
     await tx.approvalChallenge.updateMany({ where: { tenant_id: a.tenantId, user_id: a.userId, request_id: id, consumed_at: null }, data: { consumed_at: new Date() } });
     const challenge = await tx.approvalChallenge.create({ data: { tenant_id: a.tenantId, issuer: a.issuer, user_id: a.userId, purpose: "decision", request_id: id,
-      decision, binding: json(binding), challenge: options.challenge, payload_hash: row.payload_hash, expires_at: new Date(Math.min(row.expires_at.getTime(), Date.now() + 120_000)) } });
+      decision, binding: json(binding), challenge: options.challenge, payload_hash: row.payload_hash, expires_at: new Date(Math.min(row.expires_at.getTime(), Date.now() + APPROVAL_TIME_POLICY.challenge_ms)) } });
     return { options, challengeId: challenge.id, payloadHash: row.payload_hash };
   });
 }
@@ -173,8 +181,12 @@ export async function confirmApproval(actor: ApprovalActor, id: string, token: s
     if (info.credentialDeviceType !== credential.device_type) throw new ApprovalError("Cambió la elegibilidad de respaldo de la credencial");
     await tx.approvalCredential.update({ where: { id: credential.id }, data: { counter: BigInt(info.newCounter), backed_up: info.credentialBackedUp } });
     await tx.approvalChallenge.update({ where: { id: challenge.id }, data: { consumed_at: new Date() } });
-    const updated = await tx.approvalRequest.update({ where: { id }, data: { state: challenge.decision!, decided_at: new Date(), credential_id: credential.id } });
+    const decidedAt = new Date();
+    if (row.expires_at <= decidedAt || challenge.expires_at <= decidedAt) throw new ApprovalError("La solicitud o el reto venció durante la verificación", 409);
+    const updated = await tx.approvalRequest.update({ where: { id }, data: { state: challenge.decision!, decided_at: decidedAt, credential_id: credential.id } });
     await event(tx, a, caseId(id), `decision.${challenge.decision}`, { payload_hash: row.payload_hash, credential_record_id: credential.id,
+      decided_at_utc: decidedAt.toISOString(),
+      execution_expires_at_utc: challenge.decision === "approved" ? executionDeadline(row.snapshot, row.expires_at, decidedAt).toISOString() : null,
       proof: { response, binding: challenge.binding, expectedChallenge: challenge.challenge, expectedOrigin: approvalConfig().origin, expectedRPID: approvalConfig().rpId,
         credential: { id: credential.credential_id, publicKey: Buffer.from(credential.public_key).toString("base64url"), counter: Number(credential.counter) } },
       verification: { integrity_status: "signature_verified", user_verified: info.userVerified, device_type: info.credentialDeviceType, backed_up: info.credentialBackedUp } }, true);
@@ -281,15 +293,18 @@ export async function consumeApproval(actor: ApprovalActor, id: string) {
     const row = await requestRow(tx, a, id);
     if (row.initiator_id !== a.userId) throw new ApprovalError("Sólo el solicitante puede aplicar la autorización");
     if (row.state === "consumed") return { request: view(row), replay: true };
-    if (row.state !== "approved" || row.expires_at <= new Date()) throw new ApprovalError("No hay una autorización vigente para aplicar", 409);
+    if (row.state !== "approved" || executionDeadline(row.snapshot, row.expires_at, row.decided_at) <= new Date()) throw new ApprovalError("No hay una autorización vigente para aplicar", 409);
     await approver(tx, a, row.approver_id, row.kind !== "purchase");
     const decision = await tx.approvalEvent.findFirst({ where: { tenant_id: a.tenantId, case_id: caseId(id), record: { path: ["event_type"], equals: "decision.approved" } } });
     const data = (decision?.record as { data?: { credential_record_id?: string } })?.data;
     const signingCredential = await tx.approvalCredential.findFirst({ where: { id: data?.credential_record_id ?? "", tenant_id: a.tenantId, issuer: a.issuer, user_id: row.approver_id, revoked_at: null } });
     if (!signingCredential) throw new ApprovalError("La credencial aprobadora fue revocada");
     assertCredentialPolicy(signingCredential.device_type, signingCredential.backed_up, approvalConfig().singleDevice);
+    // Recheck after database/credential work, immediately before applying effects.
+    const executionStartedAt = new Date();
+    if (executionDeadline(row.snapshot, row.expires_at, row.decided_at) <= executionStartedAt) throw new ApprovalError("La ventana de ejecución venció", 409);
     const snapshot = row.snapshot as unknown as ApprovalSnapshot;
-    let result: Record<string, unknown> = { simulated: row.kind === "purchase", action_id: id, payload_hash: row.payload_hash, kind: row.kind };
+    let result: Record<string, unknown> = { simulated: row.kind === "purchase", action_id: id, payload_hash: row.payload_hash, kind: row.kind, execution_started_at_utc: executionStartedAt.toISOString() };
     if (snapshot.input.kind === "enrollment") {
       root(a);
       const target = await tx.app_users.findFirst({ where: { tenant_id: a.tenantId, user_id: snapshot.input.targetUserId, active: true } });

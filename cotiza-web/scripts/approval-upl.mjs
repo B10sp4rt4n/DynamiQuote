@@ -1,3 +1,5 @@
+import { approvalTimePolicy, executionDeadline } from "./approval-time.mjs";
+
 /** UPL projection of an existing request history. It does not rewrite source events
  * or claim an independent witness, trusted time, or a universal AUP runtime. */
 export function buildApprovalUPL(bundle) {
@@ -6,6 +8,14 @@ export function buildApprovalUPL(bundle) {
   if (!snapshot || snapshot.tenantId !== bundle.tenant_id || !snapshot.policy
     || !["purchase", "enrollment", "revocation"].includes(snapshot.input?.kind)) fail("invalid operation context");
   if (!Array.isArray(bundle.events) || !bundle.events.length) fail("empty history");
+  const timePolicy = approvalTimePolicy(snapshot);
+  const requestExpires = bundle.events[0].record.data?.request_expires_at_utc;
+  let executionExpires = null, decidedAt = null;
+  const timestamp = value => {
+    if (typeof value !== "string" || !Number.isFinite(Date.parse(value))) fail("missing or invalid temporal evidence");
+    return Date.parse(value);
+  };
+  if (timePolicy) timestamp(requestExpires);
   let state = "uninitialized", previousId = null;
   const ids = new Set();
   const transitions = bundle.events.map((entry, index) => {
@@ -21,6 +31,14 @@ export function buildApprovalUPL(bundle) {
       if (state !== "pending" || r.actors[0].actor_id !== snapshot.input.approverUserId
         || r.data?.payload_hash !== bundle.payload_hash) fail("decision outside pending context");
       state = type === "decision.approved" ? "approved" : "rejected";
+      if (timePolicy) {
+        decidedAt = timestamp(r.data?.decided_at_utc);
+        if (decidedAt >= timestamp(requestExpires)) fail("decision after request expiry");
+        if (state === "approved") {
+          executionExpires = executionDeadline(snapshot, requestExpires, r.data.decided_at_utc).getTime();
+          if (timestamp(r.data.execution_expires_at_utc) !== executionExpires) fail("execution window mismatch");
+        }
+      }
     } else if (["request.cancelled", "request.expired", "request.invalidated"].includes(type)) {
       if (!["pending", "approved"].includes(state)) fail("terminal state cannot transition");
       if (type !== "request.invalidated" && r.data?.payload_hash !== bundle.payload_hash) fail("terminal content mismatch");
@@ -31,6 +49,10 @@ export function buildApprovalUPL(bundle) {
         || r.data?.kind !== snapshot.input.kind
         || (snapshot.input.kind === "purchase") !== (type === "purchase.simulated")
         || r.data?.simulated !== (snapshot.input.kind === "purchase")) fail("execution without applicable approval");
+      if (timePolicy) {
+        const executed = timestamp(r.data?.execution_started_at_utc);
+        if (executionExpires == null || executed < decidedAt || executed >= executionExpires) fail("execution outside authorized window");
+      }
       state = "consumed";
     } else fail("unsupported event type");
     const transition = {
@@ -49,6 +71,8 @@ export function buildApprovalUPL(bundle) {
   });
   return {
     contract: "bio-asa-aup-upl/1", projection: "derived_from_source_events",
+    ...(timePolicy ? { temporal_policy: timePolicy, request_expires_at_utc: requestExpires,
+      execution_expires_at_utc: executionExpires == null ? null : new Date(executionExpires).toISOString() } : {}),
     tenant_id: bundle.tenant_id, operation_id: bundle.case_id,
     entities: { operation: { id: bundle.case_id, kind: snapshot.input.kind },
       approver: { id: snapshot.input.approverUserId },

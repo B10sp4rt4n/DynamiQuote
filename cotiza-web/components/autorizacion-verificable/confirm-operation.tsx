@@ -54,6 +54,7 @@ function ConfirmationSession({ id }: { id: string }) {
     {request ? <>
       <SnapshotCard value={request.snapshot} hash={request.payloadHash} />
       <p className="text-sm">Vigencia: {localTime(request.expiresAt)} · CDMX</p>
+      {request.executionWindowSeconds ? <p className="text-sm">Al autorizar, el solicitante tendrá hasta {request.executionWindowSeconds} segundos para aplicar la operación una sola vez, sin superar la vigencia de la solicitud.</p> : null}
       <p className="text-sm">{request.kind === "purchase" ? "Esta compra es de ensayo y no genera cargos ni órdenes reales." : "Esta autorización administra las credenciales del piloto."}</p>
       {request.state === "pending" ? <><p className="text-sm">Confirma únicamente si reconoces el contenido. Tu credencial verificará esta decisión.</p><div className="flex flex-wrap gap-3">
         <button className={primary} disabled={pending} onClick={() => decide("approved")}>Autorizar {request.kind === "purchase" ? "ensayo" : "operación"}</button>

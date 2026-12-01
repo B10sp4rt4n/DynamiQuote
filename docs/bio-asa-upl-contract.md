@@ -2,6 +2,8 @@
 
 Estado: implementado para exportación/verificación del piloto; sin despliegue ni activación. No representa el cierre de toda la arquitectura AUP/UPL.
 
+Actualización posterior: [política temporal versionada](bio-asa-time-policy.md), con solicitud, reto y permiso separados y 62 pruebas focalizadas aprobadas. Las referencias a tiempo pendiente en el diagnóstico inicial de este documento quedan acotadas por esa actualización; siguen pendientes reloj externo y ensayo físico.
+
 ## Comportamiento
 
 `scripts/approval-upl.mjs` construye `bio-asa-aup-upl/1` a partir de los eventos originales. `exportApproval` lo agrega como campo `upl`. La proyección referencia operación, empresa, aprobador, versión exacta del contenido y política; expresa relaciones y transiciones de estado. Conserva identificadores y hashes de origen. No modifica registros ni requiere migración.
@@ -19,7 +21,7 @@ Aceptar/rechazar identifica al sujeto de la decisión y requiere que el verifica
 - Las fechas proceden del servidor; si faltan se conserva null. No se añade sello externo.
 - No se acredita observador Testigo independiente, integración Mirror, custodia HotVault ni visualización física del contenido.
 - El contrato valida la historia registrada, no demuestra acontecimientos ausentes. No sustituye controles de autorización del servidor.
-- No cambia ventanas de autorización: solicitud actual de 300 s y reto hasta 120 s. La ventana de 20 s y la validación temporal independiente siguen pendientes.
+- Para historias antiguas conserva la caducidad original. Las nuevas incorporan la política temporal vinculada al snapshot y la comprobación de veinte segundos descritas en el documento de actualización. El tiempo sigue siendo registrado por el servidor.
 - Las entidades/facultades históricas y las causas de invalidación necesitan un contrato posterior más amplio. No se acredita un motor AUP universal.
 - No cambia algoritmos ni acredita resistencia poscuántica.
 

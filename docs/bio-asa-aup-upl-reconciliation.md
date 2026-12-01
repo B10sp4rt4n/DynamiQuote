@@ -7,6 +7,8 @@ Actualización posterior: la [ejecución aislada del 30 de noviembre](bio-asa-is
 
 Actualización de implementación: [contrato ejecutable de expediente UPL v1](bio-asa-upl-contract.md). Exportación y verificación incorporan una proyección derivada con estados, relaciones y referencias de origen; 57 pruebas focalizadas aprobadas. La matriz siguiente conserva el diagnóstico original. No se consideran cerrados el motor universal, la política temporal, Testigo/Mirror ni el ensayo físico.
 
+Actualización temporal: [política bio-asa-time/1](bio-asa-time-policy.md) implementa para solicitudes nuevas 300 s de solicitud, hasta 120 s de reto y hasta 20 s para iniciar ejecución desde la aprobación; conserva las ventanas de solicitudes antiguas. 62 pruebas focalizadas aprobadas. Esta actualización cierra la separación de ventanas en el piloto, no el reloj externo ni el ensayo físico.
+
 ## Alcance y corrección del plan
 AUP (Agente Universal Parametrizable) y UPL son el fundamento del diseño. Bio ASA es una expresión aplicada. AUP representa entidades, relaciones, capacidades, restricciones y reglas; UPL sitúa acontecimientos, estados, contexto, tiempo y evolución. Este documento no acredita un motor universal implementado por el solo uso de esos nombres.
 

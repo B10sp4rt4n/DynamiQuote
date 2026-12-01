@@ -181,6 +181,33 @@ _bbox: for (let i = 0; i < 80; i++) { try { await admin.query("SELECT 1"); ready
     await expect(api.approvalOptions(owner, role.request.id, secret(role.confirmationUrl), "approved")).rejects.toMatchObject({ status: 403 });
     await db.app_users.update({ where: { user_id: owner.userId }, data: { role: "owner" } });
   });
+  it("enforces the twenty-second execution boundary without waiting or double effects", async () => {
+    const start = Date.now();
+    try {
+      vi.setSystemTime(start);
+      const r = await api.createApproval(seller, purchase), token = secret(r.confirmationUrl);
+      const opts = await api.approvalOptions(owner, r.request.id, token, "approved");
+      const approved = await api.confirmApproval(owner, r.request.id, token, opts.challengeId, key.assert(opts.options.challenge));
+      expect(Date.parse(approved.expiresAt)).toBe(start + 20_000);
+      expect(Date.parse(approved.requestExpiresAt)).toBe(start + 300_000);
+      vi.setSystemTime(start + 19_999);
+      expect((await api.consumeApproval(seller, r.request.id)).replay).toBe(false);
+      vi.setSystemTime(start + 25_000);
+      expect((await api.consumeApproval(seller, r.request.id)).replay).toBe(true);
+      const bundle = await api.exportApproval(seller, r.request.id);
+      const { verifyApprovalEvidence } = await import("../../scripts/verify-approval-evidence.mjs");
+      expect(await verifyApprovalEvidence(bundle)).toMatchObject({ final_state: "consumed", executions: 1 });
+
+      const expired = await api.createApproval(seller, purchase), t = secret(expired.confirmationUrl);
+      const challenge = await api.approvalOptions(owner, expired.request.id, t, "approved");
+      await api.confirmApproval(owner, expired.request.id, t, challenge.challengeId, key.assert(challenge.options.challenge));
+      vi.setSystemTime(start + 45_000);
+      await expect(api.consumeApproval(seller, expired.request.id)).rejects.toMatchObject({ status: 409 });
+      expect((await api.getApproval(seller, expired.request.id, "")).state).toBe("expired");
+      const expiredBundle = await api.exportApproval(seller, expired.request.id);
+      expect(await verifyApprovalEvidence(expiredBundle)).toMatchObject({ final_state: "expired", executions: 0 });
+    } finally { vi.useRealTimers(); }
+  });
   it("requires a signed enrollment and blocks a synchronized credential under strict policy", async () => {
     const request = await api.createApproval(owner, { kind: "enrollment", approverUserId: owner.userId, targetUserId: seller.userId });
     const token = secret(request.confirmationUrl), opts = await api.approvalOptions(owner, request.request.id, token, "approved");
