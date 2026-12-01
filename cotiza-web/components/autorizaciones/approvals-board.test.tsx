@@ -15,7 +15,7 @@ beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); container = 
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
 it("distinguishes projects for the same client, shows the approver and links to the exact case only once", async () => {
   const item = sample();
-  await act(async () => root.render(<ApprovalsBoard cases={[item, sample({ proposalId: "internal-uuid-2", proposalNumber: "PROP-002", projectName: "Tienda Ixtapaluca" })]} notices={[{
+  await act(async () => root.render(<ApprovalsBoard tenantId="tenant-a" tenantName="Empresa de prueba" cases={[item, sample({ proposalId: "internal-uuid-2", proposalNumber: "PROP-002", projectName: "Tienda Ixtapaluca" })]} notices={[{
     key: "notice-1", proposalId: item.proposalId, proposalNumber: "PROP-001", recipientCompany: item.customer!, kind: "consolidation", requirements: ["Autorización del propietario"], href: "/autorizaciones/internal-uuid-1", requestKey: "r1",
   }]} />));
   const cards = [...container.querySelectorAll("article")];
@@ -28,7 +28,7 @@ it("distinguishes projects for the same client, shows the approver and links to 
   expect(cards[0].textContent).toContain("Revisar mi validación"); expect(cards[1].textContent).toContain("Ver validaciones");
 });
 it("keeps withdrawn cases in history and searches a specific project without treating withdrawal as pending", async () => {
-  await act(async () => root.render(<ApprovalsBoard cases={[sample(), sample({ proposalId: "withdrawn", proposalNumber: "PROP-003", projectName: "Vaporizador", state: "cancelled" })]} notices={[]} />));
+  await act(async () => root.render(<ApprovalsBoard tenantId="tenant-a" tenantName="Empresa de prueba" cases={[sample(), sample({ proposalId: "withdrawn", proposalNumber: "PROP-003", projectName: "Vaporizador", state: "cancelled" })]} notices={[]} />));
   const history = container.querySelector("details")!;
   expect(history.open).toBe(false); expect(history.textContent).toContain("Aceptación retirada");
   expect(history.querySelector("a")?.textContent).toContain("Ver historial");
@@ -38,7 +38,7 @@ it("keeps withdrawn cases in history and searches a specific project without tre
   expect(container.textContent).toContain("No hay aceptaciones que coincidan");
 });
 it("separates internal approval from customer acceptance and avoids inventing names or currencies", async () => {
-  await act(async () => root.render(<ApprovalsBoard cases={[sample({ state: "evidence_pending", amount: 0, currency: null })]} notices={[{
+  await act(async () => root.render(<ApprovalsBoard tenantId="tenant-a" tenantName="Empresa de prueba" cases={[sample({ state: "evidence_pending", amount: 0, currency: null })]} notices={[{
     key: "internal:x", proposalId: "x", proposalNumber: "PROP-004", recipientCompany: "Otro cliente", projectName: "Contrato", kind: "internal", requirements: ["Autorización interna"], href: "/propuestas?proposalId=x", requestKey: "r1",
   }]} />));
   expect(container.textContent).toContain("Esta etapa no acredita la aceptación del cliente");
@@ -46,4 +46,18 @@ it("separates internal approval from customer acceptance and avoids inventing na
   expect(container.querySelector("dd")?.textContent).toBe("Por confirmar");
   expect(approvalProjectName(null, "", "Propuesta Comercial")).toBe("Proyecto sin nombre");
   expect(approvalProjectName("Adquisición de hidrolavadora", null, "Propuesta Comercial")).toBe("Adquisición de hidrolavadora");
+});
+it("carries the active company, search and selected scope into both printable and downloadable reports", async () => {
+  await act(async () => root.render(<ApprovalsBoard tenantId="tenant-a" tenantName="Empresa de prueba" cases={[sample(), sample({ proposalId: "withdrawn", state: "cancelled" })]} notices={[]} />));
+  const printable = () => [...container.querySelectorAll("a")].find(link => link.textContent === "Abrir para imprimir")!;
+  expect(printable().target).toBe("_blank"); expect(new URL(printable().href).searchParams.get("tenant")).toBe("tenant-a");
+  const input = container.querySelector("input")!, select = container.querySelector("select")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Hidrolavadora"); input.dispatchEvent(new Event("input", { bubbles: true }));
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(select, "history"); select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  const params = new URL(printable().href).searchParams;
+  expect(params.get("q")).toBe("Hidrolavadora"); expect(params.get("scope")).toBe("history");
+  const download = [...container.querySelectorAll("a")].find(link => link.textContent === "Descargar PDF")!;
+  expect(new URL(download.href).searchParams.get("download")).toBe("1");
 });

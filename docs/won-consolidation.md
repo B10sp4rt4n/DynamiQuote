@@ -23,6 +23,12 @@ Los cierres históricos permanecen como están, sin reclasificación ni backfill
   de los requisitos pendientes. La búsqueda filtra por cliente, proyecto o folio.
   Los casos retirados y consolidados se consultan en el historial desplegable;
   las revisiones internas se muestran aparte y no acreditan aceptación del cliente.
+  En «Reporte para imprimir» se puede abrir un PDF tamaño carta o descargarlo.
+  Se eligen pendientes, historial o todos los expedientes y se conserva la búsqueda
+  actual. El PDF se genera con el acceso vigente del usuario y la empresa activa;
+  si cambió la empresa desde que abrió la pantalla, solicita volver a generar.
+  Incluye corte con hora de Ciudad de México, responsables, avance, importes en
+  su moneda original y páginas numeradas. Las validaciones no cambian al imprimir.
 - La campana muestra las solicitudes de aprobación interna que esperan al owner
   y los requisitos de consolidación que cada responsable ya puede atender. Las
   dependencias pendientes, respuestas registradas y circuitos retirados o con
