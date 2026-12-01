@@ -39,3 +39,12 @@ it("prints a truthful empty result and distinguishes withdrawal from pending val
   expect(history.text).toContain("Aceptación retirada"); expect(history.text).toContain("0 por validar");
   expect(history.text).not.toContain("Andrea Autorizadora de Prueba");
 });
+it("prints the sender perspective and internal rejection with its author, time, reason and preserved history", async () => {
+  const report = approvalReportFixture([approvalReportCase({ phase: "internal", state: "internal_rejected", acceptedOn: "", requesterName: "Andrés Solicitante", requestedAt: "2026-12-01T17:00:00Z", decisions: [
+    { id: "current", label: "Autorización interna", decision: "rejected", actorName: "Andrea Autorizadora", recordedAt: "2026-12-01T18:00:00Z", reason: "Corregir las condiciones de pago", current: true },
+    { id: "prior", label: "Autorización interna", decision: "rejected", actorName: "Andrea Autorizadora", recordedAt: "2026-11-30T18:00:00Z", reason: "Ajustar la cantidad de equipos", current: false },
+  ] })]);
+  const result = await render({ ...report, scope: "rejected", perspective: "sent", audience: "personal" }, "sender-rejected");
+  for (const text of ["Seguimiento de solicitudes emitidas", "Solicitud enviada", "Andrés Solicitante", "Rechazada internamente", "Andrea Autorizadora", "Corregir las condiciones de pago", "Ajustar la cantidad de equipos", "Historial"]) expect(result.text).toContain(text);
+  expect(result.text).not.toContain("Aceptación registrada:");
+});

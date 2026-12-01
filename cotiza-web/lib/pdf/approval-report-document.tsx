@@ -1,7 +1,7 @@
 import { Document, Font, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { APPROVAL_CASE_STATES, isApprovalHistory } from "@/lib/domain/approval-worklist";
+import { APPROVAL_CASE_STATES, approvalTimestamp, isApprovalHistory, isApprovalPending, isApprovalRejected } from "@/lib/domain/approval-worklist";
 import { APPROVAL_REPORT_SCOPES, type ApprovalReport } from "@/lib/domain/approval-report";
 
 const fontDirectory = [path.join(process.cwd(), "public/fonts"), path.join(process.cwd(), "cotiza-web/public/fonts")]
@@ -41,7 +41,7 @@ function dateOnly(value: string) {
 
 export function ApprovalReportDocument({ report }: { report: ApprovalReport }) {
   const date = new Date(report.generatedAt).toLocaleString("es-MX", { dateStyle: "medium", timeStyle: "short", hourCycle: "h23", timeZone: "America/Mexico_City" });
-  const pending = report.cases.filter(item => !isApprovalHistory(item)).length;
+  const pending = report.cases.filter(isApprovalPending).length;
   return <Document title={`Aceptaciones y autorizaciones - ${report.tenantName}`} author={report.tenantName} subject="Seguimiento de aceptaciones y validaciones" language="es-MX">
     <Page size="LETTER" style={styles.page}>
       <View style={styles.header} fixed>
@@ -51,16 +51,17 @@ export function ApprovalReportDocument({ report }: { report: ApprovalReport }) {
         <Text style={styles.small}>Corte: {date} (Ciudad de México)</Text>
       </View>
       <View style={styles.context} wrap={false}>
-        <Text style={styles.contextLine}><Text style={styles.bold}>Contenido: </Text>{APPROVAL_REPORT_SCOPES[report.scope]} | {report.cases.length} expedientes | {pending} por validar</Text>
+        <Text style={styles.contextLine}><Text style={styles.bold}>Perspectiva: </Text>{report.perspective === "received" ? "Solicitudes recibidas para autorizar" : "Seguimiento de solicitudes emitidas"} | {report.audience === "company" ? "Empresa" : "Mi actividad"}</Text>
+        <Text style={styles.contextLine}><Text style={styles.bold}>Contenido: </Text>{APPROVAL_REPORT_SCOPES[report.scope]} | {report.cases.length} {report.cases.length === 1 ? "expediente" : "expedientes"} | {pending} por validar</Text>
         <Text style={styles.contextLine}><Text style={styles.bold}>Búsqueda: </Text>{report.search || "Sin filtro de búsqueda"}</Text>
         <Text style={styles.small}>Generado por: {report.generatedBy}. Incluye únicamente los expedientes visibles para este usuario.</Text>
-        <Text style={styles.small}>Importes antes de IVA, en la moneda de cada propuesta. Las revisiones internas previas a la aceptación se consultan aparte.</Text>
+        <Text style={styles.small}>Importes antes de IVA, en la moneda de cada propuesta. La autorización interna, la aceptación del cliente y la consolidación del cierre son etapas diferentes.</Text>
       </View>
       {!report.cases.length ? <Text style={styles.empty}>No hay expedientes que coincidan con el contenido y la búsqueda seleccionados.</Text> : null}
       {report.cases.map((item, index) => {
         const history = isApprovalHistory(item);
         const ready = item.state === "pending" && item.completed === item.required;
-        const compact = item.pendingRequirements.length <= 2 && item.pendingRequirements.every(rule => rule.responsible.length + rule.label.length < 400)
+        const compact = !item.decisions?.length && item.pendingRequirements.length <= 2 && item.pendingRequirements.every(rule => rule.responsible.length + rule.label.length < 400)
           && (item.customer?.length ?? 0) + item.projectName.length + item.acceptedByName.length < 350;
         return <View key={item.proposalId} style={styles.case} wrap={!compact}>
           <View style={styles.caseHeader} wrap={false} minPresenceAhead={55}>
@@ -71,12 +72,19 @@ export function ApprovalReportDocument({ report }: { report: ApprovalReport }) {
             </View>
             <Text style={styles.amount}>{item.amount !== null && item.currency ? `${item.amount.toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${item.currency}` : "Importe o moneda por confirmar"}</Text>
           </View>
-          <Text style={styles.small}>Aceptación registrada: {dateOnly(item.acceptedOn)} | Registró: {item.acceptedByName}</Text>
+          <Text style={styles.small}>{item.phase === "internal" ? `Solicitud enviada: ${approvalTimestamp(item.requestedAt)} | Solicitó: ${item.requesterName || "Solicitante registrado"}` : `Aceptación registrada: ${dateOnly(item.acceptedOn)} | Registró: ${item.acceptedByName}`}</Text>
+          <Text style={styles.small}>Etapa: {item.phase === "internal" ? "Autorización interna de propuesta" : "Validación del cierre aceptado"}</Text>
           <Text style={styles.status}>{ready ? "Lista para consolidar" : APPROVAL_CASE_STATES[item.state].label}{!history ? ` | ${item.completed} de ${item.required} autorizaciones completas` : ""}</Text>
           <Text style={styles.small}>{ready ? "Las autorizaciones están completas. Falta consolidar el cierre." : APPROVAL_CASE_STATES[item.state].next}</Text>
+          {isApprovalRejected(item) && !item.decisions?.some(decision => decision.current && decision.decision === "rejected") ? <Text style={styles.requirement}>El estado indica rechazo, pero no hay una decisión nominal con motivo registrada para esta revisión.</Text> : null}
           {!history ? item.pendingRequirements.map((rule, ruleIndex) => <Text key={ruleIndex} style={styles.requirement} orphans={2} widows={2}>
             <Text style={styles.bold}>{rule.observed ? "Observado" : "Pendiente"}: {rule.label}</Text>{"\n"}Responsable: {rule.responsible || "Por asignar"}
           </Text>) : null}
+          {item.decisions?.map(decision => <Text key={decision.id} style={styles.requirement} orphans={2} widows={2}>
+            <Text style={styles.bold}>{{ approved: "Autorizada", rejected: "Rechazada", waived: "Excepción autorizada", overridden: "Autorización excepcional" }[decision.decision]}: {decision.label}</Text>{"\n"}
+            {item.proposalNumber || "Propuesta sin folio"} | {decision.actorName} | {approvalTimestamp(decision.recordedAt)} | {decision.current ? "Revisión actual" : "Historial"}{"\n"}
+            Motivo o evidencia: {decision.reason}
+          </Text>)}
         </View>;
       })}
       <View style={styles.footer} fixed>

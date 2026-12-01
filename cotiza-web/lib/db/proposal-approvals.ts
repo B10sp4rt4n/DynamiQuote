@@ -186,11 +186,14 @@ export async function getProposalApprovalsByTenant(
 export async function clearProposalApprovalsByTenant(tenantId: string, proposalId: string): Promise<void> {
   await ensureProposalApprovalsTable();
 
-  await prisma.$executeRaw`
-    DELETE FROM proposal_approvals
-    WHERE tenant_id = ${tenantId}
-      AND proposal_id = ${proposalId}
-  `;
+  await prisma.$transaction(async tx => {
+    await tx.$executeRaw`INSERT INTO proposal_audit_events(event_id,tenant_id,proposal_id,event_type,event_hash,created_at,payload)
+      SELECT 'approval-history:' || approval_id,tenant_id,proposal_id,'internal_approval_decision','approval-history:' || approval_id,created_at,
+        json_build_object('approvalId',approval_id,'actorUserId',approver_user_id,'approverRole',approver_role,'decision',decision,'reason',reason)::text
+      FROM proposal_approvals WHERE tenant_id=${tenantId} AND proposal_id=${proposalId}
+      ON CONFLICT(event_id) DO NOTHING`;
+    await tx.$executeRaw`DELETE FROM proposal_approvals WHERE tenant_id=${tenantId} AND proposal_id=${proposalId}`;
+  });
 }
 
 export { evaluateApprovalGate };
