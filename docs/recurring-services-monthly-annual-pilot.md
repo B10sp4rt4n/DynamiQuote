@@ -1,6 +1,6 @@
 # Suscripciones CDC: piloto mensual y anual
 
-Actualización del 29 de noviembre de 2026. Integración para revisión; producción apagada.
+Actualización del 1 de diciembre de 2026. Integración para revisión; producción apagada.
 
 ## Alcance
 
@@ -21,6 +21,37 @@ genérico conserva esas posibilidades para etapas posteriores.
 El acuerdo anual no acredita un pago recibido ni determina PUE/PPD. La pantalla
 registra condiciones comerciales y planea periodos: no emite CFDI, registra pagos,
 crea oportunidades ni manda comunicaciones.
+
+## Continuidad del servicio y origen comercial
+
+Una suscripción conserva un acuerdo y sus periodos mensuales. Registrar meses,
+vincular una factura o revisar sus condiciones no crea oportunidades ni cambia
+la venta original. Las oportunidades se reservan para servicios adicionales o
+renovaciones que requieren negociación; el calendario no alimenta el pipeline
+como ventas nuevas. Este piloto no automatiza esas oportunidades comerciales.
+
+«Incorporar servicio existente» abre un borrador con ese origen, sin inventar
+contrato, fechas, precios o términos de pago. Permite conservar una referencia
+documental de la venta original cuando se conoce; no exige fabricar una venta
+histórica. «Venta aceptada» requiere esa referencia antes de activar. Es una
+referencia documental: no es una relación verificada con una oportunidad.
+
+La referencia estable del servicio es una identidad interna elegida por el
+operador para ese cliente; no se presenta como número de contrato del cliente.
+Se normaliza a mayúsculas y espacios sencillos. El servidor rechaza otro acuerdo
+del mismo cliente y referencia, aunque cambien título, precio, origen o clave
+de solicitud. También verifica revisiones de borradores y serializa altas
+concurrentes. Distintos servicios del cliente deben usar referencias distintas.
+Después de activar se conserva el origen completo en cada revisión. Los
+registros anteriores sin origen conservan su contenido y huella originales.
+
+Para incorporar FRADMA se utiliza su cliente exacto y el origen «Servicio
+existente», conservando los servicios EDR/VPM/DNS y las facturas históricas
+verificadas. La propuesta de Email Security no se utiliza para justificar ese
+servicio. Fecha inicial, condiciones contractuales y primer periodo pendiente
+deben confirmarse antes de activar; este cambio no carga un acuerdo real ni
+supone que diciembre esté pendiente. La conciliación de históricos continúa
+por cobertura explícita y UUID, sin volver a emitir documentos.
 
 ## Documentos opcionales y destinatario
 
@@ -128,9 +159,11 @@ cancelaciones, sustituciones, cobertura ya facturada y primer periodo pendiente.
 
 La misma requestId y términos recuperan el mismo acuerdo. Otra requestId con
 condiciones iniciales idénticas y cliente resuelto se rechaza, también si ambas
-altas llegan simultáneamente. Es una protección por huella del contenido inicial:
-cambiar título, representación decimal u otros términos puede producir una
-huella distinta. No sustituye el manifiesto por identidad externa del contrato.
+altas llegan simultáneamente. La referencia estable del servicio añade la
+protección por identidad descrita arriba. Los registros anteriores sin ese
+dato sólo tienen protección por huella inicial; cambiar título u otros términos
+puede producir una huella distinta. La referencia interna tampoco sustituye la
+revisión de identidad externa del contrato y del manifiesto de incorporación.
 
 R2 guarda el vínculo periodo–factura; el corte inicial de migración y la
 incorporación de acuerdos reales siguen pendientes de revisión comercial.
@@ -191,3 +224,4 @@ No se han incorporado acuerdos reales al piloto ni modificado producción.
 La preparación fiscal, CIMA y los envíos no se entregan por #138. Los eventos
 locales no equivalen a preservación Recordia/HotVault y la sesión única de CDC
 es trabajo separado.
+

@@ -13,6 +13,15 @@ describe('Recurring contract calendar',()=>{
 });
 
 describe('Subscription pilot modalities',()=>{
+ it('incorporates an existing service without requiring a fictional original sale and preserves legacy snapshots',()=>{
+  const t={...syntheticTerms(),commercialOrigin:{kind:'existing_service' as const,serviceReference:'  servicio   fradma  ',originalSaleReference:''}};
+  const parsed=recurringTermsSchema.parse(t);
+  expect(parsed.commercialOrigin?.serviceReference).toBe('SERVICIO FRADMA');
+  expect(()=>assertActivatable(parsed)).not.toThrow();
+  expect(missingTerms({...parsed,commercialOrigin:{...parsed.commercialOrigin!,serviceReference:''}})).toContain('Referencia estable del servicio');
+  expect(missingTerms({...parsed,commercialOrigin:{...parsed.commercialOrigin!,kind:'accepted_sale'}})).toContain('Referencia de la venta aceptada');
+  expect(recurringTermsSchema.parse(syntheticTerms())).not.toHaveProperty('commercialOrigin');
+ });
  it('preserves legacy intake contents without adding document or note defaults',()=>{
   const t=syntheticTerms();expect(recurringTermsSchema.parse(t)).toEqual(t);
   expect(defaultRecurringDocumentPolicy()).toEqual({invoice:false,collectionNotice:false,paymentReceipt:false,delivery:'manual',recipientContactId:null});
@@ -62,3 +71,4 @@ describe('Subscription pilot modalities',()=>{
   expect(()=>assertSubscriptionPilot({...syntheticTerms(),cadence:'annual',startsOn:'2032-02-29',anchorDay:29,endsOn:'2033-02-28'})).not.toThrow();
  });
 });
+

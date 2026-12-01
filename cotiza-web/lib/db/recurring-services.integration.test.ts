@@ -43,6 +43,8 @@ suite('Recurring pilot PostgreSQL and HTTP',()=>{
    CREATE TABLE quotes(quote_id text PRIMARY KEY,tenant_id text,client_id text);
    CREATE TABLE formal_proposals(proposal_doc_id text PRIMARY KEY,tenant_id text,proposal_id text,quote_id text,created_at timestamp);
    CREATE TABLE proposals(proposal_id text PRIMARY KEY,tenant_id text,origin text,invoice_status text,invoice_uuid text,invoice_draft_id text,invoice_xml_base64 text,invoice_stamped_at timestamp);`);
+  await db.exec(`CREATE TABLE opportunities(opportunity_id text PRIMARY KEY,tenant_id text,client_id text,stage text);
+   INSERT INTO opportunities VALUES('original-sale','${tenantId}','synthetic-client','won');`);
   const migration=await readFile(new URL('../../prisma/manual/20261116_recurring_services_r1.sql',import.meta.url),'utf8');
   await db.exec(migration);await db.exec(migration);
   const billingMigration=await readFile(new URL('../../prisma/manual/20261129_recurring_invoice_links.sql',import.meta.url),'utf8');
@@ -83,6 +85,36 @@ suite('Recurring pilot PostgreSQL and HTTP',()=>{
   return {uuid,proposalId};
  };
  const link=(a:RecurringView,source:{uuid:string;proposalId:string},start='2030-01-31',end='2030-02-28',replacesId:string|null=null)=>actOnRecurringBilling(actor,a.id,{action:'link',expectedRevision:a.revision,start,end,expectedUuid:source.uuid,proposalId:source.proposalId,replacesId,evidence:'Mensualidad confirmada en referencia sintética'});
+ it('keeps monthly continuity, price revisions and invoice history in one existing service without adding sales',async()=>{
+  const salesBefore=(await db.query('SELECT * FROM opportunities ORDER BY opportunity_id')).rows;
+  const origin={kind:'existing_service' as const,serviceReference:'SERVICIO-001',originalSaleReference:''};
+  const a=await state(await create({...terms(),commercialOrigin:origin}),'activate');
+  await generate(a,'2030-01-31',1);const source=await invoice();await link(a,source);
+  const revised=await actOnRecurring(actor,{action:'revise',id:a.id,expectedRevision:a.revision,terms:{...a.terms,effectiveFrom:'2030-02-28',lines:[{...a.terms.lines[0],quantity:'3'}]}});
+  await generate(revised,'2030-02-28',2);await generate(revised,'2030-02-28',2);
+  const current=await getRecurring(actor,a.id),billing=await getRecurringBilling(actor,a.id);
+  expect(current.number).toBe(a.number);expect(current.periods).toHaveLength(3);
+  expect(billing.periods.map(p=>p.subtotal)).toEqual(['250.50','375.75','375.75']);
+  expect(billing.periods[0].invoice?.uuid).toBe(source.uuid);
+  expect((await db.query('SELECT * FROM opportunities ORDER BY opportunity_id')).rows).toEqual(salesBefore);
+  expect((await db.query('SELECT snapshot FROM recurring_agreement_versions WHERE agreement_id=$1 ORDER BY terms_revision',[a.id])).rows.map(r=>(r.snapshot as RecurringTerms).commercialOrigin)).toEqual([origin,origin]);
+  expect((await db.query("SELECT payload FROM recurring_events WHERE agreement_id=$1 AND event_type='agreement.created'",[a.id])).rows[0].payload).toMatchObject({commercialOrigin:origin});
+ });
+ it('rejects a second agreement for the same client and stable reference even when its title and price differ',async()=>{
+  const original=await create({...terms(),commercialOrigin:{kind:'existing_service',serviceReference:' servicio   estable ',originalSaleReference:''}});
+  await expect(create({...terms(),title:'Otra descripción',lines:[{...terms().lines[0],unitPrice:'150'}],commercialOrigin:{kind:'accepted_sale',serviceReference:'SERVICIO ESTABLE',originalSaleReference:'Propuesta distinta'}})).rejects.toMatchObject({status:409});
+  const draft=await create({...terms(),title:'Borrador por clasificar'});
+  await expect(actOnRecurring(actor,{action:'revise',id:draft.id,expectedRevision:draft.revision,terms:{...draft.terms,commercialOrigin:original.terms.commercialOrigin}})).rejects.toMatchObject({status:409});
+  const other=await create({...terms(),clientId:'same-tenant-other-client',commercialOrigin:original.terms.commercialOrigin});expect(other.id).not.toBe(original.id);
+ });
+ it('requires the chosen origin details before activation and preserves them once active',async()=>{
+  const draft=await create({...terms(),commercialOrigin:{kind:'existing_service',serviceReference:'',originalSaleReference:''}});
+  await expect(state(draft,'activate')).rejects.toMatchObject({status:422});
+  const sale=await create({...terms(),commercialOrigin:{kind:'accepted_sale',serviceReference:'VENTA-001',originalSaleReference:''}});
+  await expect(state(sale,'activate')).rejects.toMatchObject({status:422});
+  const active=await state(await create({...terms(),commercialOrigin:{kind:'existing_service',serviceReference:'FIJO-001',originalSaleReference:''}}),'activate');
+  await expect(actOnRecurring(actor,{action:'revise',id:active.id,expectedRevision:active.revision,terms:{...active.terms,effectiveFrom:'2030-02-28',commercialOrigin:{...active.terms.commercialOrigin!,serviceReference:'CAMBIADO'}}})).rejects.toMatchObject({status:409});
+ });
  it('links an existing invoice to its explicit period through HTTP without issuing documents or modifying the sale',async()=>{
   const a=await generate(await state(await create(),'activate')),source=await invoice();
   const before=(await db.query('SELECT * FROM proposals WHERE proposal_id=$1',[source.proposalId])).rows[0];
@@ -204,6 +236,11 @@ suite('Recurring pilot PostgreSQL and HTTP',()=>{
  it('enforces SQL overlap, append-only history and client tenant foreign key',async()=>{const a=await generate(await state(await create(),'activate'),'2030-01-31',1);await expect(db.query('UPDATE recurring_agreement_versions SET snapshot=snapshot WHERE agreement_id=$1',[a.id])).rejects.toThrow('append-only');await expect(db.exec('TRUNCATE recurring_events')).rejects.toThrow('append-only');await expect(db.query('UPDATE recurring_agreements SET client_id=$1 WHERE agreement_id=$2',['foreign',a.id])).rejects.toThrow();await expect(db.query(`INSERT INTO recurring_periods(tenant_id,agreement_id,coverage_start,coverage_end,prepare_on,due_on,terms_revision,created_by) VALUES($1,$2,'2030-02-01','2030-03-01','2030-02-01','2030-02-01',1,'test')`,[tenantId,a.id])).rejects.toThrow('overlap');});
  it('hides all recurring rows without the explicit tenant SQL scope for a non-superuser',async()=>{await create();await db.exec('CREATE ROLE recurring_test_reader;GRANT SELECT ON recurring_agreements TO recurring_test_reader;SET ROLE recurring_test_reader;');try{expect((await db.query('SELECT * FROM recurring_agreements')).rows).toHaveLength(0);await db.query("SELECT set_config('app.recurring_tenant_id',$1,false)",[tenantId]);expect((await db.query('SELECT * FROM recurring_agreements')).rows.length).toBeGreaterThan(0);await db.query("SELECT set_config('app.recurring_tenant_id','other',false)");expect((await db.query('SELECT * FROM recurring_agreements')).rows).toHaveLength(0);}finally{await db.exec("RESET ROLE;SELECT set_config('app.recurring_tenant_id','',false)");}});
  describe.skipIf(!postgres)('independent PostgreSQL backends and restricted runtime role',()=>{
+  it('serializes concurrent intake of the same service with different request keys and prices',async()=>{
+   const commercialOrigin={kind:'existing_service' as const,serviceReference:'CONCURRENT-SERVICE',originalSaleReference:''};
+   const results=await Promise.allSettled([create({...terms(),commercialOrigin}),create({...terms(),title:'Otra alta simultánea',commercialOrigin,lines:[{...terms().lines[0],unitPrice:'150'}]})]);
+   expect(results.filter(r=>r.status==='fulfilled')).toHaveLength(1);expect(results.filter(r=>r.status==='rejected')).toHaveLength(1);
+  });
   it('serializes competing invoices for one period and enforces invoice-link RLS',async()=>{
    const a=await generate(await state(await create(),'activate')),one=await invoice(),two=await invoice();
    const results=await Promise.allSettled([link(a,one),link(a,two)]);expect(results.filter(r=>r.status==='fulfilled')).toHaveLength(1);
@@ -273,3 +310,4 @@ suite('Recurring pilot PostgreSQL and HTTP',()=>{
   });
  });
 });
+

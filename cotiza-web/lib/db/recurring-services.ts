@@ -68,6 +68,22 @@ async function checkBillingContact(tx: Tx, tenantId: string, terms: RecurringTer
   const contacts=terms.clientId?await billingContacts(tx,tenantId,terms.clientId):[];
   if (!contacts.some(c => c.id===id)) throw new RecurringError("Selecciona un administrador con correo vigente de este cliente y empresa",422);
 }
+async function checkCommercialOrigin(tx: Tx, tenantId: string, terms: RecurringTerms, agreementId: string | null = null) {
+  const reference = terms.commercialOrigin?.serviceReference;
+  if (!terms.clientId || !reference) return;
+  // Serialize different requests and draft revisions for the same service identity.
+  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${JSON.stringify(['recurring-service',tenantId,terms.clientId,reference])},0))::text`;
+  const duplicate = await tx.$queryRaw<{agreement_number:string}[]>`SELECT agreement_number FROM recurring_agreements
+    WHERE tenant_id=${tenantId} AND client_id=${terms.clientId}
+      AND terms->'commercialOrigin'->>'serviceReference'=${reference}
+      AND (${agreementId}::uuid IS NULL OR agreement_id<>${agreementId}::uuid) LIMIT 1`;
+  if (duplicate[0]) throw new RecurringError(`Este servicio ya está registrado en ${duplicate[0].agreement_number}. Abre ese acuerdo para registrar sus periodos`);
+}
+function sameCommercialOrigin(a: RecurringTerms, b: RecurringTerms) {
+  return a.commercialOrigin?.kind === b.commercialOrigin?.kind
+    && a.commercialOrigin?.serviceReference === b.commercialOrigin?.serviceReference
+    && a.commercialOrigin?.originalSaleReference === b.commercialOrigin?.originalSaleReference;
+}
 function dateString(value: Date | string) { return typeof value==="string"?value.slice(0,10):value.toISOString().slice(0,10); }
 type PeriodRow={agreement_id:string;coverage_start:Date;coverage_end:Date;prepare_on:Date;due_on:Date;terms_revision:number;state:string};
 async function view(tx: Tx, tenantId: string, row: Row, supplied?:PeriodRow[]): Promise<RecurringView> {
@@ -138,12 +154,13 @@ export async function actOnRecurring(actor: RecurringActor, input: RecurringActi
       }
       await checkClient(tx,actor.tenantId,action.terms.clientId);
       await checkBillingContact(tx,actor.tenantId,action.terms);
+      await checkCommercialOrigin(tx,actor.tenantId,action.terms);
       const sequence=await tx.$queryRaw<{next_number:bigint}[]>`INSERT INTO recurring_counters(tenant_id,next_number)
         VALUES(${actor.tenantId},1) ON CONFLICT(tenant_id) DO UPDATE SET next_number=recurring_counters.next_number+1 RETURNING next_number`;
       const number=`SR-${String(sequence[0].next_number).padStart(10,'0')}`,id=randomUUID();
       const rows=await tx.$queryRaw<Row[]>`INSERT INTO recurring_agreements(tenant_id,agreement_id,request_id,request_hash,agreement_number,client_id,status,terms,created_by)
         VALUES(${actor.tenantId},${id}::uuid,${action.requestId}::uuid,${hash},${number},${action.terms.clientId},'draft',${JSON.stringify(action.terms)}::jsonb,${actor.actorId}) RETURNING *`;
-      await version(tx,actor,id,1,action.terms);await event(tx,actor,id,'agreement.created',{revision:1});
+      await version(tx,actor,id,1,action.terms);await event(tx,actor,id,'agreement.created',{revision:1,...(action.terms.commercialOrigin?{commercialOrigin:action.terms.commercialOrigin}:{} )});
       return view(tx,actor.tenantId,rows[0]);
     }
     const found=await tx.$queryRaw<Row[]>`SELECT * FROM recurring_agreements WHERE tenant_id=${actor.tenantId} AND agreement_id=${action.id}::uuid FOR UPDATE`;
@@ -155,7 +172,9 @@ export async function actOnRecurring(actor: RecurringActor, input: RecurringActi
       assertSubscriptionPilot(action.terms);
       await checkClient(tx,actor.tenantId,action.terms.clientId);
       await checkBillingContact(tx,actor.tenantId,action.terms);
+      await checkCommercialOrigin(tx,actor.tenantId,action.terms,row.agreement_id);
       if(row.status!=='draft') {
+        if(!sameCommercialOrigin(row.terms,action.terms)) throw new RecurringError("El origen y la referencia del servicio se conservan después de activar el acuerdo");
         if(!sameSchedule(row.terms,action.terms)) throw new RecurringError("Un acuerdo activo conserva cliente, moneda y calendario; requiere revisión contractual separada");
         const t=action.terms;
         // Validate completeness using initial effective date, then require a distinct future boundary.
@@ -207,3 +226,4 @@ export async function actOnRecurring(actor: RecurringActor, input: RecurringActi
     return view(tx,actor.tenantId,saved[0]);
   });
 }
+

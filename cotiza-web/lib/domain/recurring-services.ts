@@ -32,6 +32,14 @@ export function defaultRecurringDocumentPolicy(): RecurringDocumentPolicy {
 export function hasRecurringDocuments(policy: RecurringDocumentPolicy): boolean {
   return policy.invoice || policy.collectionNotice || policy.paymentReceipt;
 }
+export const recurringCommercialOriginSchema = z.object({
+  kind: z.enum(["existing_service", "accepted_sale"]),
+  // A stable internal service reference, not an inferred contract or opportunity ID.
+  serviceReference: z.string().trim().max(200).transform(value => value.replace(/\s+/g, " ").toUpperCase()),
+  originalSaleReference: z.string().trim().max(500),
+}).strict();
+export type RecurringCommercialOrigin = z.infer<typeof recurringCommercialOriginSchema>;
+export const recurringOriginLabels = { existing_service: "Servicio existente", accepted_sale: "Venta aceptada" };
 export const recurringTermsSchema = z.object({
   title: z.string().trim().min(3).max(150),
   clientId: z.string().min(1).max(200).nullable(),
@@ -48,6 +56,8 @@ export const recurringTermsSchema = z.object({
   commercialNotes: z.string().trim().max(4000).optional(),
   // Optional for legacy snapshots: adding defaults during parsing would change intake hashes.
   documents: recurringDocumentPolicySchema.optional(),
+  // Omitted on legacy snapshots to preserve their original contents and intake hash.
+  commercialOrigin: recurringCommercialOriginSchema.optional(),
   lines: z.array(z.object({
     lineId: z.string().min(1).max(100), description: z.string().trim().min(1).max(500),
     sku: z.string().trim().max(100).nullable(), quantity, unitPrice: money,
@@ -83,6 +93,8 @@ export function missingTerms(t: RecurringTerms): string[] {
     ["Aceptación / contrato", t.acceptanceEvidence.length >= 3], ["Fecha efectiva", !!t.effectiveFrom],
     ["Partidas y precios", t.lines.length > 0 && t.lines.every(l => l.quantity !== null && l.unitPrice !== null)],
     ["Administrador destinatario", !t.documents || !hasRecurringDocuments(t.documents) || t.documents.delivery !== "assigned_contact" || !!t.documents.recipientContactId],
+    ["Referencia estable del servicio", !t.commercialOrigin || t.commercialOrigin.serviceReference.length >= 3],
+    ["Referencia de la venta aceptada", t.commercialOrigin?.kind !== "accepted_sale" || t.commercialOrigin.originalSaleReference.length >= 3],
   ];
   return fields.filter(([, ok]) => !ok).map(([label]) => label);
 }
@@ -209,3 +221,4 @@ export function resumeGenerationFloor(t: RecurringTerms, resumeOn: string, today
   }
   return resumeOn;
 }
+

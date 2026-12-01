@@ -15,6 +15,28 @@ async function change(label:string,value:string){await act(async()=>{const eleme
 beforeEach(()=>{vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);vi.stubGlobal('fetch',fetcher);fetcher.mockReset();host=document.createElement('div');document.body.append(host);root=createRoot(host);});
 afterEach(async()=>{await act(async()=>root.unmount());host.remove();vi.unstubAllGlobals();vi.useRealTimers();});
 async function open(){await act(async()=>root.render(<RecurringServicesPanel tenantId="synthetic" initialWorkspace={workspace()}/>));await act(async()=>button('Abrir acuerdo').click());}
+it('incorporates an existing service as a draft with optional sale provenance and no inferred commercial terms',async()=>{
+ await act(async()=>root.render(<RecurringServicesPanel tenantId="synthetic" initialWorkspace={workspace()}/>));
+ await act(async()=>button('Incorporar servicio existente').click());
+ expect((host.querySelector('select[aria-label="Origen comercial"]') as HTMLSelectElement).value).toBe('existing_service');
+ expect(input('Inicio del contrato').value).toBe('');
+ expect(input('Referencia de la venta original').value).toBe('');
+ await change('Nombre del servicio','Servicio mensual existente');await change('Referencia estable del servicio','CLIENTE-SERVICIO-001');
+ fetcher.mockResolvedValueOnce({ok:true,json:async()=>({agreement:agreement()})});
+ await act(async()=>button('Guardar borrador').click());
+ expect(fetcher).toHaveBeenCalledTimes(1);
+ expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({action:'create',terms:{commercialOrigin:{kind:'existing_service',serviceReference:'CLIENTE-SERVICIO-001',originalSaleReference:''},contractKind:null,startsOn:null,dueDays:null}});
+ expect(fetcher.mock.calls[0][0]).toBe('/api/recurring-services');
+ expect(host.textContent).toContain('Todos los periodos pertenecen a SR-0000000001');
+});
+it('shows the saved service identity and keeps provenance fixed on active agreements',async()=>{
+ const view=agreement();view.terms.commercialOrigin={kind:'existing_service',serviceReference:'SERVICIO-001',originalSaleReference:''};
+ await act(async()=>root.render(<RecurringServicesPanel tenantId="synthetic" initialWorkspace={{...workspace(),agreements:[view]}}/>));
+ expect(host.textContent).toContain('Servicio existente · SERVICIO-001');
+ await act(async()=>button('Abrir acuerdo').click());
+ expect(input('Referencia estable del servicio').closest('fieldset')!.disabled).toBe(true);
+ expect(button('Registrar periodos').disabled).toBe(false);expect(fetcher).not.toHaveBeenCalled();
+});
 it('uses server-loaded data and prevents planning over unsaved terms',async()=>{await open();expect(fetcher).not.toHaveBeenCalled();expect(button('Registrar periodos').disabled).toBe(false);await change('Nombre del servicio','Revisión sin guardar');expect(button('Registrar periodos').disabled).toBe(true);expect(host.textContent).toContain('Guarda los cambios');expect(input('Precio unitario').value).toBe('125.2500');});
 it('keeps receipts and notices optional for legacy agreements without changing their saved terms',async()=>{
  await open();
@@ -68,3 +90,4 @@ it('resumes annual planning with today in the agreement zone and explains unchan
  await act(async()=>button('Reanudar vigencia anual').click());
  expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({action:'resume',resumeOn:'2030-06-15',expectedRevision:2});
 });
+

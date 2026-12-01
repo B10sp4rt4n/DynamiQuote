@@ -57,6 +57,9 @@ try {
   const capture=async name=>{assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,'Overflow '+width+' '+name);await page.screenshot({path:path.join(artifacts,`recurring-${width}-${name}.png`),fullPage:true});};
   await page.goto(origin);await page.getByText('Aún no hay acuerdos.',{exact:false}).waitFor();await capture('empty');
   assert.deepEqual(await page.locator('input[type="checkbox"]').evaluateAll(inputs=>inputs.map(input=>input.checked)),[false,false,false]);
+  await page.getByRole('button',{name:'Incorporar servicio existente',exact:true}).click();
+  assert.equal(await page.getByLabel('Origen comercial',{exact:true}).inputValue(),'existing_service');
+  await page.getByLabel('Referencia estable del servicio',{exact:true}).fill('SERVICIO-SINTETICO-001');
   await page.getByLabel('Nombre del servicio',{exact:true}).fill('Servicio sintético');await page.getByLabel('Cliente',{exact:true}).selectOption('synthetic-client');
   await page.getByLabel('Modalidad',{exact:true}).selectOption('monthly');await page.getByLabel('Renovación pactada',{exact:true}).selectOption('false');
   await page.getByLabel('Inicio del contrato',{exact:true}).fill('2030-01-31');await page.getByLabel('Fin exclusivo (primer día fuera del contrato)',{exact:true}).fill('2031-01-31');await page.getByLabel('Condiciones vigentes desde',{exact:true}).fill('2030-01-31');await page.getByLabel('Preaviso en días',{exact:true}).fill('30');
@@ -71,6 +74,10 @@ try {
   await page.getByLabel('Motivo y evidencia de esta decisión',{exact:true}).fill('Aceptación confirmada');await page.getByRole('button',{name:'Activar con evidencia',exact:true}).click();await page.getByRole('heading',{name:'SR-0000000001 · Activo',exact:true}).waitFor();
   await page.getByText('Renovación · próximos 30 días',{exact:true}).first().waitFor();assert.equal(await page.getByRole('link',{name:'Ver ficha del cliente',exact:true}).getAttribute('href'),'/clientes/synthetic-client');
   await page.getByRole('button',{name:'Registrar periodos',exact:true}).click();await page.getByRole('cell',{name:'28/02/2030',exact:true}).waitFor();await capture('calendar');
+  assert.equal(writes[0].terms.commercialOrigin.kind,'existing_service');
+  assert.equal(writes[0].terms.commercialOrigin.originalSaleReference,'');
+  assert.equal(agreement.number,'SR-0000000001');
+  assert.equal(await page.getByLabel('Referencia estable del servicio',{exact:true}).isDisabled(),true);
   await page.getByRole('button',{name:'Ver facturación por periodo',exact:true}).click();await page.getByRole('button',{name:'Elegir factura para 31/01/2030',exact:true}).click();
   await page.getByLabel('Factura existente del cliente',{exact:true}).selectOption('synthetic-proposal');await page.getByLabel('Evidencia del periodo que cubre la factura',{exact:true}).fill('Mensualidad sintética de enero');
   await page.getByRole('button',{name:'Guardar vínculo de factura',exact:true}).click();await page.getByText('Factura vinculada · vigencia por verificar',{exact:true}).waitFor();await capture('invoice-linked');
@@ -99,3 +106,4 @@ try {
  }
  await writeFile(path.join(artifacts,'results.json'),JSON.stringify({synthetic:true,results},null,2));console.log(JSON.stringify({ok:true,results}));
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
+
