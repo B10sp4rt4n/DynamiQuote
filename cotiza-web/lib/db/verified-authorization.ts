@@ -4,6 +4,7 @@ import { Prisma, type ApprovalRequest, type ApprovalCredential } from "@prisma/c
 import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse,
   type AuthenticationResponseJSON, type RegistrationResponseJSON } from "@simplewebauthn/server";
 import { prisma } from "@/lib/db/prisma";
+import { buildApprovalUPL } from "../../scripts/approval-upl.mjs";
 import { approvalConfig, nominatedApprover, type ApprovalActor } from "@/lib/auth/verified-authorization";
 import { APPROVAL_POLICY, APPROVER_ROLES, ROOT_ROLES, VERIFIED_AUTHORIZATION, ApprovalError, assertCredentialPolicy,
   bootstrapFresh, canonical, digest, snapshotFor, tokenHash, tokenMatches, type ApprovalInput, type ApprovalSnapshot } from "@/lib/domain/verified-authorization";
@@ -320,7 +321,7 @@ export async function exportApproval(actor: ApprovalActor, id: string) {
       if (e.sequence !== ++sequence || e.previous_hash !== previous || digest({ sequence: e.sequence, previous_hash: e.previous_hash, record: e.record }) !== e.event_hash) throw new ApprovalError("El expediente no pasó la verificación de integridad", 409);
       previous = e.event_hash;
     }
-    return { recordia_version: "1.0", status: "prepared_for_custody", case_id: caseId(id), tenant_id: a.tenantId, exported_at_utc: new Date().toISOString(),
+    const bundle = { recordia_version: "1.0", status: "prepared_for_custody", case_id: caseId(id), tenant_id: a.tenantId, exported_at_utc: new Date().toISOString(),
       snapshot: row.snapshot, payload_hash: row.payload_hash,
       sources: [{ source_id: `cotiza:${a.tenantId}:${caseId(id)}`, source_type: "api_record", title: "Expediente de autorización Cotiza",
         author_or_origin: "Cotiza · piloto SynAppsSys", original_timestamp: row.created_at.toISOString(), retrieved_at_utc: new Date().toISOString(),
@@ -332,5 +333,6 @@ export async function exportApproval(actor: ApprovalActor, id: string) {
       integrity: { status: "hash_verified", algorithm: "sha256", head_hash: previous, events: events.length, external_timestamp: "not_verified", hotvault: "not_connected",
         limitations: ["El hash detecta cambios respecto de este manifiesto; no impide que un administrador reemplace todo el expediente.", "WebAuthn verifica el reto; no certifica que la pantalla mostró el contenido ni acredita un teléfono físico."] },
       events: events.map(e => ({ sequence: e.sequence, previous_hash: e.previous_hash, event_hash: e.event_hash, record: e.record })) };
+    return { ...bundle, upl: buildApprovalUPL(bundle) };
   });
 }

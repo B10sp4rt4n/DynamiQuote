@@ -5,6 +5,8 @@ Estado: revisión estática y propuesta de diseño; sin activación, migración 
 
 Actualización posterior: la [ejecución aislada del 30 de noviembre](bio-asa-isolated-validation-20261130.md) aprobó 47 pruebas sin omisiones. Esto actualiza la verificación automatizada; el ensayo físico y las brechas de diseño permanecen abiertos.
 
+Actualización de implementación: [contrato ejecutable de expediente UPL v1](bio-asa-upl-contract.md). Exportación y verificación incorporan una proyección derivada con estados, relaciones y referencias de origen; 57 pruebas focalizadas aprobadas. La matriz siguiente conserva el diagnóstico original. No se consideran cerrados el motor universal, la política temporal, Testigo/Mirror ni el ensayo físico.
+
 ## Alcance y corrección del plan
 AUP (Agente Universal Parametrizable) y UPL son el fundamento del diseño. Bio ASA es una expresión aplicada. AUP representa entidades, relaciones, capacidades, restricciones y reglas; UPL sitúa acontecimientos, estados, contexto, tiempo y evolución. Este documento no acredita un motor universal implementado por el solo uso de esos nombres.
 

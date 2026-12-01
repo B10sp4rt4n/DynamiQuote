@@ -129,6 +129,29 @@ _bbox: for (let i = 0; i < 80; i++) { try { await admin.query("SELECT 1"); ready
     expect(proof.data.proof.binding.payload_hash).toBe(bundle.payload_hash);
     const { verifyApprovalEvidence } = await import("../../scripts/verify-approval-evidence.mjs");
     expect(await verifyApprovalEvidence(bundle)).toMatchObject({ signatures: "signature_verified", executions: 1 });
+    expect(bundle.upl).toMatchObject({ contract: "bio-asa-aup-upl/1", final_state: "consumed" });
+    expect(bundle.upl.transitions.map((t: { state_after: string }) => t.state_after)).toEqual(["pending", "approved", "consumed"]);
+    const legacy = structuredClone(bundle) as Partial<typeof bundle>; delete legacy.upl;
+    expect(await verifyApprovalEvidence(legacy)).toMatchObject({ upl: "legacy_history_validated", final_state: "consumed" });
+    const falseProjection = structuredClone(bundle); falseProjection.upl.final_state = "rejected";
+    await expect(verifyApprovalEvidence(falseProjection)).rejects.toThrow("UPL projection mismatch");
+    // Preserve the valid approval signature, insert a cancellation and rehash the
+    // entire transcript: hashes alone cannot establish a legal state sequence.
+    const impossible = structuredClone(legacy);
+    const cancellation = structuredClone(impossible.events![2]);
+    const cancelRecord = cancellation.record as { event_id: string; event_type: string; data: unknown };
+    cancelRecord.event_id = "synthetic-cancellation"; cancelRecord.event_type = "request.cancelled";
+    cancelRecord.data = { payload_hash: bundle.payload_hash };
+    impossible.events!.splice(2, 0, cancellation);
+    const { digest } = await import("../../scripts/verify-approval-evidence.mjs");
+    let previous = "0".repeat(64);
+    impossible.events!.forEach((event, index) => {
+      event.sequence = index + 1; event.previous_hash = previous;
+      event.event_hash = digest({ sequence: event.sequence, previous_hash: previous, record: event.record });
+      previous = event.event_hash;
+    });
+    impossible.integrity!.head_hash = previous; impossible.integrity!.events = impossible.events!.length;
+    await expect(verifyApprovalEvidence(impossible)).rejects.toThrow("UPL: execution without applicable approval");
     const tampered = structuredClone(bundle); (tampered.snapshot as Record<string, unknown>).tenantName = "Otra empresa";
     await expect(verifyApprovalEvidence(tampered)).rejects.toThrow("Snapshot hash mismatch");
   });
