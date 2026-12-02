@@ -24,6 +24,7 @@ import { recoverInvoicePreparation } from "@/lib/db/invoice-preparations";
 import { getFiscalWorkspaceAccess } from "@/lib/suite/fiscal-workspace";
 import { getOfficialInvoiceExchangeRate } from "@/lib/integrations/exchange-rate";
 import { mexicoDate } from "@/lib/domain/exchange-rate";
+import { invoicePaymentNote } from "@/lib/domain/invoice-payment-note";
 
 type RouteContext = {
   params: Promise<{ proposalId: string }>;
@@ -163,6 +164,9 @@ export async function POST(request: Request, context: RouteContext) {
     return NextResponse.json({ error: "PPD aún no está habilitado" }, { status: 403 });
   }
   if (!["MXN", "USD"].includes(currency)) return NextResponse.json({ error: "La facturación admite MXN o USD" }, { status: 422 });
+  const paymentNote = invoicePaymentNote(currency, input.paymentNoteCurrency);
+  if (input.paymentNoteCurrency && !paymentNote)
+    return NextResponse.json({ error: "La nota de pago no corresponde a la moneda de la factura" }, { status: 422 });
   if (currency === "USD" && !input.exchangeRate) return NextResponse.json({ error: "Confirma el tipo de cambio de emisión (MXN por USD)" }, { status: 422 });
   if (currency === "MXN" && input.exchangeRate && Number(input.exchangeRate) !== 1)
     return NextResponse.json({ error: "Una factura MXN no convierte sus importes" }, { status: 422 });
@@ -213,7 +217,7 @@ export async function POST(request: Request, context: RouteContext) {
         taxRate: 0.16,
         unitPrice: item.priceUnit,
       })),
-      notes: input.notes ?? `Propuesta ${proposal.proposalId}`,
+      notes: [paymentNote, input.notes].filter(Boolean).join("\n\n") || `Propuesta ${proposal.proposalId}`,
       paymentForm: input.paymentForm,
       paymentMethod: input.paymentMethod,
       placeOfIssue,

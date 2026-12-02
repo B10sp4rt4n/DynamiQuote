@@ -12,6 +12,7 @@ import type { BillingCancellation } from '@/lib/integrations/digestor-fiscal';
 
 import { ProposalSatStatus } from './proposal-sat-status';
 import type { ExchangeRateReference } from '@/lib/domain/exchange-rate';
+import { invoicePaymentNote, type InvoicePaymentNoteCurrency } from '@/lib/domain/invoice-payment-note';
 
 const PAYMENT_FORM_OPTIONS = [
   { label: "01 - Efectivo", value: "01" },
@@ -40,6 +41,7 @@ type ClientFiscalData = {
 type FormState = {
   exchangeRate: string;
   notes: string;
+  paymentNoteCurrency: InvoicePaymentNoteCurrency | "";
   customerName: string;
   customerRegimen: string;
   customerRfc: string;
@@ -55,6 +57,7 @@ const RECIPIENT_FIELDS = ["customerName", "customerRfc", "customerRegimen", "cus
 const EMPTY_FORM: FormState = {
   exchangeRate: "",
   notes: "",
+  paymentNoteCurrency: "",
   customerName: "",
   customerRegimen: "",
   customerRfc: "",
@@ -175,7 +178,7 @@ export function ProposalInvoicePanel({ canPrepareInvoice, proposalId, recipientC
         if (data.preparation) {
           const saved = data.preparation.input;
           setForm({ customerName: saved.customerName, customerRegimen: saved.customerRegimen, customerRfc: saved.customerRfc,
-            exchangeRate: saved.exchangeRate ?? "", notes: saved.notes ?? "",
+            exchangeRate: saved.exchangeRate ?? "", notes: saved.notes ?? "", paymentNoteCurrency: saved.paymentNoteCurrency ?? "",
             customerUseCfdi: saved.customerUseCfdi, customerZip: saved.customerZip, paymentForm: saved.paymentForm,
             paymentMethod: saved.paymentMethod, saveToClient: false });
           setMissingFields(data.preparation.missingFields);
@@ -203,6 +206,7 @@ export function ProposalInvoicePanel({ canPrepareInvoice, proposalId, recipientC
     return result.success ? [] : [{ field, message: result.error.issues[0].message }];
   });
   const unconfirmedItems = fiscalItems.filter(item => !item.classificationEventId);
+  const paymentNote = invoicePaymentNote(invoiceCurrency, form.paymentNoteCurrency || undefined);
   const rateValid = invoiceCurrency !== "USD" || invoiceExchangeRateSchema.safeParse(form.exchangeRate).success;
   const canGenerate = canPrepareInvoice && !rateLoading && ["MXN", "USD"].includes(invoiceCurrency ?? "") && rateValid && !!itemsFingerprint && fiscalItems.length > 0
     && unconfirmedItems.length === 0 && recipientIssues.length === 0;
@@ -232,6 +236,7 @@ export function ProposalInvoicePanel({ canPrepareInvoice, proposalId, recipientC
     try {
       const res = await fetch(`/api/proposals/${proposalId}/invoice`, {
         body: JSON.stringify({ ...form, exchangeRate: invoiceCurrency === "USD" ? form.exchangeRate : undefined,
+          paymentNoteCurrency: form.paymentNoteCurrency || undefined,
           exchangeRateReference: invoiceCurrency === 'USD' ? rateReference : undefined, itemsFingerprint,
           fiscalItems: fiscalItems.map(({ itemNumber, satProductCode, unitCode, catalogVersion, classificationEventId }) => ({ itemNumber, satProductCode, unitCode, catalogVersion, classificationEventId })) }),
         headers: { "Content-Type": "application/json" },
@@ -476,11 +481,26 @@ export function ProposalInvoicePanel({ canPrepareInvoice, proposalId, recipientC
       </div>
       <fieldset disabled={generating || stamping}>
       <legend className="sr-only">Datos fiscales y clasificación de partidas</legend>
-      <label className="mt-3 block text-sm font-medium">Condiciones de pago de la factura (opcional)
+      <div className="mt-3 space-y-2 rounded border border-zinc-200 p-3">
+        <p className="text-sm font-medium text-zinc-900">Moneda de emisión: {invoiceCurrency ?? "pendiente"}</p>
+        <p className="text-xs text-zinc-600">Se toma de la propuesta. La nota de pago no cambia la moneda ni los importes de la factura.</p>
+        <label className="block text-sm font-medium text-zinc-900">Nota de moneda de pago (opcional)
+          <select aria-label="Nota de moneda de pago (opcional)" className="mt-1 w-full rounded border border-zinc-300 bg-white p-2 text-sm text-zinc-900"
+            value={form.paymentNoteCurrency} onChange={e => setField("paymentNoteCurrency", e.target.value as FormState["paymentNoteCurrency"])}>
+            <option value="">Sin nota predefinida</option>
+            {invoiceCurrency === "USD" ? <option value="USD">Pagadera en dólares estadounidenses (USD)</option> : null}
+            <option value="MXN">Pagadera en pesos mexicanos (MXN)</option>
+          </select>
+        </label>
+        {paymentNote ? <p className="rounded bg-blue-50 p-2 text-sm text-blue-950">{paymentNote}</p> : null}
+        <p className="text-xs text-zinc-600">La nota elegida aparecerá en el PDF de la prefactura y la factura.</p>
+      </div>
+      <label className="mt-3 block text-sm font-medium">Observaciones adicionales (opcional)
         <textarea className="mt-1 w-full rounded border border-zinc-300 p-2" maxLength={500} value={form.notes}
-          placeholder="Ejemplo: Importes en USD, pagaderos en MXN al tipo de cambio del día del depósito."
+          placeholder="Otras condiciones u observaciones para esta factura."
           onChange={e => setField("notes", e.target.value)} />
       </label>
+      {paymentNote && form.notes ? <p className="mt-1 text-xs text-zinc-600">La nota predefinida se añadirá a estas observaciones. Revisa que las condiciones coincidan.</p> : null}
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
         <label className="text-xs font-medium text-zinc-700">
           Razón social del receptor
@@ -537,6 +557,7 @@ export function ProposalInvoicePanel({ canPrepareInvoice, proposalId, recipientC
         <label className="text-xs font-medium text-zinc-700">
           Método de pago
           <select
+            aria-label="Método de pago"
             className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900"
             onChange={event => {
               const method = event.target.value === "PPD" ? "PPD" : "PUE";
@@ -551,6 +572,7 @@ export function ProposalInvoicePanel({ canPrepareInvoice, proposalId, recipientC
         <label className="text-xs font-medium text-zinc-700">
           Forma de pago
           <select
+            aria-label="Forma de pago"
             className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900"
             disabled={form.paymentMethod === "PPD"}
             onChange={(e) => setField("paymentForm", e.target.value)}
