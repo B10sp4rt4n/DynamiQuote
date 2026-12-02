@@ -10,7 +10,9 @@ const m = vi.hoisted(() => ({
   tenant: vi.fn(), visible: vi.fn(), proposal: vi.fn(), invoice: vi.fn(), fiscalData: vi.fn(),
   profile: vi.fn(), saveDraft: vi.fn(), updateClient: vi.fn(), enabled: vi.fn(), search: vi.fn(),
   validate: vi.fn(), createDraft: vi.fn(), findMany: vi.fn(), findFirst: vi.fn(), upsert: vi.fn(),
+  officialRate: vi.fn(),
 }));
+vi.mock('@/lib/integrations/exchange-rate', () => ({ getOfficialInvoiceExchangeRate: m.officialRate }));
 vi.mock("@/lib/auth/tenant-context", () => ({ getCurrentTenantContext: m.tenant }));
 vi.mock("@/lib/db/proposals", () => ({ getProposalWorkflowByTenant: m.proposal, isProposalVisibleToViewer: m.visible }));
 vi.mock("@/lib/db/proposal-invoices", () => ({ getProposalInvoiceStatusByTenant: m.invoice,
@@ -25,6 +27,7 @@ import { GET as classificationsGet, POST as classificationsPost } from "@/app/ap
 import { GET as invoiceGet, POST as invoicePost } from "@/app/api/proposals/[proposalId]/invoice/route";
 import { preparationEvent } from "@/lib/db/invoice-preparations";
 import { ProposalInvoicePanel } from "./proposal-invoice-panel";
+import { mexicoDate, DOF_RATE_SOURCE } from '@/lib/domain/exchange-rate';
 
 const catalog = { cfdiVersion: "4.0", source: "SAT", sourceUrl: "https://sat.gob.mx/catalogo.xls", sourceFile: "synthetic-test.xls",
   publishedAt: "2026-11-06", checkedAt: "2026-11-08", sourceSha256: "b".repeat(64), counts: { product: 52513, unit: 2418 } };
@@ -83,6 +86,7 @@ beforeEach(() => {
     m.invoice.mockResolvedValue({ status: "draft", draftId, stampedAt: null, uuid: null }); return true;
   });
   m.updateClient.mockResolvedValue(null);
+  m.officialRate.mockResolvedValue({ provider:'DOF', publicationDate:mexicoDate(), invoiceDate:mexicoDate(), rate:'19.7268', sourceUrl:DOF_RATE_SOURCE });
   m.search.mockImplementation(async (kind: string) => ({ catalog: { ...catalog, sourceSha256: version }, results: [kind === "product" ? product : unit] }));
   m.validate.mockImplementation(async (_items, expected?: string) => expected && expected !== version
     ? { valid: false, error: "El catálogo cambió. Revisa y confirma otra vez la clasificación." }
@@ -101,6 +105,10 @@ beforeEach(() => {
       return init?.method === "POST" ? classificationsPost(request, context) : classificationsGet(request, context);
     if (new URL(request.url).pathname.endsWith("/invoice"))
       return init?.method === "POST" ? invoicePost(request, context) : invoiceGet(request, context);
+    if (new URL(request.url).pathname.endsWith('/invoice/exchange-rate')) {
+      try { return Response.json({ reference:await m.officialRate() }); }
+      catch { return Response.json({ error:'DOF unavailable in this isolated test' }, {status:502}); }
+    }
     throw new Error(`Unexpected external call: ${request.url}`);
   });
   vi.stubGlobal("fetch", fetcher);
@@ -195,11 +203,38 @@ it("links pending entries to the actual controls and explains recipient validati
 });
 
 it("keeps unsupported currency blocked even when the classification is confirmed", async () => {
-  m.proposal.mockResolvedValue({ ...proposal, formal: { currency: "USD" } });
+  m.proposal.mockResolvedValue({ ...proposal, formal: { currency: "EUR" } });
   await mount(); await chooseKeys(); await review(); await click("Confirmar clasificación");
   expect(button("Generar prefactura").disabled).toBe(true);
   expect(host.textContent).toContain("La moneda de esta propuesta aún no está habilitada");
   expect(postCount("/invoice")).toBe(0);
+});
+
+it('requires a reviewed USD issue rate, keeps prices in USD and saves it for reopening', async () => {
+  m.officialRate.mockRejectedValue(new Error('offline'));
+  m.proposal.mockResolvedValue({ ...proposal, formal: { currency:'USD' } });
+  await mount(); await chooseKeys(); await review(); await click('Confirmar clasificación');
+  expect(button('Generar prefactura').disabled).toBe(true);
+  await act(async () => setValue(host.querySelector<HTMLInputElement>('[aria-label="Tipo de cambio de emisión"]')!, '19.7268'));
+  expect(button('Generar prefactura').disabled).toBe(false);
+  await click('Generar prefactura');
+  expect(m.createDraft).toHaveBeenCalledWith(expect.objectContaining({ currency:'USD', exchangeRate:'19.7268',
+    items: [expect.objectContaining({quantity:2, unitPrice:100})] }));
+  expect(events.find(row => row.event_type === 'invoice_preparation_saved')?.payload).toContain(`"exchangeRateDate":"${mexicoDate()}"`);
+  await act(async () => root.unmount()); root = createRoot(host); await mount();
+  expect(host.querySelector<HTMLInputElement>('[aria-label="Tipo de cambio de emisión"]')!.value).toBe('19.7268');
+  expect(button('Timbrar (irreversible)').disabled).toBe(false);
+});
+
+it('captures the official issue-day rate automatically and saves its source with the preparation', async () => {
+  m.proposal.mockResolvedValue({ ...proposal, formal:{currency:'USD'} });
+  await mount(); await chooseKeys(); await review(); await click('Confirmar clasificación');
+  expect(host.querySelector<HTMLInputElement>('[aria-label="Tipo de cambio de emisión"]')!.value).toBe('19.7268');
+  expect(host.textContent).toContain('DOF · Publicación:');
+  await click('Generar prefactura');
+  expect(m.createDraft).toHaveBeenCalledWith(expect.objectContaining({ currency:'USD', exchangeRate:'19.7268' }));
+  const event = events.find(row => row.event_type === 'invoice_preparation_saved')!;
+  expect(JSON.parse(event.payload).input.exchangeRateReference).toMatchObject({ provider:'DOF',rate:'19.7268',sourceUrl:DOF_RATE_SOURCE });
 });
 
 it("recovers confirmed selections and the exact prepared form after a full unmount without another confirmation or draft", async () => {

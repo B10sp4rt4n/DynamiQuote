@@ -135,6 +135,7 @@ export function CfdiDocument({ cfdi, proposalNumber, qrDataUrl, fiscalStatus }: 
           <View style={styles.condition}><Text style={styles.partyTitle}>Forma de pago</Text><Text style={styles.partyLine}>{codeLabel(cfdi.formaPago, forms)}</Text></View>
         </View>
 
+        {cfdi.tipoCambio ? <Text style={styles.partyLine}>Tipo de cambio de emisión: {cfdi.tipoCambio} MXN por {cfdi.moneda}</Text> : null}
         {cfdi.relations?.map((relation, index) => <View key={index} style={{ marginTop: 8, padding: 8, borderWidth: 1, borderColor: '#cbd5e1' }} wrap={false}>
           <Text style={styles.partyTitle}>Relación fiscal {relation.type}{relation.type === '04' ? ' · Sustitución de CFDI previos' : ''}</Text>
           {relation.uuids.map(uuid => <Text key={uuid} style={styles.partyLine}>Comprobante relacionado: {uuid}</Text>)}

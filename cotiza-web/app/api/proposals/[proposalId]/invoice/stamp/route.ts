@@ -2,6 +2,7 @@ import { isProposalVisibleToViewer } from "@/lib/db/proposals";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { readInvoiceStamp } from "@/lib/domain/invoice-stamp";
+import { invoiceExchangeRateIsCurrent } from "@/lib/db/invoice-preparations";
 
 import { getCurrentTenantContext } from "@/lib/auth/tenant-context";
 import { isDigestorFiscalEnabledForTenant, stampBillingDraft } from "@/lib/integrations/digestor-fiscal";
@@ -69,6 +70,8 @@ export async function POST(request: Request, context: RouteContext) {
 
   // El compare-and-set en BD evita que dos solicitudes concurrentes lancen
   // al PAC el mismo borrador. Ante timeout el estado queda en 'stamping'.
+  if (!await invoiceExchangeRateIsCurrent(tenant.id, proposalId, invoice.draftId))
+    return NextResponse.json({ error: "La fecha de emisión cambió o la preparación no es verificable. Regenera la prefactura y confirma el tipo de cambio antes de timbrar." }, { status: 409 });
   const claimed = await claimProposalInvoiceStampByTenant(tenant.id, proposalId, invoice.draftId);
   if (!claimed) {
     return NextResponse.json({ error: "La propuesta o prefactura cambió, o ya hay un timbrado iniciado. Recarga antes de continuar." }, { status: 409 });

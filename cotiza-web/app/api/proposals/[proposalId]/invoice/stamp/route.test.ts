@@ -2,6 +2,7 @@ import { INVOICE_UUID, INVOICE_BASE64 } from "@/tests/fixtures/synthetic-invoice
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+  rateCurrent: vi.fn(),
   visible: vi.fn(),
   getCurrentTenantContext: vi.fn(),
   enabled: vi.fn(),
@@ -11,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   markStamped: vi.fn(),
   markRejected: vi.fn(),
 }));
+vi.mock('@/lib/db/invoice-preparations', () => ({ invoiceExchangeRateIsCurrent: mocks.rateCurrent }));
 
 vi.mock("@/lib/auth/tenant-context", () => ({
   getCurrentTenantContext: mocks.getCurrentTenantContext,
@@ -39,6 +41,7 @@ describe("timbrado: nunca emitir dos veces", () => {
     mocks.visible.mockResolvedValue(true);
     mocks.getCurrentTenantContext.mockResolvedValue({ id: "t1", userId: "seller-1", userRole: "user", isSuperAdmin: false });
     mocks.enabled.mockReturnValue(true);
+    mocks.rateCurrent.mockResolvedValue(true);
     mocks.getInvoice.mockResolvedValue({ draftId: "d1", status: "draft", outcome: "won" });
     mocks.claim.mockResolvedValue(true);
     mocks.markStamped.mockResolvedValue(true);
@@ -61,6 +64,12 @@ describe("timbrado: nunca emitir dos veces", () => {
     mocks.claim.mockResolvedValue(false);
     expect((await POST(req(), ctx)).status).toBe(409);
     expect(mocks.stamp).not.toHaveBeenCalled();
+  });
+
+  it('requires a new issue-day rate before claiming or calling the PAC', async () => {
+    mocks.rateCurrent.mockResolvedValue(false);
+    expect((await POST(req(), ctx)).status).toBe(409);
+    expect(mocks.claim).not.toHaveBeenCalled(); expect(mocks.stamp).not.toHaveBeenCalled();
   });
 
   it.each([null, "lost", "discarded"])("no emite una prefactura anterior si el desenlace actual es %s", async outcome => {
