@@ -107,6 +107,7 @@ export function ProposalInvoicePanel({ canPrepareInvoice, proposalId, recipientC
     if (rateInFlight.current) return;
     rateInFlight.current = true;
     const request = ++rateRequest.current;
+    setDraftDirty(true);
     setRateLoading(true); setRateError(null);
     try {
       const response = await fetch(`/api/proposals/${proposalId}/invoice/exchange-rate`, { cache: 'no-store' });
@@ -203,7 +204,7 @@ export function ProposalInvoicePanel({ canPrepareInvoice, proposalId, recipientC
   });
   const unconfirmedItems = fiscalItems.filter(item => !item.classificationEventId);
   const rateValid = invoiceCurrency !== "USD" || invoiceExchangeRateSchema.safeParse(form.exchangeRate).success;
-  const canGenerate = canPrepareInvoice && ["MXN", "USD"].includes(invoiceCurrency ?? "") && rateValid && !!itemsFingerprint && fiscalItems.length > 0
+  const canGenerate = canPrepareInvoice && !rateLoading && ["MXN", "USD"].includes(invoiceCurrency ?? "") && rateValid && !!itemsFingerprint && fiscalItems.length > 0
     && unconfirmedItems.length === 0 && recipientIssues.length === 0;
   function focusTarget(targetId: string) {
     const target = document.getElementById(targetId);
