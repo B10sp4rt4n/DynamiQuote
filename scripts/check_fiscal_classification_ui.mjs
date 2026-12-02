@@ -95,7 +95,10 @@ try {
     await capture('candidates');
     await page.getByRole('button').filter({ hasText: product.code }).click();
     await page.getByText('Siguiente paso: Busca y selecciona la Unidad SAT.', { exact: true }).waitFor();
-    assert.equal(await page.getByRole('button', { name: 'Confirmar clasificación', exact: true }).isEnabled(), false);
+    assert.equal(await page.getByRole('button', { name: 'Confirmar clasificación', exact: true }).isEnabled(), true);
+    await page.getByRole('button', { name: 'Confirmar clasificación', exact: true }).click();
+    await page.getByRole('alert').filter({hasText:'Busca y selecciona la Unidad SAT'}).waitFor();
+    assert.equal(counts.confirm, 0);
     await page.getByRole('button', { name: 'Ir al siguiente paso', exact: true }).click();
     assert.equal(await page.getByLabel('Unidad SAT', { exact: true }).evaluate(element => element === document.activeElement), true);
     await capture('unit-pending');
@@ -103,7 +106,10 @@ try {
     await page.getByRole('button', { name: 'Buscar', exact: true }).nth(1).click();
     await page.getByRole('button').filter({ hasText: 'E48' }).click();
     assert.deepEqual(counts, { confirm: 0, draft: 0, stamp: 0 });
-    assert.equal(await page.getByRole('button', { name: 'Confirmar clasificación', exact: true }).isEnabled(), false);
+    assert.equal(await page.getByRole('button', { name: 'Confirmar clasificación', exact: true }).isEnabled(), true);
+    await page.getByRole('button', { name: 'Confirmar clasificación', exact: true }).click();
+    await page.getByRole('alert').filter({hasText:'Marca la casilla de revisión'}).waitFor();
+    assert.equal(counts.confirm, 0);
     await page.getByText('Siguiente paso: Marca la casilla de revisión de las dos claves.', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Ir al siguiente paso', exact: true }).click();
     assert.equal(await page.getByLabel('Revisé la descripción y las dos claves de esta partida.').evaluate(element => element === document.activeElement), true);

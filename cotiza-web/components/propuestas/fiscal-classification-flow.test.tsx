@@ -119,7 +119,7 @@ afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi
 it("requires review, makes one confirmation/draft on double click, and blocks stamping after editing a key", async () => {
   await mount(); expect(button("Generar prefactura").disabled).toBe(true);
   await chooseKeys(); expect(events).toHaveLength(0); expect(m.createDraft).not.toHaveBeenCalled();
-  expect(button("Confirmar clasificación").disabled).toBe(true); await review();
+  expect(button("Confirmar clasificación").disabled).toBe(false); await review();
   await act(async () => { button("Confirmar clasificación").click(); button("Confirmar clasificación").click(); });
   expect(postCount("/fiscal-classifications")).toBe(1); expect(events).toHaveLength(1);
   expect(button("Generar prefactura").disabled).toBe(false);
@@ -146,7 +146,7 @@ it("uses commercial memory only as a candidate after the document revision chang
   expect(host.textContent).toContain("Selección anterior de tu empresa");
   expect(button("Generar prefactura").disabled).toBe(true);
   await click("Revisar selección anterior");
-  expect(button("Generar prefactura").disabled).toBe(true); expect(button("Confirmar clasificación").disabled).toBe(true);
+  expect(button("Generar prefactura").disabled).toBe(true); expect(button("Confirmar clasificación").disabled).toBe(false);
   await review(); await click("Confirmar clasificación");
   expect(postCount("/fiscal-classifications")).toBe(2);
   expect(button("Generar prefactura").disabled).toBe(false);
