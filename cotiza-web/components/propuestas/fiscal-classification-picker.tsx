@@ -40,6 +40,7 @@ function CatalogSearch({ kind, initialQuery, endpoint, nature, selected, onSelec
         onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); if (query.trim()) void search(); } }} />
       <button type="button" className={`${button} mt-1`} disabled={loading || !query.trim()} onClick={() => void search()}>{loading ? "Buscando…" : "Buscar"}</button>
     </div>
+    {!selected ? <p className="text-xs text-zinc-600">Pulsa Buscar y elige una descripción en los resultados para seleccionar la clave.</p> : null}
     {selected ? <div className="rounded border border-emerald-300 bg-emerald-50 p-2 text-sm text-emerald-950"><strong>{selected.entry.code}</strong> · {selected.entry.description}
       {!selected.entry.valid ? <p className="text-rose-800">Esta clave no está vigente.</p> : null}</div> : null}
     {error ? <p role="alert" className="text-xs text-rose-700">{error}</p> : null}
@@ -121,7 +122,12 @@ export function FiscalClassificationPicker({ proposalId, itemNumber, description
   }, [endpoint, nature, confirmed]);
   function invalidate() { editRevision.current++; setReviewed(false); setConfirmed(false); setError(""); onChange(null); }
   async function confirm() {
-    if (confirming.current || confirmed || !nature || !ready || !reviewed || !product || !unit) return;
+    if (confirming.current || confirmed) return;
+    if (!nature || !ready || !reviewed || !product || !unit) {
+      setError(`Para confirmar: ${nextStep}`);
+      focusNextStep();
+      return;
+    }
     confirming.current = true;
     setPending(true); setError("");
     try {
@@ -159,18 +165,18 @@ export function FiscalClassificationPicker({ proposalId, itemNumber, description
       <div className="grid gap-4 md:grid-cols-2">
         <CatalogSearch key={`${nature}:product`} kind="product" initialQuery={description} endpoint={endpoint} nature={nature} selected={product}
           onEdit={() => { invalidate(); setProduct(null); }} onSelect={value => { invalidate(); setProduct(value); if (unit?.catalog.sourceSha256 !== value.catalog.sourceSha256) setUnit(null); }} />
-        <CatalogSearch key={`${nature}:unit`} kind="unit" initialQuery="" endpoint={endpoint} nature={nature} selected={unit}
+        <CatalogSearch key={`${nature}:unit`} kind="unit" initialQuery={nature === "goods" ? "H87" : "E48"} endpoint={endpoint} nature={nature} selected={unit}
           onEdit={() => { invalidate(); setUnit(null); }} onSelect={value => { invalidate(); setUnit(value); if (product?.catalog.sourceSha256 !== value.catalog.sourceSha256) setProduct(null); }} />
       </div>
       {catalog ? <p className="text-xs text-zinc-500"><a className="underline" href={catalog.sourceUrl} target="_blank" rel="noreferrer">Catálogo oficial SAT CFDI {catalog.cfdiVersion}</a> · publicado {catalog.publishedAt} · consultado {catalog.checkedAt}</p> : null}
       <p className="text-xs text-zinc-600">La búsqueda relaciona conceptos con descripciones oficiales. Revisa que las claves correspondan a la operación que vendes.</p>
       <label className="flex gap-2 text-xs text-zinc-700"><input type="checkbox" checked={reviewed} onChange={event => { invalidate(); setReviewed(event.target.checked); }} />Revisé la descripción y las dos claves de esta partida.</label>
       <label className="flex gap-2 text-xs text-zinc-700"><input type="checkbox" checked={remember} onChange={event => { invalidate(); setRemember(event.target.checked); }} />Recordar para este producto en esta empresa</label>
-      <button type="button" data-confirm-classification aria-describedby={`${id}-next`} className="rounded bg-blue-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50" disabled={!ready || !reviewed || pending || confirmed} onClick={() => void confirm()}>
-        {pending ? "Validando y guardando…" : confirmed ? "Clasificación confirmada" : "Confirmar clasificación"}
-      </button>
       {confirmed ? <p role="status" className="text-xs font-medium text-emerald-800">Claves vigentes y confirmadas para esta revisión.</p> : null}
     </> : null}
+    <button type="button" data-confirm-classification aria-describedby={`${id}-next`} className="min-h-11 rounded bg-blue-700 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50" disabled={pending || confirmed} onClick={() => void confirm()}>
+      {pending ? "Validando y guardando…" : confirmed ? "Clasificación confirmada" : "Confirmar clasificación"}
+    </button>
     {error ? <p role="alert" className="text-xs text-rose-700">{error}</p> : null}
   </fieldset>;
 }

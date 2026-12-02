@@ -42,13 +42,14 @@ const product = { code: '43233205', description: 'Software de seguridad de trans
 const unit = { ...product, code: 'E48', description: 'Unidad de servicio', domainRelations: [] };
 const classification = { itemNumber: 1, satProductCode: product.code, unitCode: unit.code,
   catalogVersion: catalog.sourceSha256, classificationEventId: 'fcl_'+'c'.repeat(64) };
-const basis = { fingerprint: 'a'.repeat(64), currency: 'MXN', items: [{ itemNumber: 1, sku: 'SYNTHETIC-EDR', description: 'ThreatDown EDR licencia 12 meses' }] };
+const baseBasis = { fingerprint: 'a'.repeat(64), items: [{ itemNumber: 1, sku: 'SYNTHETIC-EDR', description: 'ThreatDown EDR licencia 12 meses' }] };
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 let browser;
 const results = [];
 try {
   browser = await chromium.launch({ headless: true, ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}), args: ['--no-sandbox', '--disable-dev-shm-usage'] });
-  for (const width of [1360, 390]) {
+  for (const width of [1360, 390]) for (const currency of ['MXN', 'USD']) {
+    const basis = { ...baseBasis, currency };
     const page = await browser.newPage({ viewport: { width, height: 900 } });
     const errors = [], unexpected = [], counts = { confirm: 0, draft: 0, stamp: 0 };
     let drift = false, saved = false, preparation = null;
@@ -70,8 +71,13 @@ try {
           : { saved: null };
         else if (url.searchParams.get('mode') === 'memory') json = { memory: null };
         else json = { catalog, results: [url.searchParams.get('kind') === 'product' ? product : unit] };
+      } else if (url.pathname.endsWith('/invoice/exchange-rate')) {
+        json = { reference: { provider: 'DOF', publicationDate: '2026-12-01', invoiceDate: '2026-12-01', rate: '19.7268', sourceUrl: 'https://sidof.segob.gob.mx/historicoIndicadores' } };
       } else if (url.pathname.endsWith('/invoice')) {
-        if (request.method() === 'POST') { counts.draft++; assert.deepEqual(request.postDataJSON().fiscalItems, [classification]); preparation = { input: request.postDataJSON(), missingFields: [] }; json = { draft: { id: 'synthetic-draft', missingFields: [] } }; }
+        if (request.method() === 'POST') { counts.draft++; assert.deepEqual(request.postDataJSON().fiscalItems, [classification]);
+          assert.equal(request.postDataJSON().paymentNoteCurrency, 'MXN');
+          assert.equal(request.postDataJSON().exchangeRate, currency === 'USD' ? '19.7268' : undefined);
+          preparation = { input: request.postDataJSON(), missingFields: [] }; json = { draft: { id: 'synthetic-draft', missingFields: [] } }; }
         else json = { ppdEnabled: true, cancellationEnabled: false, correctionsEnabled: false,
           invoice: { draftId: preparation ? 'synthetic-draft' : null, status: preparation ? 'draft' : null, uuid: null, stampedAt: null }, preparation, fiscalBasis: basis,
           clientFiscalData: { company: 'EMPRESA SINTÉTICA SIN VALIDEZ FISCAL', rfc: 'AAA010101AAA', fiscalRegime: '601', zipCode: '01000', cfdiUse: 'G03' } };
@@ -80,10 +86,21 @@ try {
     });
     const capture = async state => {
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, `Horizontal overflow at ${width}: ${state}`);
-      await page.screenshot({ path: path.join(artifacts, `classification-${width}-${state}.png`), fullPage: true });
+      await page.screenshot({ path: path.join(artifacts, `classification-${currency}-${width}-${state}.png`), fullPage: true });
     };
     await page.goto(origin);
     await page.getByRole('button', { name: 'Generar prefactura', exact: true }).waitFor();
+    const paymentNote = page.getByLabel('Nota de moneda de pago (opcional)', { exact: true });
+    assert.equal(await paymentNote.inputValue(), '');
+    if (currency === 'USD') {
+      await paymentNote.selectOption('USD');
+      await page.getByText('Importes en USD, pagaderos en dólares estadounidenses.', { exact: true }).waitFor();
+    } else assert.equal(await paymentNote.locator('option[value="USD"]').count(), 0);
+    await paymentNote.selectOption('MXN');
+    const expectedNote = currency === 'USD'
+      ? 'Importes en USD, pagaderos en pesos mexicanos al tipo de cambio del día del depósito.'
+      : 'Importes en MXN, pagaderos en pesos mexicanos.';
+    await page.getByText(expectedNote, { exact: true }).waitFor();
     await page.getByText('Siguiente paso: Selecciona qué estás facturando.', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Ir al siguiente paso', exact: true }).click();
     assert.equal(await page.getByLabel('¿Qué estás facturando?').evaluate(element => element === document.activeElement), true);
@@ -95,7 +112,10 @@ try {
     await capture('candidates');
     await page.getByRole('button').filter({ hasText: product.code }).click();
     await page.getByText('Siguiente paso: Busca y selecciona la Unidad SAT.', { exact: true }).waitFor();
-    assert.equal(await page.getByRole('button', { name: 'Confirmar clasificación', exact: true }).isEnabled(), false);
+    assert.equal(await page.getByRole('button', { name: 'Confirmar clasificación', exact: true }).isEnabled(), true);
+    await page.getByRole('button', { name: 'Confirmar clasificación', exact: true }).click();
+    await page.getByRole('alert').filter({hasText:'Busca y selecciona la Unidad SAT'}).waitFor();
+    assert.equal(counts.confirm, 0);
     await page.getByRole('button', { name: 'Ir al siguiente paso', exact: true }).click();
     assert.equal(await page.getByLabel('Unidad SAT', { exact: true }).evaluate(element => element === document.activeElement), true);
     await capture('unit-pending');
@@ -103,7 +123,10 @@ try {
     await page.getByRole('button', { name: 'Buscar', exact: true }).nth(1).click();
     await page.getByRole('button').filter({ hasText: 'E48' }).click();
     assert.deepEqual(counts, { confirm: 0, draft: 0, stamp: 0 });
-    assert.equal(await page.getByRole('button', { name: 'Confirmar clasificación', exact: true }).isEnabled(), false);
+    assert.equal(await page.getByRole('button', { name: 'Confirmar clasificación', exact: true }).isEnabled(), true);
+    await page.getByRole('button', { name: 'Confirmar clasificación', exact: true }).click();
+    await page.getByRole('alert').filter({hasText:'Marca la casilla de revisión'}).waitFor();
+    assert.equal(counts.confirm, 0);
     await page.getByText('Siguiente paso: Marca la casilla de revisión de las dos claves.', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Ir al siguiente paso', exact: true }).click();
     assert.equal(await page.getByLabel('Revisé la descripción y las dos claves de esta partida.').evaluate(element => element === document.activeElement), true);
@@ -119,6 +142,8 @@ try {
     assert.equal(await page.getByRole('link', { name: 'Descargar PDF de prefactura', exact: true }).getAttribute('href'), '/api/proposals/synthetic/invoice/pdf?download=1');
     await capture('draft');
     await page.reload();
+    await page.getByText(expectedNote, { exact: true }).waitFor();
+    assert.equal(await paymentNote.inputValue(), 'MXN');
     await page.getByText('Claves vigentes y confirmadas para esta revisión.', { exact: true }).waitFor();
     await page.getByText('Prefactura preparada. Puedes revisar su vista previa.', { exact: true }).waitFor();
     assert.deepEqual(counts, { confirm: 1, draft: 1, stamp: 0 });
@@ -140,7 +165,7 @@ try {
     assert.equal(await page.getByRole('button', { name: 'Timbrar (irreversible)', exact: true }).isEnabled(), false);
     await capture('catalog-error');
     assert.equal(counts.stamp, 0); assert.deepEqual(errors, []); assert.deepEqual(unexpected, []);
-    results.push({ width, passed: true, counts, consoleErrors: errors, externalRequests: unexpected, horizontalOverflow: false });
+    results.push({ width, currency, paymentNoteCurrency: 'MXN', passed: true, counts, consoleErrors: errors, externalRequests: unexpected, horizontalOverflow: false });
     await page.close();
   }
   await writeFile(path.join(artifacts, 'result.json'), JSON.stringify({ synthetic: true, results }, null, 2));

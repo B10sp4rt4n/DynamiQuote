@@ -6,9 +6,10 @@ import { ProposalCancellationPanel } from './proposal-cancellation-panel';
 import { ProposalCorrectionPanel } from './proposal-correction-panel';
 
 import { ProposalSatStatus } from './proposal-sat-status';
+import { invoiceExchangeRateSchema } from '@/lib/validations/proposal-invoice';
 
 const STATUS = { not_sent: "Pendiente de complemento", processing: "Timbrado pendiente de confirmar", unknown: "Requiere conciliación", rejected: "Rechazado por el PAC", stamped: "Complemento timbrado" };
-const money = (value?: string) => new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" }).format(Number(value ?? 0));
+const money = (value?: string, currency = "MXN") => new Intl.NumberFormat("es-MX", { style: "currency", currency }).format(Number(value ?? 0)) + (currency === 'USD' ? ' USD' : '');
 const fiscalActive = (status?: string) => !['processing', 'requested', 'unknown', 'cancelled'].includes(status ?? '');
 const receiptReady = (payment: BillingPayments['payments'][number]) =>
   payment.receipt_status === 'stamped' && payment.fiscal_ready !== false &&
@@ -21,6 +22,7 @@ export function ProposalPaymentPanel({ proposalId, satTrackingEnabled = false, c
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [amount, setAmount] = useState("");
+  const [exchangeRate, setExchangeRate] = useState("");
   const [reference, setReference] = useState("");
   const [paidAt, setPaidAt] = useState("");
   const [paymentForm, setPaymentForm] = useState("03");
@@ -66,7 +68,8 @@ export function ProposalPaymentPanel({ proposalId, satTrackingEnabled = false, c
 
   async function register() {
     await run(async () => {
-      const input = { amount, reference, paid_at: new Date(paidAt).toISOString(), payment_form: paymentForm };
+      const input = { amount, reference, paid_at: new Date(paidAt).toISOString(), payment_form: paymentForm,
+        ...(summary?.currency === 'USD' ? { exchange_rate: exchangeRate } : {}) };
       const fingerprint = JSON.stringify(input);
       if (retry.current?.fingerprint !== fingerprint) retry.current = { fingerprint, key: crypto.randomUUID() };
       const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" },
@@ -81,7 +84,7 @@ export function ProposalPaymentPanel({ proposalId, satTrackingEnabled = false, c
   async function receipt(paymentId: string, action: "prepare" | "stamp") {
     const real = summary?.environment === 'production';
     const payment = summary?.payments.find(item => item.id === paymentId);
-    if (action === 'stamp' && real && !window.confirm(`Emitir complemento fiscal real por ${money(payment?.amount)} para la factura ${summary?.invoice_uuid}. ¿Confirmas que recibiste este pago?`)) return;
+    if (action === 'stamp' && real && !window.confirm(`Emitir complemento fiscal real por ${money(payment?.received_amount ?? payment?.amount)} para la factura ${summary?.invoice_uuid}. ¿Confirmas que recibiste este pago?`)) return;
     await run(async () => {
       // Keep an unconfirmed browser request protected until a server read resolves it.
       if (action === 'stamp') setSummary(previous => previous ? { ...previous,
@@ -125,7 +128,7 @@ export function ProposalPaymentPanel({ proposalId, satTrackingEnabled = false, c
     {error ? <p role="alert" className="mt-2 text-sm text-rose-800">{error}</p> : null}
     <button type="button" disabled={busy} onClick={() => void run(refresh)} className="mt-2 rounded border px-3 py-2 text-sm disabled:opacity-50">Consultar saldo y estado</button>
     {summary?.supported ? <>
-      <p className="mt-3 text-sm">{invoiceCancelled ? 'Total original' : 'Total'}: {money(summary.total)} · Pagos registrados: {money(summary.paid)} · {invoiceCancelled ? 'Saldo histórico del comprobante' : 'Saldo'}: <strong>{money(summary.balance)}</strong></p>
+      <p className="mt-3 text-sm">{invoiceCancelled ? 'Total original' : 'Total'}: {money(summary.total, summary.currency)} · Pagos registrados: {money(summary.paid, summary.currency)} · {invoiceCancelled ? 'Saldo histórico del comprobante' : 'Saldo'}: <strong>{money(summary.balance, summary.currency)}</strong></p>
       {!invoiceCancelled && summary.payments.length > 0 ? <div role="status" aria-label="Seguimiento de pagos y complementos" className="mt-3 rounded border border-zinc-200 bg-zinc-50 p-3 text-sm">
         <p className="font-medium">{Number(summary.balance) === 0 ? 'Pago total registrado' : 'Pagos parciales registrados'}</p>
         <p className="mt-1">{pendingReceipts > 0
@@ -140,20 +143,23 @@ export function ProposalPaymentPanel({ proposalId, satTrackingEnabled = false, c
       {!invoiceCancelled && Number(summary.balance) > 0 && summary.invoice_fiscal_ready !== false && !invoiceBlocked && !['processing', 'requested', 'unknown', 'cancelled'].includes(summary.invoice_cancellation_status ?? '') ? <fieldset disabled={busy} className="mt-4 grid gap-3 sm:grid-cols-2">
         <legend className="mb-2 text-sm font-medium">Registrar pago recibido</legend>
         <label className="text-sm">Importe MXN<input className="mt-1 w-full rounded border p-2" inputMode="decimal" value={amount} onChange={event => setAmount(event.target.value)} placeholder="0.00" /></label>
+        {summary.currency === 'USD' ? <label className="text-sm">Tipo de cambio del depósito · MXN por USD<input aria-label="Tipo de cambio del depósito" className="mt-1 w-full rounded border p-2" inputMode="decimal" value={exchangeRate} onChange={event => setExchangeRate(event.target.value)} />
+          <span className="mt-1 block text-xs">Captura el aplicado al depósito recibido. Puede ser distinto del utilizado al emitir la factura.</span></label> : null}
         <label className="text-sm">Referencia bancaria o de recibo<input className="mt-1 w-full rounded border p-2" maxLength={100} value={reference} onChange={event => setReference(event.target.value)} /></label>
         <label className="text-sm">Fecha y hora recibida (zona de este dispositivo)<input className="mt-1 w-full rounded border p-2" type="datetime-local" value={paidAt} onChange={event => setPaidAt(event.target.value)} /></label>
         <label className="text-sm">Forma de pago<select className="mt-1 w-full rounded border p-2" value={paymentForm} onChange={event => setPaymentForm(event.target.value)}>
           <option value="01">Efectivo</option><option value="02">Cheque nominativo</option><option value="03">Transferencia electrónica</option><option value="04">Tarjeta de crédito</option><option value="28">Tarjeta de débito</option>
         </select></label>
         <p className="text-xs text-zinc-600 sm:col-span-2">El registro quedará en el historial. La referencia ayuda a evitar duplicados; no reutilices el mismo movimiento con otra referencia.</p>
-        <button type="button" disabled={!amount || !reference.trim() || !paidAt} onClick={() => void register()} className="rounded bg-zinc-900 px-3 py-2 text-sm text-white disabled:opacity-50">Registrar pago recibido</button>
+        <button type="button" disabled={!amount || !reference.trim() || !paidAt || summary.currency === 'USD' && !invoiceExchangeRateSchema.safeParse(exchangeRate).success} onClick={() => void register()} className="rounded bg-zinc-900 px-3 py-2 text-sm text-white disabled:opacity-50">Registrar pago recibido</button>
       </fieldset> : null}
       <ol className="mt-4 space-y-3">{summary.payments.map((payment, index) => {
         const previousIssued = summary.payments.slice(0, index).every(receiptReady);
         const canIssue = !invoiceCancelled && summary.invoice_fiscal_ready !== false && !invoiceBlocked && fiscalActive(summary.invoice_cancellation_status) && fiscalActive(payment.cancellation_status);
         return <li key={payment.id} className="rounded border p-3 text-sm">
-          <p><strong>Pago {payment.sequence}: {money(payment.amount)}</strong> · {payment.reference}</p>
-          <p className="mt-1">Saldo después del pago: {money(payment.balance_after)}</p>
+          <p><strong>Pago {payment.sequence}: {money(payment.received_amount ?? payment.amount)}</strong> · {payment.reference}</p>
+          {payment.received_amount ? <p className="mt-1">Aplicado: {money(payment.amount, summary.currency)} · Tipo de cambio del depósito: {payment.exchange_rate} MXN por USD</p> : null}
+          <p className="mt-1">Saldo después del pago: {money(payment.balance_after, summary.currency)}</p>
           <p className="mt-1">{payment.has_active_revision ? 'Complemento original sustituido' : STATUS[payment.receipt_status]}</p>
           {satTrackingEnabled && payment.receipt_uuid && payment.receipt_status === 'stamped' ? <ProposalSatStatus key={payment.receipt_uuid} proposalId={proposalId} paymentId={payment.id} uuid={payment.receipt_uuid}/> : null}
           {payment.receipt_uuid ? <p className="mt-1 break-all text-xs">UUID: {payment.receipt_uuid}</p> : null}

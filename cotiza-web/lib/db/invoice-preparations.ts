@@ -4,10 +4,12 @@ import { prisma } from "./prisma";
 import { verifyClassification } from "./fiscal-classifications";
 import { createProposalInvoiceSchema, type CreateProposalInvoiceInput } from "@/lib/validations/proposal-invoice";
 import { validateSatClassifications } from "@/lib/integrations/digestor-fiscal";
+import { mexicoDate } from "@/lib/domain/exchange-rate";
 
 const TYPE = "invoice_preparation_saved";
 export type InvoicePreparation = {
   actorUserId: string; input: CreateProposalInvoiceInput;
+  documentNotes?: string;
   emitter: { rfc: string; name: string; regimen: string; zip: string };
   missingFields: string[];
 };
@@ -16,6 +18,20 @@ export function preparationEvent(tenantId: string, proposalId: string, draftId: 
   const event_hash = createHash("sha256").update(payload).digest("hex");
   return { event_id: `ipr_${event_hash}`, tenant_id: tenantId, proposal_id: proposalId,
     event_type: TYPE, event_hash, payload, created_at: new Date() };
+}
+
+export async function invoiceExchangeRateIsCurrent(tenantId: string, proposalId: string, draftId: string) {
+  const row = await prisma.proposal_audit_events.findFirst({ where: { tenant_id: tenantId, proposal_id: proposalId,
+    event_type: TYPE, payload: { contains: JSON.stringify({ draftId }).slice(1, -1) } },
+    orderBy: [{ created_at: 'desc' }, { event_id: 'desc' }], select: { payload: true, event_hash: true, event_id: true } });
+  if (!row) return true; // Older MXN drafts did not record preparation snapshots.
+  if (!row.payload || createHash('sha256').update(row.payload).digest('hex') !== row.event_hash
+      || row.event_id !== `ipr_${row.event_hash}`) return false;
+  try {
+    const saved = JSON.parse(row.payload);
+    return saved.tenantId === tenantId && saved.proposalId === proposalId && saved.draftId === draftId
+      && (!saved.input?.exchangeRate || saved.input.exchangeRateDate === mexicoDate());
+  } catch { return false; }
 }
 
 export async function getCommittedCommercialBinding(tenantId: string, proposalId: string, draftId: string) {
@@ -64,6 +80,7 @@ export async function recoverInvoicePreparation(input: { tenantId: string; propo
   if (!checked.success || checked.data.itemsFingerprint !== input.fingerprint || !Array.isArray(data.missingFields)
     || data.missingFields.some((field: unknown) => typeof field !== "string")) return null;
   const saved = checked.data, numbers = saved.fiscalItems.map(item => item.itemNumber);
+  if (saved.exchangeRate && saved.exchangeRateDate !== mexicoDate()) return null;
   if (numbers.length !== input.itemNumbers.length || new Set(numbers).size !== numbers.length
     || input.itemNumbers.some(number => !numbers.includes(number))) return null;
   const versions = [...new Set(saved.fiscalItems.map(item => item.catalogVersion))];

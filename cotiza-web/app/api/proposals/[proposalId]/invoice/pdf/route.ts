@@ -9,6 +9,7 @@ import { CfdiDocument } from "@/lib/pdf/cfdi-document";
 import { buildCfdiQrDataUrl } from "@/lib/pdf/cfdi-qr";
 import { parseCfdiXml } from "@/lib/pdf/cfdi-xml";
 import { readInvoiceStamp } from "@/lib/domain/invoice-stamp";
+import { getInvoiceDocumentNotes } from "@/lib/db/invoice-document-notes";
 
 export const runtime = "nodejs";
 
@@ -53,7 +54,10 @@ export async function GET(request: Request, context: RouteContext) {
       const cancellation = process.env['DIGESTOR_FISCAL_CANCELLATION_ENABLED'] === 'true'
         ? await getBillingCancellation(invoice.draftId) : null;
       const qrDataUrl = await buildCfdiQrDataUrl(cfdi);
+      const commercialNotes = await getInvoiceDocumentNotes({ tenantId: tenant.id, proposalId,
+        draftId: invoice.draftId, currency: cfdi.moneda });
       const pdfBuffer = await renderToBuffer(CfdiDocument({ cfdi, proposalNumber: proposalId, qrDataUrl,
+        commercialNotes,
         fiscalStatus: sourceRevision?.source_cancellation_status ?? cancellation?.status ?? pilot?.status }));
 
       return new NextResponse(new Uint8Array(pdfBuffer), {

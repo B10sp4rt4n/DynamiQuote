@@ -133,8 +133,10 @@ export function ExpiryAlertsBell({ tenantId }: { tenantId?: string }) {
           {!approvalNotices.length && !approvalError ? <p className="px-1 py-2 text-sm text-zinc-500">{loading ? "Consultando…" : "No tienes aprobaciones pendientes."}</p> : null}
           <ul className="mt-2 space-y-2">{approvalNotices.map(item => <li key={item.key}>
             <Link className="block min-h-11 break-words rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-950" href={item.href} onClick={() => setOpen(false)}>
-              <strong className="block">{item.kind === "internal" ? "Tu autorización interna está pendiente" : "Tu OK para consolidar ganada está pendiente"}</strong>
-              <span className="mt-1 block">{item.proposalNumber} · {item.recipientCompany}</span>
+              <strong className="block">{item.recipientCompany}</strong>
+              {item.projectName ? <span className="block font-medium">{item.projectName}</span> : null}
+              <span className="mt-1 block">{item.proposalNumber}</span>
+              <span className="mt-1 block font-medium">{item.kind === "internal" ? "Tu autorización interna está pendiente" : "Tu OK para consolidar ganada está pendiente"}</span>
               <span className="block text-xs">{item.requirements.join(" · ")}</span>
               <span className="mt-1 block font-medium underline">Revisar solicitud →</span>
             </Link>

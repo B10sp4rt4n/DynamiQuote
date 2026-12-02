@@ -1,5 +1,8 @@
 import { z } from "zod";
 
+export const invoiceExchangeRateSchema = z.string().regex(/^\d{1,8}(\.\d{1,6})?$/, "Captura MXN por USD, con hasta seis decimales")
+  .refine(value => Number(value) > 0 && Number(value) < 100_000_000, "El tipo de cambio debe ser positivo");
+
 export const createProposalInvoiceSchema = z.object({
   customerName: z.string().trim().min(1, "Falta el nombre/razón social del receptor").max(200),
   customerRegimen: z.string().trim().regex(/^\d{3}$/, "El régimen debe tener tres dígitos"),
@@ -8,6 +11,11 @@ export const createProposalInvoiceSchema = z.object({
   customerUseCfdi: z.string().trim().regex(/^[GIDS]\d{2}$/, "Revisa el formato del uso CFDI"),
   customerZip: z.string().trim().regex(/^\d{5}$/, "El código postal debe tener cinco dígitos"),
   notes: z.string().trim().max(500).optional().nullable(),
+  paymentNoteCurrency: z.enum(["USD", "MXN"]).optional().nullable(),
+  exchangeRate: invoiceExchangeRateSchema.optional(),
+  exchangeRateDate: z.iso.date().optional(),
+  exchangeRateReference: z.object({ provider: z.literal("DOF"), publicationDate: z.iso.date(), invoiceDate: z.iso.date(),
+    rate: invoiceExchangeRateSchema, sourceUrl: z.literal("https://sidof.segob.gob.mx/historicoIndicadores") }).strict().optional(),
   paymentForm: z.enum(["01", "02", "03", "04", "28", "99"]),
   paymentMethod: z.enum(["PUE", "PPD"]),
   itemsFingerprint: z.string().regex(/^[a-f0-9]{64}$/),
