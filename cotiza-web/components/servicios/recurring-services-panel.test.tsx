@@ -12,7 +12,7 @@ const workspace=():RecurringWorkspace=>({agreements:[agreement()],clients:[{id:'
 const button=(name:string)=>[...host.querySelectorAll('button')].find(b=>b.textContent===name)!;
 const input=(label:string)=>[...host.querySelectorAll('label')].find(l=>l.firstChild?.textContent===label)!.querySelector('input')!;
 async function change(label:string,value:string){await act(async()=>{const element=input(label);Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(element,value);element.dispatchEvent(new Event('input',{bubbles:true}));});}
-beforeEach(()=>{vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);vi.stubGlobal('fetch',fetcher);fetcher.mockReset();host=document.createElement('div');document.body.append(host);root=createRoot(host);});
+beforeEach(()=>{window.history.replaceState(null,'','/servicios-recurrentes');vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);vi.stubGlobal('fetch',fetcher);fetcher.mockReset();host=document.createElement('div');document.body.append(host);root=createRoot(host);});
 afterEach(async()=>{await act(async()=>root.unmount());host.remove();vi.unstubAllGlobals();vi.useRealTimers();});
 async function open(){await act(async()=>root.render(<RecurringServicesPanel tenantId="synthetic" initialWorkspace={workspace()}/>));await act(async()=>button('Abrir acuerdo').click());}
 it('incorporates an existing service as a draft with optional sale provenance and no inferred commercial terms',async()=>{
@@ -132,3 +132,27 @@ it('resumes annual planning with today in the agreement zone and explains unchan
  expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({action:'resume',resumeOn:'2030-06-15',expectedRevision:2});
 });
 
+
+it('opens the selected agreement in view with keyboard focus and a reloadable link',async()=>{
+ await act(async()=>root.render(<RecurringServicesPanel tenantId="synthetic" initialWorkspace={workspace()}/>));
+ const heading=host.querySelector('#detalle-acuerdo') as HTMLHeadingElement;
+ const scroll=vi.fn();heading.scrollIntoView=scroll;
+ await act(async()=>button('Abrir acuerdo').click());
+ expect(document.activeElement).toBe(heading);expect(scroll).toHaveBeenCalledWith({block:'start',behavior:'instant'});
+ expect(heading.textContent).toContain('Servicio sintético');
+ expect(new URL(window.location.href).searchParams.get('agreementId')).toBe(agreement().id);
+ expect(window.location.hash).toBe('#detalle-acuerdo');
+ expect(host.querySelector('a[href="/servicios-recurrentes?agreementId='+agreement().id+'#detalle-acuerdo"]')?.textContent).toBe('Enlace de este acuerdo');
+ await act(async()=>button('Nuevo acuerdo').click());
+ expect(new URL(window.location.href).searchParams.has('agreementId')).toBe(false);
+ expect(heading.textContent).toBe('Alta de acuerdo');expect(document.activeElement).toBe(heading);
+ expect(fetcher).not.toHaveBeenCalled();
+});
+it('shows the server-authorized linked agreement even outside the first portfolio page',async()=>{
+ const view=agreement();
+ await act(async()=>root.render(<RecurringServicesPanel tenantId="synthetic" initialWorkspace={{...workspace(),agreements:[]}} initialAgreement={view}/>));
+ expect(host.querySelector('#detalle-acuerdo')?.textContent).toBe('SR-0000000001 · Activo · Servicio sintético');
+ expect(input('Nombre del servicio').value).toBe(view.terms.title);
+ expect(input('Inicio de periodo o reanudación').value).toBe('2030-01-31');
+ expect(button('Registrar periodos').disabled).toBe(false);expect(fetcher).not.toHaveBeenCalled();
+});

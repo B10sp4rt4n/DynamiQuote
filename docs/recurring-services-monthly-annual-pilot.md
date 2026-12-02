@@ -37,6 +37,19 @@ mensual y contrato de doce meses con factura anual. Anual facturado mensualmente
 y trimestral siguen fuera del piloto. Separar los controles no amplía las
 combinaciones admitidas ni activa un acuerdo con condiciones incompletas.
 
+## Apertura y enlace del acuerdo
+
+«Abrir acuerdo» desplaza la pantalla al encabezado del detalle y le asigna el
+foco del teclado. El encabezado identifica folio, estado y nombre del servicio.
+La URL conserva `agreementId` y el ancla del detalle; «Enlace de este acuerdo»
+permite volver al mismo registro al recargar o abrir el enlace.
+
+El servidor obtiene ese acuerdo con la identidad autorizada y el contexto de
+empresa activo, incluso si no está en la primera página de la cartera. Una
+identidad inválida, un registro ausente o un acuerdo de otra empresa se responde
+como no encontrado. Abrir el detalle no activa ni revisa las condiciones.
+«Nuevo acuerdo» limpia la selección de la URL y lleva al formulario de alta.
+
 ## Continuidad del servicio y origen comercial
 
 Una suscripción conserva un acuerdo y sus periodos mensuales. Registrar meses,

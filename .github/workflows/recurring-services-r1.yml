@@ -30,7 +30,7 @@ jobs:
           echo "PLAYWRIGHT_MODULE=$RUNNER_TEMP/recurring-tools/node_modules/playwright/index.mjs" >> "$GITHUB_ENV"
           echo "ESBUILD_MODULE=$RUNNER_TEMP/recurring-tools/node_modules/esbuild" >> "$GITHUB_ENV"
           "$RUNNER_TEMP/recurring-tools/node_modules/.bin/playwright" install --with-deps chromium
-      - run: npm --prefix cotiza-web test -- --run lib/domain/recurring-services.test.ts lib/domain/recurring-renewals.test.ts lib/domain/recurring-billing.test.ts lib/domain/invoice-stamp.test.ts lib/integrations/recurring-invoice-observation.test.ts lib/db/recurring-services.integration.test.ts lib/db/margin-policies-runtime.test.ts components/servicios/recurring-services-panel.test.tsx components/servicios/recurring-billing-panel.test.tsx components/layout/dashboard-nav.test.tsx 'app/(dashboard)/layout.test.tsx'
+      - run: npm --prefix cotiza-web test -- --run lib/domain/recurring-services.test.ts lib/domain/recurring-renewals.test.ts lib/domain/recurring-billing.test.ts lib/domain/invoice-stamp.test.ts lib/integrations/recurring-invoice-observation.test.ts lib/db/recurring-services.integration.test.ts lib/db/margin-policies-runtime.test.ts components/servicios/recurring-services-panel.test.tsx components/servicios/recurring-billing-panel.test.tsx components/layout/dashboard-nav.test.tsx 'app/(dashboard)/layout.test.tsx' 'app/(dashboard)/servicios-recurrentes/page.test.tsx'
       - run: ./cotiza-web/node_modules/.bin/tsc --noEmit -p cotiza-web/tsconfig.json
       - run: node scripts/check_recurring_services_ui.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -72,3 +72,4 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - name: Disposable PostgreSQL only — no staging or production credentials
         run: npm --prefix cotiza-web test -- --run lib/db/recurring-services.integration.test.ts
+

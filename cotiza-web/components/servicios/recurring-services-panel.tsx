@@ -12,13 +12,30 @@ const contractLabels={month_to_month:"Mes a mes, sin plazo mínimo",fixed_term:"
 const cadenceLabels={monthly:"Facturación mensual",annual:"Facturación anual",quarterly:"Facturación trimestral"};
 function emptyTerms():RecurringTerms {return {title:"",clientId:null,contractKind:null,startsOn:null,endsOn:null,autoRenew:null,noticeDays:null,cadence:null,basis:null,anchorDay:null,timezone:"America/Mexico_City",dueDays:null,currency:null,effectiveFrom:null,acceptanceEvidence:"",lines:[]};}
 function day(value:string) {const [y,m,d]=value.split('-');return `${d}/${m}/${y}`;}
-export function RecurringServicesPanel({tenantId,initialWorkspace}:{tenantId:string;initialWorkspace?:RecurringWorkspace}) {
-  const [workspace,setWorkspace]=useState<RecurringWorkspace|null>(initialWorkspace??null),[selected,setSelected]=useState<RecurringView|null>(null);
-  const [terms,setTerms]=useState<RecurringTerms>(emptyTerms),[busy,setBusy]=useState(false),[error,setError]=useState<string|null>(null);
+function nextPeriodStart(agreement?:RecurringView) {
+  if(!agreement)return '';
+  try{return agreement.status==='paused'&&subscriptionMode(agreement.terms)==='annual'?todayInZone(agreement.terms.timezone):agreement.periods.length?agreement.periods.at(-1)!.end:boundary(agreement.terms,0);}catch{return '';}
+}
+function agreementLocation(id?:string) {
+  const url=new URL(window.location.href);
+  if(id){url.searchParams.set('agreementId',id);url.hash='detalle-acuerdo';}
+  else{url.searchParams.delete('agreementId');url.hash='';}
+  window.history.replaceState(window.history.state,'',url);
+}
+export function RecurringServicesPanel({tenantId,initialWorkspace,initialAgreement}:{tenantId:string;initialWorkspace?:RecurringWorkspace;initialAgreement?:RecurringView}) {
+  const [workspace,setWorkspace]=useState<RecurringWorkspace|null>(initialWorkspace??null),[selected,setSelected]=useState<RecurringView|null>(initialAgreement??null);
+  const [terms,setTerms]=useState<RecurringTerms>(()=>initialAgreement?.terms??emptyTerms()),[busy,setBusy]=useState(false),[error,setError]=useState<string|null>(null);
   const [uncertain,setUncertain]=useState(false),[notice,setNotice]=useState<string|null>(null),[clientSearch,setClientSearch]=useState('');
-  const [evidence,setEvidence]=useState(''),[from,setFrom]=useState(''),[count,setCount]=useState(3);
+  const [evidence,setEvidence]=useState(''),[from,setFrom]=useState(()=>nextPeriodStart(initialAgreement)),[count,setCount]=useState(initialAgreement?.terms.cadence==='annual'?1:3);
   const [billingContacts,setBillingContacts]=useState<{clientId:string;items:RecurringBillingContact[];error:string|null}|null>(null);
+  const [detailOpen,setDetailOpen]=useState(initialAgreement?1:0);
   const requestId=useRef<string|null>(null),controller=useRef<AbortController|null>(null);
+  const editorHeading=useRef<HTMLHeadingElement>(null);
+  useEffect(()=>{
+    if(!detailOpen)return;
+    editorHeading.current?.focus({preventScroll:true});
+    editorHeading.current?.scrollIntoView?.({block:'start',behavior:'instant'});
+  },[detailOpen]);
   const headers={'X-Tenant-Context':tenantId};
   const load=useCallback(async(search='',before?:string)=>{
     controller.current?.abort();const abort=new AbortController();controller.current=abort;
@@ -49,9 +66,10 @@ export function RecurringServicesPanel({tenantId,initialWorkspace}:{tenantId:str
     void readContacts();return()=>abort.abort();
   },[tenantId,terms.clientId,needsContact]);
   function select(agreement:RecurringView) {
+    setDetailOpen(value=>value+1);agreementLocation(agreement.id);
     setSelected(agreement);setTerms(agreement.terms);setError(null);setNotice(null);setEvidence('');setUncertain(false);
     requestId.current=null;setCount(agreement.terms.cadence==='annual'?1:3);
-    try{setFrom(agreement.status==='paused'&&subscriptionMode(agreement.terms)==='annual'?todayInZone(agreement.terms.timezone):agreement.periods.length?agreement.periods.at(-1)!.end:boundary(agreement.terms,0));}catch{setFrom('');}
+    setFrom(nextPeriodStart(agreement));
   }
   async function act(action:RecurringAction) {
     setBusy(true);setError(null);setNotice(null);
@@ -96,6 +114,7 @@ export function RecurringServicesPanel({tenantId,initialWorkspace}:{tenantId:str
     else {requestId.current??=crypto.randomUUID();void act({action:'create',requestId:requestId.current,terms});}
   }
   function newAgreement(existing = false) {
+    setDetailOpen(value=>value+1);agreementLocation();
     setSelected(null);setTerms({...emptyTerms(),...(existing?{commercialOrigin:{kind:'existing_service' as const,serviceReference:'',originalSaleReference:''}}:{})});
     setError(null);setNotice(null);setEvidence('');setFrom('');setBillingContacts(null);requestId.current=null;
   }
@@ -116,8 +135,9 @@ export function RecurringServicesPanel({tenantId,initialWorkspace}:{tenantId:str
       {workspace?.agreements.length===0?<p className="mt-3">Aún no hay acuerdos. Puedes comenzar con un borrador y completar sus condiciones.</p>:null}
       {workspace?.hasMore?<button className={`${button} mt-3`} disabled={busy} onClick={()=>void load(clientSearch,workspace.agreements.at(-1)?.number)}>Ver más acuerdos</button>:null}
     </section>
-    <section className="rounded-xl border border-zinc-300 bg-white p-4">
-      <h2 className="text-xl font-semibold">{selected?`${selected.number} · ${status[selected.status]}`:'Alta de acuerdo'}</h2>
+    <section aria-label="Detalle del acuerdo" className="rounded-xl border border-zinc-300 bg-white p-4">
+      <h2 id="detalle-acuerdo" ref={editorHeading} tabIndex={-1} className="scroll-mt-4 rounded text-xl font-semibold focus:outline-2 focus:outline-offset-4 focus:outline-indigo-600">{selected?`${selected.number} · ${status[selected.status]} · ${selected.terms.title}`:'Alta de acuerdo'}</h2>
+      {selected?<Link className="mt-2 inline-flex min-h-11 items-center text-sm text-blue-800 underline" href={`/servicios-recurrentes?agreementId=${encodeURIComponent(selected.id)}#detalle-acuerdo`}>Enlace de este acuerdo</Link>:null}
       {selected?<><RecurringRenewalNotice review={selected.renewalReview}/>{selected.terms.clientId?<Link className="mt-2 inline-flex min-h-11 items-center text-sm text-blue-800 underline" href={`/clientes/${encodeURIComponent(selected.terms.clientId)}`}>Ver ficha del cliente</Link>:null}</>:null}
       <p className="mt-1 text-sm text-zinc-700">Guardar conserva una revisión. Activar requiere condiciones completas y aceptación documentada.</p>
       <form onSubmit={e=>{e.preventDefault();save();}} className="mt-4 space-y-4">
