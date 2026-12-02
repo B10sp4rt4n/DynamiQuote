@@ -25,6 +25,7 @@ import { getFiscalWorkspaceAccess } from "@/lib/suite/fiscal-workspace";
 import { getOfficialInvoiceExchangeRate } from "@/lib/integrations/exchange-rate";
 import { mexicoDate } from "@/lib/domain/exchange-rate";
 import { invoicePaymentNote } from "@/lib/domain/invoice-payment-note";
+import { confirmSavedCommercialOrigin, isCommercialOriginEnabled } from '@/lib/integrations/commercial-origin-binding';
 
 type RouteContext = {
   params: Promise<{ proposalId: string }>;
@@ -202,6 +203,9 @@ export async function POST(request: Request, context: RouteContext) {
     const draft = await createBillingDraft({
       currency,
       ...(currency === "USD" ? { exchangeRate: input.exchangeRate } : {}),
+      commercialOrigin: isCommercialOriginEnabled(tenant.id)
+        ? { cotiza_tenant_id: tenant.id, proposal_id: proposal.proposalId,
+            revision_fingerprint: invoiceBasisFingerprint(proposal) } : undefined,
       customerName: input.customerName,
       customerRegimen: input.customerRegimen,
       customerRfc: input.customerRfc,
@@ -249,7 +253,11 @@ export async function POST(request: Request, context: RouteContext) {
       }
     }
 
-    return NextResponse.json({ draft }, { status: 201 });
+    let deliveryBinding;
+    try { deliveryBinding = await confirmSavedCommercialOrigin(tenant.id, proposalId, draft.id); }
+    catch { deliveryBinding = { state: 'pending' as const,
+      message: 'La prefactura quedó guardada. Su confirmación documental sigue pendiente.' }; }
+    return NextResponse.json({ draft, deliveryBinding }, { status: 201 });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Error desconocido al generar la prefactura";
     return NextResponse.json({ error: message }, { status: 502 });

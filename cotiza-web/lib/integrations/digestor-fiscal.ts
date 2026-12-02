@@ -148,6 +148,7 @@ export type DigestorFiscalDraftItem = {
 };
 
 export type CreateBillingDraftInput = {
+  commercialOrigin?: { cotiza_tenant_id: string; proposal_id: string; revision_fingerprint: string };
   currency: string;
   exchangeRate?: string;
   customerName: string;
@@ -205,6 +206,7 @@ export async function createBillingDraft(input: CreateBillingDraftInput): Promis
     body: JSON.stringify({
       currency: input.currency,
       ...(input.exchangeRate ? { exchange_rate: input.exchangeRate } : {}),
+      commercial_origin: input.commercialOrigin,
       customer_name: input.customerName,
       customer_regimen: input.customerRegimen,
       customer_rfc: input.customerRfc,
@@ -236,6 +238,17 @@ export async function createBillingDraft(input: CreateBillingDraftInput): Promis
 export async function getBillingDraft(draftId: string): Promise<DigestorFiscalDraft> {
   const raw = await request<RawDraft>(`/v1/billing/drafts/${draftId}`, { method: "GET" });
   return mapDraft(raw);
+}
+
+export type CommercialBindingEvidence = { event_id: string; event_sha256: string; event_payload: string };
+export type CommercialBindingReceipt = {
+  confirmed: boolean; draft_id: string; event_id: string; event_sha256: string;
+  commercial_origin: { cotiza_tenant_id: string; proposal_id: string; revision_fingerprint: string };
+};
+export async function confirmBillingDraftOrigin(draftId: string, evidence: CommercialBindingEvidence) {
+  return request<CommercialBindingReceipt>(`/v1/billing/drafts/${encodeURIComponent(draftId)}/commercial-origin/confirm`, {
+    method: 'POST', body: JSON.stringify(evidence),
+  });
 }
 
 export type StampBillingDraftResult = {
