@@ -49,6 +49,12 @@ function setValue(input: HTMLInputElement, value: string) {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
+async function selectPaymentNote(value: string) {
+  await act(async () => {
+    const select = host.querySelector<HTMLSelectElement>('select[aria-label="Nota de moneda de pago (opcional)"]')!;
+    select.value = value; select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
 async function click(text: string) { await act(async () => button(text).click()); }
 async function mount() { await act(async () => root.render(<ProposalInvoicePanel canPrepareInvoice proposalId="p1" recipientCompany="EMPRESA SINTÉTICA" />)); }
 async function nature() {
@@ -237,10 +243,37 @@ it('captures the official issue-day rate automatically and saves its source with
   expect(JSON.parse(event.payload).input.exchangeRateReference).toMatchObject({ provider:'DOF',rate:'19.7268',sourceUrl:DOF_RATE_SOURCE });
 });
 
+it('keeps the payment note optional, saves its fixed selection, and requires regeneration after changing it', async () => {
+  m.proposal.mockResolvedValue({ ...proposal, formal: { currency: 'USD' } });
+  await mount(); await chooseKeys(); await review(); await click('Confirmar clasificación');
+  const selector = 'select[aria-label="Nota de moneda de pago (opcional)"]';
+  expect(host.querySelector<HTMLSelectElement>(selector)!.value).toBe('');
+  await selectPaymentNote('MXN');
+  await act(async () => {
+    const textarea = host.querySelector('textarea')!;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, 'Referencia comercial existente');
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await click('Generar prefactura');
+  expect(m.createDraft).toHaveBeenLastCalledWith(expect.objectContaining({ currency: 'USD', exchangeRate: '19.7268',
+    notes: 'Importes en USD, pagaderos en pesos mexicanos al tipo de cambio del día del depósito.\n\nReferencia comercial existente' }));
+  await act(async () => root.unmount()); root = createRoot(host); await mount();
+  expect(host.querySelector<HTMLSelectElement>(selector)!.value).toBe('MXN');
+  expect(host.querySelector('textarea')!.value).toBe('Referencia comercial existente');
+  expect(button('Timbrar (irreversible)').disabled).toBe(false);
+  await selectPaymentNote('USD');
+  expect(button('Timbrar (irreversible)').disabled).toBe(true);
+  await click('Regenerar prefactura');
+  expect(m.createDraft).toHaveBeenLastCalledWith(expect.objectContaining({ currency: 'USD',
+    notes: 'Importes en USD, pagaderos en dólares estadounidenses.\n\nReferencia comercial existente' }));
+  await selectPaymentNote(''); await click('Regenerar prefactura');
+  expect(m.createDraft).toHaveBeenLastCalledWith(expect.objectContaining({ notes: 'Referencia comercial existente' }));
+});
+
 it("recovers confirmed selections and the exact prepared form after a full unmount without another confirmation or draft", async () => {
   await mount(); await chooseKeys(); await review(); await click("Confirmar clasificación");
   await act(async () => {
-    const select = host.querySelectorAll<HTMLSelectElement>("select")[1];
+    const select = host.querySelector<HTMLSelectElement>('select[aria-label="Forma de pago"]')!;
     select.value = "28"; select.dispatchEvent(new Event("change", { bubbles: true }));
     setValue(host.querySelector<HTMLInputElement>('[data-invoice-field="customerZip"]')!, "02000");
   });
@@ -251,7 +284,7 @@ it("recovers confirmed selections and the exact prepared form after a full unmou
   await mount();
   expect(host.querySelector<HTMLInputElement>('[data-invoice-field="customerName"]')!.value).toBe("EMPRESA SINTÉTICA");
   expect(host.querySelector<HTMLInputElement>('[data-invoice-field="customerZip"]')!.value).toBe("02000");
-  expect(host.querySelectorAll<HTMLSelectElement>("select")[1].value).toBe("28");
+  expect(host.querySelector<HTMLSelectElement>('select[aria-label="Forma de pago"]')!.value).toBe("28");
   expect(host.textContent).toContain("Prefactura preparada. Puedes revisar su vista previa.");
   expect(host.textContent).toContain("Claves vigentes y confirmadas para esta revisión.");
   expect(button("Timbrar (irreversible)").disabled).toBe(false);

@@ -142,6 +142,26 @@ describe("no regenerar prefacturas timbradas", () => {
     expect((await POST(request(), ctx)).status).toBe(422);
     expect(mocks.createDraft).not.toHaveBeenCalled();
   });
+  it.each([
+    ['USD', 'MXN', 'Importes en USD, pagaderos en pesos mexicanos al tipo de cambio del día del depósito.'],
+    ['USD', 'USD', 'Importes en USD, pagaderos en dólares estadounidenses.'],
+    ['MXN', 'MXN', 'Importes en MXN, pagaderos en pesos mexicanos.'],
+  ])('uses a fixed note for invoice %s paid in %s and records the choice', async (currency, paymentNoteCurrency, note) => {
+    const proposal = { ...proposalFixture, formal: { currency } };
+    mocks.getProposal.mockResolvedValue(proposal);
+    expect((await POST(request({ itemsFingerprint: invoiceBasisFingerprint(proposal), paymentNoteCurrency,
+      exchangeRate: currency === 'USD' ? '19.7268' : undefined, notes: 'Referencia existente' }), ctx)).status).toBe(201);
+    expect(mocks.createDraft).toHaveBeenCalledWith(expect.objectContaining({ currency, notes: `${note}\n\nReferencia existente` }));
+    expect(mocks.saveDraft.mock.calls[0][4].input).toMatchObject({ paymentNoteCurrency, notes: 'Referencia existente' });
+  });
+  it('omits the optional note by default and preserves existing text', async () => {
+    expect((await POST(request({ notes: 'Condición comercial anterior' }), ctx)).status).toBe(201);
+    expect(mocks.createDraft).toHaveBeenCalledWith(expect.objectContaining({ notes: 'Condición comercial anterior' }));
+  });
+  it('rejects a USD payment note for a MXN invoice before creating a draft', async () => {
+    expect((await POST(request({ paymentNoteCurrency: 'USD' }), ctx)).status).toBe(422);
+    expect(mocks.createDraft).not.toHaveBeenCalled();
+  });
   it("rejects nonexistent codes and changed catalog versions before generating a draft", async () => {
     mocks.validate.mockResolvedValue({ valid: false });
     expect((await POST(request(), ctx)).status).toBe(422);

@@ -11,6 +11,7 @@ export const createProposalInvoiceSchema = z.object({
   customerUseCfdi: z.string().trim().regex(/^[GIDS]\d{2}$/, "Revisa el formato del uso CFDI"),
   customerZip: z.string().trim().regex(/^\d{5}$/, "El código postal debe tener cinco dígitos"),
   notes: z.string().trim().max(500).optional().nullable(),
+  paymentNoteCurrency: z.enum(["USD", "MXN"]).optional().nullable(),
   exchangeRate: invoiceExchangeRateSchema.optional(),
   exchangeRateDate: z.iso.date().optional(),
   exchangeRateReference: z.object({ provider: z.literal("DOF"), publicationDate: z.iso.date(), invoiceDate: z.iso.date(),
