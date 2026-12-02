@@ -9,9 +9,9 @@ import { INVOICE_BASE64 } from "@/tests/fixtures/synthetic-invoice";
 import { REP_BASE64, RECEIPT_UUID } from "@/tests/fixtures/synthetic-rep";
 let qaIndex = 0;
 
-async function read(cfdi = parseCfdiXml(INVOICE_BASE64), fiscalStatus?: string) {
+async function read(cfdi = parseCfdiXml(INVOICE_BASE64), fiscalStatus?: string, options: { commercialNotes?: string; preview?: boolean } = {}) {
   const before = JSON.stringify(cfdi);
-  const buffer = await renderToBuffer(CfdiDocument({ cfdi, proposalNumber: "SYNTHETIC", qrDataUrl: await buildCfdiQrDataUrl(cfdi), fiscalStatus }));
+  const buffer = await renderToBuffer(CfdiDocument({ cfdi, proposalNumber: "SYNTHETIC", qrDataUrl: await buildCfdiQrDataUrl(cfdi), fiscalStatus, ...options }));
   expect(JSON.stringify(cfdi)).toBe(before);
   if (process.env['CFDI_QA_DIR']) {
     const { mkdir, writeFile } = await import('node:fs/promises');
@@ -65,4 +65,24 @@ it("conserva la hora fiscal sin offset y convierte sólo fechas con zona explíc
   expect(formatCfdiDate("2026-11-10T20:52:00")).toBe("10/11/2026 20:52:00");
   expect(formatCfdiDate("2026-11-11T02:52:00Z")).toContain("10/11/2026");
   expect(formatCfdiDate("2026-11-11T02:52:00Z")).toContain("20:52:00");
+});
+
+it("prints optional commercial notes while preserving totals and fiscal identity", async () => {
+  const cfdi = parseCfdiXml(INVOICE_BASE64);
+  const note = "Importes en USD, pagaderos en pesos mexicanos al tipo de cambio del día del depósito.";
+  const result = await read(cfdi, undefined, { commercialNotes: note });
+  expect(result.compact).toContain(note.replace(/\s+/g, ""));
+  expect(result.text).toContain("CONDICIONES DE PAGO Y OBSERVACIONES");
+  expect(result.compact).toContain(cfdi.timbre.uuid);
+  expect(result.compact).toContain("$116.00");
+  const without = await read();
+  expect(without.text).not.toContain("CONDICIONES DE PAGO Y OBSERVACIONES");
+});
+it("marks a preview as non-fiscal and omits stamps, certificates and verification QR", async () => {
+  const cfdi = parseCfdiXml(INVOICE_BASE64);
+  const result = await read(cfdi, undefined, { commercialNotes: "Nota de ejemplo", preview: true });
+  expect(result.text).toContain("SIN VALIDEZ FISCAL");
+  expect(result.text).toContain("Nota de ejemplo");
+  expect(result.text).not.toContain(cfdi.timbre.uuid);
+  expect(result.text).not.toContain("Certificado SAT:");
 });

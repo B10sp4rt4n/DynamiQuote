@@ -9,6 +9,7 @@ import { mexicoDate } from "@/lib/domain/exchange-rate";
 const TYPE = "invoice_preparation_saved";
 export type InvoicePreparation = {
   actorUserId: string; input: CreateProposalInvoiceInput;
+  documentNotes?: string;
   emitter: { rfc: string; name: string; regimen: string; zip: string };
   missingFields: string[];
 };

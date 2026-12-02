@@ -198,6 +198,7 @@ export async function POST(request: Request, context: RouteContext) {
         return NextResponse.json({ error: "La clasificación no corresponde a esta revisión. Revisa y confirma otra vez" }, { status: 409 });
       }
     }
+    const documentNotes = [paymentNote, input.notes].filter(Boolean).join("\n\n") || `Propuesta ${proposal.proposalId}`;
     const draft = await createBillingDraft({
       currency,
       ...(currency === "USD" ? { exchangeRate: input.exchangeRate } : {}),
@@ -217,14 +218,14 @@ export async function POST(request: Request, context: RouteContext) {
         taxRate: 0.16,
         unitPrice: item.priceUnit,
       })),
-      notes: [paymentNote, input.notes].filter(Boolean).join("\n\n") || `Propuesta ${proposal.proposalId}`,
+      notes: documentNotes,
       paymentForm: input.paymentForm,
       paymentMethod: input.paymentMethod,
       placeOfIssue,
     });
 
     const saved = await saveProposalInvoiceDraftByTenant(tenant.id, proposalId, draft.id, invoice.draftId, {
-      actorUserId: tenant.userId!, input, emitter: { rfc: emitterRfc, name: emitterName, regimen: emitterRegimen, zip: placeOfIssue },
+      actorUserId: tenant.userId!, input, documentNotes, emitter: { rfc: emitterRfc, name: emitterName, regimen: emitterRegimen, zip: placeOfIssue },
       missingFields: draft.missingFields ?? [],
     });
     if (!saved) {
