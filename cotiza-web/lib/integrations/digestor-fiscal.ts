@@ -149,6 +149,7 @@ export type DigestorFiscalDraftItem = {
 
 export type CreateBillingDraftInput = {
   currency: string;
+  exchangeRate?: string;
   customerName: string;
   customerRegimen: string;
   customerRfc: string;
@@ -203,6 +204,7 @@ export async function createBillingDraft(input: CreateBillingDraftInput): Promis
   const raw = await request<RawDraft>("/v1/billing/drafts", {
     body: JSON.stringify({
       currency: input.currency,
+      ...(input.exchangeRate ? { exchange_rate: input.exchangeRate } : {}),
       customer_name: input.customerName,
       customer_regimen: input.customerRegimen,
       customer_rfc: input.customerRfc,
@@ -613,6 +615,7 @@ export async function validateReceptorFiscalData(
 }
 
 export type BillingPayment = {
+  received_amount?: string; payment_currency?: string; exchange_rate?: string; equivalence_dr?: string;
   id: string; sequence: number; reference: string; amount: string; paid_at: string; payment_form: string;
   balance_before: string; balance_after: string;
   receipt_status: "not_sent" | "processing" | "unknown" | "rejected" | "stamped";
@@ -634,6 +637,7 @@ export function getBillingPayments(draftId: string): Promise<BillingPayments> {
 }
 export function registerBillingPayment(draftId: string, input: {
   idempotency_key: string; reference: string; amount: string; paid_at: string; payment_form: string;
+  exchange_rate?: string;
 }): Promise<BillingPayment> {
   return request(paymentPath(draftId), { method: "POST", body: JSON.stringify(input) });
 }

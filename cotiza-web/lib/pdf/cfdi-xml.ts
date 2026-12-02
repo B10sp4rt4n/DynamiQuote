@@ -44,6 +44,7 @@ export type ParsedCfdi = {
   lugarExpedicion: string;
   metodoPago: string | null;
   moneda: string;
+  tipoCambio?: string;
   noCertificado: string;
   sello: string;
   serie: string | null;
@@ -138,6 +139,7 @@ export function parseCfdiXml(xmlBase64: string): ParsedCfdi {
     lugarExpedicion: String(comprobante.LugarExpedicion ?? ""),
     metodoPago: comprobante.MetodoPago ? String(comprobante.MetodoPago) : null,
     moneda: String(comprobante.Moneda ?? "MXN"),
+    ...(comprobante.TipoCambio ? { tipoCambio: String(comprobante.TipoCambio) } : {}),
     noCertificado: String(comprobante.NoCertificado ?? ""),
     receptor: {
       domicilioFiscalReceptor: receptor.DomicilioFiscalReceptor ? String(receptor.DomicilioFiscalReceptor) : null,
