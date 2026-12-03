@@ -55,7 +55,7 @@ it.each([false, true])("opens the returned proposal immediately after PDF import
   const writes = m.fetch.mock.calls.filter(([, init]) => init?.method === "POST");
   expect(writes).toHaveLength(1);
   expect(JSON.parse(writes[0][1].body)).toMatchObject({ quoteId: m.imported.quote.quoteId });
-  expect(m.navigate).toHaveBeenCalledExactlyOnceWith("/propuestas?proposalId=synthetic-proposal");
+  expect(m.navigate).toHaveBeenCalledExactlyOnceWith("/propuestas/synthetic-proposal/editar");
   expect(m.push).not.toHaveBeenCalled(); expect(m.refresh).not.toHaveBeenCalled();
   expect(button("Generando...").disabled).toBe(true);
   await click("Generando...");
@@ -109,7 +109,7 @@ it.each([true, false])("saves cost edits before creating a proposal even when re
   expect(writes[0][1].method).toBe("PUT");
   expect(JSON.parse(writes[0][1].body).lines[0]).toMatchObject({ costUnit: 70, priceUnit: 100, marginPct: 30 });
   expect(writes).toHaveLength(succeeds ? 2 : 1);
-  if (succeeds) expect(m.navigate).toHaveBeenCalledExactlyOnceWith("/propuestas?proposalId=synthetic-proposal");
+  if (succeeds) expect(m.navigate).toHaveBeenCalledExactlyOnceWith("/propuestas/synthetic-proposal/editar");
   else {
     expect(m.navigate).not.toHaveBeenCalled();
     expect(container.textContent).toContain("No se guardaron los cambios");
@@ -141,5 +141,5 @@ it("keeps a changed margin after a PDF import with free support and generates fr
   expect(m.imported.quote.currency).toBe("USD");
   expect(m.imported.lines[0].marginPct).toBe(35);
   expect(m.imported.lines[1].priceUnit).toBe(0);
-  expect(m.navigate).toHaveBeenCalledExactlyOnceWith("/propuestas?proposalId=synthetic-proposal");
+  expect(m.navigate).toHaveBeenCalledExactlyOnceWith("/propuestas/synthetic-proposal/editar");
 });

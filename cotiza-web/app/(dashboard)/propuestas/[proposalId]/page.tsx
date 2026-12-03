@@ -1,5 +1,6 @@
 import { DocumentCommercialFlow } from "@/components/commercial/document-commercial-flow";
 import Link from "next/link";
+import { proposalListReturnTo, proposalWorkspaceHref } from "@/lib/domain/proposal-navigation";
 
 import { ProposalAuditPanel } from "@/components/propuestas/proposal-audit-panel";
 import { ProposalDetailView } from "@/components/propuestas/proposal-detail-view";
@@ -18,6 +19,7 @@ export const dynamic = "force-dynamic";
 
 type ProposalDetailPageProps = {
   params: Promise<{ proposalId: string }>;
+  searchParams?: Promise<{ returnTo?: string }>;
 };
 
 function looksLikeOpaqueUserId(value: string | null | undefined): boolean {
@@ -28,13 +30,13 @@ function looksLikeOpaqueUserId(value: string | null | undefined): boolean {
   return /^(ser|user|sess|org)_[A-Za-z0-9]+$/.test(value.trim());
 }
 
-export default async function ProposalDetailPage({ params }: ProposalDetailPageProps) {
+export default async function ProposalDetailPage({ params, searchParams }: ProposalDetailPageProps) {
   const tenant = await getCurrentTenantContext();
 
   if (!tenant) {
     return (
       <section className="rounded-xl border border-dashed border-zinc-300 bg-white p-6 text-zinc-600">
-        No hay tenants disponibles en Neon para cargar la propuesta.
+        Selecciona una empresa para consultar una propuesta.
       </section>
     );
   }
@@ -90,11 +92,14 @@ export default async function ProposalDetailPage({ params }: ProposalDetailPageP
       }
     : proposal;
 
+  const returnTo = proposalListReturnTo((await searchParams)?.returnTo);
+  const editorHref = proposalWorkspaceHref(proposalId, returnTo, true);
+
   return (
     <div className="space-y-4">
-      <DocumentCommercialFlow key={`${tenant.id}:${tenant.userId}:${proposalId}`} kind="proposal" id={proposalId}/>
+      <DocumentCommercialFlow key={`${tenant.id}:${tenant.userId}:${proposalId}`} kind="proposal" id={proposalId} compact/>
       <div className="flex items-center justify-between">
-        <Link className="text-sm font-medium text-zinc-600 hover:text-zinc-900" href="/propuestas">
+        <Link className="text-sm font-medium text-zinc-600 hover:text-zinc-900" href={returnTo}>
           ← Volver a Propuestas
         </Link>
         <div className="flex gap-2">
@@ -106,7 +111,7 @@ export default async function ProposalDetailPage({ params }: ProposalDetailPageP
           </a>
           <Link
             className="rounded-lg bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white transition hover:bg-zinc-700"
-            href={`/propuestas?proposalId=${proposalId}`}
+            href={editorHref}
           >
             Editar
           </Link>
@@ -114,6 +119,8 @@ export default async function ProposalDetailPage({ params }: ProposalDetailPageP
       </div>
 
       <ProposalDetailView
+        editorHref={editorHref}
+        history={<ProposalAuditPanel items={auditTimeline} />}
         canOverrideCloseDate={tenant.isSuperAdmin || tenant.userRole === "owner" || tenant.userRole === "admin"}
         derivationInfo={derivationInfo}
         digestorFiscalEnabled={isDigestorFiscalEnabledForTenant(tenant.id)}
@@ -124,7 +131,6 @@ export default async function ProposalDetailPage({ params }: ProposalDetailPageP
         tenantWebsite={tenantProfile?.website ?? null}
       />
 
-      <ProposalAuditPanel items={auditTimeline} />
     </div>
   );
 }

@@ -33,3 +33,11 @@ it("maps the selected proposal without applying list status, outcome or paginati
   expect(query.where).not.toHaveProperty("AND");
   expect(query.where).not.toHaveProperty("status");
 });
+
+it("provides the list amount before taxes and the commercial result without changing its authorization", async () => {
+  m.policy.mockResolvedValue(null);
+  m.findMany.mockResolvedValue([{ proposal_id: "older", created_at: new Date("2026-10-01T00:00:00Z"), formal_proposals: [], origin: "old-quote", status: "approved", outcome: "lost",
+    proposal_items: [{ quantity: 3, price_unit: 12.34, cost_unit: 8 }, { quantity: 2, price_unit: 0.01, cost_unit: 0 }].map(item => Object.fromEntries(Object.entries(item).map(([key, value]) => [key, { toNumber: () => value }]))) }]);
+  expect(await getProposalSummaryByTenant("tenant-a", "older", "seller-a", false)).toMatchObject({ totalPrice: 37.04, outcome: "lost", status: "approved" });
+  expect(m.findMany.mock.calls[0][0].include.proposal_items.where).toEqual({ status: { not: "deleted" } });
+});

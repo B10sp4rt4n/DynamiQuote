@@ -6,9 +6,10 @@ type Props = {
   summaries?: [string, string, string]; hideContext?: boolean;
   completed?: [boolean, boolean, boolean];
   billing?: { href: string; label: string };
+  compact?: boolean;
 };
 
-export function CommercialFlow({ current, next, attention, context, summaries, hideContext = false, completed, billing }: Props) {
+export function CommercialFlow({ current, next, attention, context, summaries, hideContext = false, completed, billing, compact = false }: Props) {
   const closed = context?.stage && context.stage !== "open";
   const steps = [
     { name: "Oportunidad", description: "Datos y resultado del negocio", href: "/pipeline" },
@@ -21,6 +22,10 @@ export function CommercialFlow({ current, next, attention, context, summaries, h
     steps[2].href = context.proposalId ? `/propuestas/${encodeURIComponent(context.proposalId)}` : `/oportunidades/${encodeURIComponent(context.opportunityId)}#propuestas`;
   }
   if (billing) steps.push({ name: "Facturación", description: billing.label, href: billing.href });
+  if (compact) return <nav aria-label="Secciones del negocio" className="rounded-lg border border-zinc-200 bg-white px-4 py-3 text-sm text-zinc-800">
+    {context && !hideContext ? <p className="mb-2 break-words font-medium">{context.opportunityNumber} · {context.title}</p> : null}
+    <ol className="flex flex-wrap gap-x-5 gap-y-2">{steps.map((step, i) => <li key={step.name}><Link className="inline-flex min-h-9 items-center font-semibold text-blue-800 underline underline-offset-4" href={step.href} aria-current={i + 1 === current ? "step" : undefined}>{step.name}</Link></li>)}</ol>
+  </nav>;
   return <section aria-label="Secciones del negocio" className="rounded-xl border border-zinc-200 bg-white p-4 text-zinc-900">
     <h2 className="text-sm font-semibold">Secciones del negocio</h2>
     {context && !hideContext ? <p className="mt-1 break-words text-sm text-zinc-600">{context.opportunityNumber ?? ""} · {context.title ?? ""}</p> : null}

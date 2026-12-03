@@ -19,7 +19,7 @@ vi.mock("@/lib/db/proposals", () => ({
 vi.mock("@/lib/db/proposal-audit", () => ({ getProposalAuditTimelineByTenant: mocks.timeline }));
 vi.mock("@/lib/db/tenants", () => ({ getTenantProfileByTenant: mocks.profile }));
 vi.mock("@/lib/integrations/digestor-fiscal", () => ({ isDigestorFiscalEnabledForTenant: () => false }));
-vi.mock("@/components/propuestas/proposal-detail-view", () => ({ ProposalDetailView: () => null }));
+vi.mock("@/components/propuestas/proposal-detail-view", () => ({ ProposalDetailView: ({ history }: { history?: ReactNode }) => <>{history}</> }));
 
 import ProposalDetailPage from "./page";
 const page = () => ProposalDetailPage({ params: Promise.resolve({ proposalId: "p1" }) });
