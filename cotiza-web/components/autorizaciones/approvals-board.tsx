@@ -31,7 +31,12 @@ function ApprovalCard({ item, notice }: { item: ApprovalCaseSummary; notice?: Ap
         <p className="text-xs font-semibold uppercase tracking-wide text-zinc-600">Cliente</p>
         <h3 className="mt-1 text-lg font-bold leading-snug text-zinc-950">{item.customer || "Cliente por confirmar"}</h3>
         <p className="mt-2 text-base font-semibold text-zinc-800">{item.projectName}</p>
-        <p className="mt-2 flex flex-wrap gap-2 text-sm text-zinc-700"><span className="rounded-md bg-zinc-100 px-2 py-1 font-semibold">{item.proposalNumber || "Folio por confirmar"}</span>{item.opportunityNumber ? <span className="py-1">{item.opportunityNumber}</span> : null}</p>
+        <p className="mt-2 flex flex-wrap items-center gap-2 text-sm text-zinc-700">
+          <Link href={`/propuestas/${encodeURIComponent(item.proposalId)}`} title="Abrir propuesta completa" aria-label={`Abrir propuesta completa ${item.proposalNumber || item.projectName}`} className="inline-flex min-h-11 items-center rounded-md border border-blue-200 bg-blue-50 px-2 py-1 font-semibold text-blue-900 underline underline-offset-2 hover:bg-blue-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700">
+            {item.proposalNumber || "Folio por confirmar"}
+          </Link>
+          {item.opportunityNumber ? <span className="py-1">{item.opportunityNumber}</span> : null}
+        </p>
       </div>
       <dl className="grid gap-3 border-y border-zinc-200 py-3 text-sm sm:grid-cols-2">
         <div><dt className="text-zinc-600">Importe antes de IVA</dt><dd className="mt-1 font-semibold text-zinc-950">{item.amount !== null && item.currency ? `${item.amount.toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${item.currency}` : "Por confirmar"}</dd></div>
