@@ -29,8 +29,10 @@ async function show(outcome: ProposalWorkflowDetail["outcome"], enabled = true) 
   await act(async () => root.render(<ProposalDetailView proposal={proposal(outcome)}
     derivationInfo={{ basedOn: null, supersededBy: null }} digestorFiscalEnabled={enabled}
     tenantName="Synthetic tenant" tenantAddress={null} tenantRfc={null} tenantWebsite={null} />));
+  if (enabled) await act(async () => [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(button => button.textContent === "Facturación")!.click());
 }
 beforeEach(() => {
+  window.history.replaceState(null, "", "/propuestas/p1");
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   fetcher = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ invoice: history,
     ppdEnabled: true, cancellationEnabled: true, correctionsEnabled: true, fiscalBasis: basis }) });

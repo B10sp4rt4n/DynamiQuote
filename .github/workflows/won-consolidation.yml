@@ -7,6 +7,7 @@ on:
     paths:
       - 'cotiza-web/**'
       - 'scripts/check_win_consolidation_ui.mjs'
+      - 'scripts/check_proposal_workspace_ui.mjs'
       - '.github/workflows/won-consolidation.yml'
 permissions:
   contents: read
@@ -71,10 +72,17 @@ jobs:
           ESBUILD_MODULE="$RUNNER_TEMP/win-ui/node_modules/esbuild" \
           PLAYWRIGHT_MODULE="$RUNNER_TEMP/win-ui/node_modules/playwright/index.mjs" \
           node scripts/check_win_consolidation_ui.mjs
+      - name: Independent proposal list, dossier and editor on desktop and mobile
+        run: |
+          ESBUILD_MODULE="$RUNNER_TEMP/win-ui/node_modules/esbuild" \
+          PLAYWRIGHT_MODULE="$RUNNER_TEMP/win-ui/node_modules/playwright/index.mjs" \
+          node scripts/check_proposal_workspace_ui.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: win-consolidation-synthetic
-          path: artifacts/win-consolidation
+          path: |
+            artifacts/win-consolidation
+            artifacts/proposal-workspace
           retention-days: 3
           if-no-files-found: warn

@@ -1120,7 +1120,7 @@ export function QuoteLineEditor({
       setMessage(`Propuesta ${proposalLabel} creada correctamente. Redirigiendo a Propuestas...`);
       // Open a fresh document after the write. Refreshing the quote workspace
       // alongside a client transition can leave the user on the previous page.
-      window.location.assign(`/propuestas?proposalId=${encodeURIComponent(data.proposal.proposalId)}`);
+      window.location.assign(`/propuestas/${encodeURIComponent(data.proposal.proposalId)}/editar`);
       openingProposal = true;
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Error interno al generar la propuesta");

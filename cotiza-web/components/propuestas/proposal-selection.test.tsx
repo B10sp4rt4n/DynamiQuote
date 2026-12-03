@@ -3,8 +3,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { ProposalListCounts, ProposalSummary } from "@/lib/db/proposals";
-import { ProposalShell } from "./proposal-shell";
+import type { ProposalSummary } from "@/lib/db/proposals";
+import { ProposalEditor } from "./proposal-shell";
 
 const m = vi.hoisted(() => ({ query: "proposalId=older", fetch: vi.fn(), replace: vi.fn(), refresh: vi.fn() }));
 vi.mock("next/navigation", () => ({
@@ -37,10 +37,8 @@ function deferred<T>() {
 let container: HTMLDivElement;
 let root: Root;
 let saved: Map<string, ProposalSummary>;
-let offPage: boolean;
-const element = () => <ProposalShell canForceIssuance={false} counts={{} as ProposalListCounts} hasMore
-  initialBlockedMarginFilter={false} initialOutcomeFilter="all" initialStatusFilter="all" tenantName="Prueba"
-  proposals={offPage ? [saved.get("newest")!] : [...saved.values()]} requestedProposal={saved.get("older")!} />;
+const element = () => <ProposalEditor canForceIssuance={false} tenantName="Prueba"
+  proposal={saved.get(new URLSearchParams(m.query).get("proposalId") || "older")!} />;
 const render = () => act(async () => { root.render(element()); });
 const subject = () => container.querySelector<HTMLInputElement>("#proposal-subject")!;
 const saveButton = () => [...container.querySelectorAll("button")].find(b => b.textContent === "Guardar cambios")!;
@@ -56,7 +54,7 @@ async function editAndSave(value: string) {
 }
 
 beforeEach(() => {
-  vi.clearAllMocks(); m.query = "proposalId=older"; offPage = false;
+  vi.clearAllMocks(); m.query = "proposalId=older";
   saved = new Map(["newest", "older"].map(id => [id, summary(id)]));
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("fetch", m.fetch);
@@ -82,7 +80,6 @@ afterEach(async () => {
 });
 
 it("renders and loads the selected older proposal outside the first page", async () => {
-  offPage = true;
   const html = renderToString(element());
   expect(html).toContain('value="Asunto older"');
   expect(html).toContain('PROP-older</h2>');
@@ -109,24 +106,11 @@ it("responds to another Edit link in the same mounted editor and saves that iden
   expect(subject().value).toBe("Asunto older");
 });
 
-it("selects a clicked row through the URL and retains the list filters", async () => {
-  m.query = "proposalId=older&status=draft";
+it("has no list or automatic proposal selection in the independent editor", async () => {
   await render();
-  const row = [...container.querySelectorAll("tbody tr")].find(tr => tr.textContent?.includes("PROP-newest"))!;
-  await act(async () => (row as HTMLElement).click());
-  expect(m.replace).toHaveBeenLastCalledWith("/propuestas?proposalId=newest&status=draft", { scroll: false });
-  await navigate("proposalId=newest&status=draft");
-  expect(activeNumber()).toBe("PROP-newest");
-});
-
-it("keeps the selected identity when a list filter removes its row", async () => {
-  await render();
-  await navigate("proposalId=older&status=approved");
-  expect(activeNumber()).toBe("PROP-older");
-  expect(subject().value).toBe("Asunto older");
-  expect(container.querySelectorAll("tbody tr")[0].textContent).toContain("PROP-newest");
-  await editAndSave("Asunto después del filtro");
-  expect(writes()[0][0]).toBe("/api/proposals/older");
+  expect(container.querySelectorAll("tbody tr")).not.toEqual(expect.arrayContaining([expect.objectContaining({ textContent: expect.stringContaining("PROP-newest") })]));
+  expect(container.textContent).not.toContain("Todas las propuestas");
+  expect(container.querySelector('a[href^="/propuestas/older?"]')).not.toBeNull();
 });
 
 it.each(["success", "error"])("ignores a late %s from the previously selected proposal", async result => {
@@ -188,11 +172,17 @@ it("ignores a save response after navigating to a different proposal", async () 
   expect(container.textContent).not.toContain("Cambios guardados correctamente");
 });
 
-it("does not display a different proposal for an unknown URL identity", async () => {
-  m.query = "proposalId=missing";
+
+it("warns before leaving a proposal with unsaved changes and can cancel navigation", async () => {
   await render();
-  expect(subject()).toBeNull();
-  expect(container.querySelector("article")!.textContent).toContain("La propuesta seleccionada no está disponible");
-  expect(m.fetch.mock.calls.filter(([url]) => url.startsWith("/api/proposals/"))).toHaveLength(0);
-  expect(m.replace).not.toHaveBeenCalled();
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  try {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(subject(), "Cambio pendiente");
+      subject().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const event = new MouseEvent("click", { bubbles: true, cancelable: true });
+    container.querySelector('a[href^="/propuestas/older?"]')!.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true); expect(confirm).toHaveBeenCalledOnce(); expect(writes()).toHaveLength(0);
+  } finally { confirm.mockRestore(); }
 });
