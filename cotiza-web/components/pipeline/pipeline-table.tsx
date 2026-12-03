@@ -49,6 +49,9 @@ function formatDate(iso: string | null, timeZone = "UTC"): string {
 export function PipelineTable({
   canChooseOptions = false,
   viewerUserId = null,
+  clients,
+  clientFilter,
+  onClientFilterChange,
   closeFilter,
   onCloseFilterChange,
   onSearchChange,
@@ -59,6 +62,9 @@ export function PipelineTable({
 }: {
   canChooseOptions?: boolean;
   viewerUserId?: string | null;
+  clients: Array<{ clientId: string; label: string }>;
+  clientFilter: string | null;
+  onClientFilterChange: (next: string | null) => void;
   closeFilter: PipelineCloseFilter;
   onCloseFilterChange: (next: PipelineCloseFilter) => void;
   onSearchChange: (next: string) => void;
@@ -90,6 +96,19 @@ export function PipelineTable({
     <div className="rounded-xl border border-zinc-200 bg-white" id={PIPELINE_TABLE_ANCHOR_ID}>
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-100 px-4 py-3">
         <div className="flex flex-wrap items-center gap-3">
+          <label className="flex min-w-0 max-w-full items-center gap-2 text-sm text-zinc-700">
+            Cliente:
+            <select
+              aria-label="Filtrar por cliente"
+              className="min-h-11 min-w-0 max-w-[15rem] rounded-md border border-zinc-300 bg-white px-2 py-1 text-sm text-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
+              onChange={(event) => onClientFilterChange(event.target.value === "__without_client__" ? null : event.target.value)}
+              value={clientFilter ?? "__without_client__"}
+            >
+              <option value="">Todos los clientes</option>
+              {clients.map((client) => <option key={client.clientId} value={client.clientId}>{client.label}</option>)}
+              <option value="__without_client__">Sin cliente asociado</option>
+            </select>
+          </label>
           <label className="flex items-center gap-2 text-sm text-zinc-600">
             Estado:
             <select
