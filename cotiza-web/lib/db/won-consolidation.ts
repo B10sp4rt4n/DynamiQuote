@@ -138,6 +138,7 @@ function project(tenantId: string, proposalId: string, policy: WinPolicyVersion,
   }));
   return { tenantId, proposalId, policy, case: current, state, requirements,
     canRecordAcceptance: owns && doc.proposal.status === "approved" && !doc.proposal.outcome && ["not_accepted", "cancelled", "stale", "evidence_pending"].includes(state),
+    canAttachPurchaseOrder: owns && !stale && (!doc.proposal.outcome || doc.proposal.outcome === "won") && current !== null && !current.cancelledAt && ["pending", "blocked", "evidence_pending", "consolidated"].includes(state),
     canCancel: owns && current !== null && !current.cancelledAt && !current.consolidatedAt,
     canConsolidate: owns && state === "pending" && requirements.every(r => isSatisfied(r.decision)),
   };
@@ -239,7 +240,7 @@ export async function getApprovalNotices(tenantId: string, inputActor: WinActor)
     return notices;
   }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
 }
-export async function actOnWin(tenantId: string, proposalId: string, inputActor: WinActor, input: WinAction, file?: CustomerEvidenceUpload): Promise<WinView> {
+export async function actOnWin(tenantId: string, proposalId: string, inputActor: WinActor, input: WinAction, file?: CustomerEvidenceUpload, purchaseOrderFile?: CustomerEvidenceUpload): Promise<WinView> {
   return prisma.$transaction(async tx => {
     // Same lock order as the legacy outcome writer. No external side effects in this transaction.
     await lockWinPolicy(tx, tenantId);
@@ -253,6 +254,10 @@ export async function actOnWin(tenantId: string, proposalId: string, inputActor:
     if (input.expectedRevision !== (current?.revision ?? 0)) throw new WinError("El circuito cambió. Recarga antes de continuar");
     const now = new Date();
     if (file && (input.action !== "accept" || !input.confirmation || input.confirmation.channel === "verbal")) throw new WinError("Selecciona el medio escrito al que corresponde el archivo", 422);
+    if (purchaseOrderFile && !["accept", "attach-purchase-order"].includes(input.action)) throw new WinError("La PO solo puede adjuntarse a la evidencia del cliente", 422);
+    if (purchaseOrderFile && !["application/pdf", "image/png", "image/jpeg"].includes(purchaseOrderFile.mimeType)) throw new WinError("Adjunta la orden de compra en PDF, PNG o JPG de hasta 3 MB", 422);
+    if ((input.action === "attach-purchase-order" || (input.action === "accept" && input.purchaseOrder)) && !purchaseOrderFile) throw new WinError("Adjunta el archivo de la orden de compra", 422);
+    if (purchaseOrderFile && input.action === "accept" && !input.purchaseOrder) throw new WinError("Faltan los datos de la orden de compra", 422);
     if (input.action === "accept") {
       if (!view.canRecordAcceptance) throw new WinError("La propuesta debe estar autorizada, sin desenlace y sin un circuito vigente");
       if (input.expectedPolicyRevision !== policy.revision) throw new WinError("La política cambió. Recarga antes de registrar la aceptación");
@@ -267,20 +272,29 @@ export async function actOnWin(tenantId: string, proposalId: string, inputActor:
       try { rules = continuing?.rules ?? applicableRules(policy, doc.amount ?? 0, doc.currency); } catch (e) { throw new WinError((e as Error).message, 422); }
       const customerEvidenceRequired = continuing ? continuing.customerEvidenceRequired === true : policy.customerEvidenceRequired === true;
       if (customerEvidenceRequired && !input.confirmation) throw new WinError("Indica el medio y quién confirmó por parte del cliente", 422);
-      if ((!input.confirmation || input.confirmation.channel !== "verbal") && input.evidence.trim().length < 3 && !file) throw new WinError("Pega la confirmación escrita o adjunta el respaldo", 422);
+      if ((!input.confirmation || input.confirmation.channel !== "verbal") && input.evidence.trim().length < 3 && !file && !(input.confirmation?.channel === "purchase_order" && purchaseOrderFile)) throw new WinError("Pega la confirmación escrita o adjunta el respaldo", 422);
       const email = file?.mimeType === "message/rfc822" && input.confirmation?.channel === "email" ? (await parseCustomerEmail(file.bytes)).email : undefined;
       if (input.confirmation?.emailSourceHash && input.confirmation.emailSourceHash !== email?.sha256) throw new WinError("El correo cambió. Adjunta de nuevo el archivo y revisa los datos leídos");
       // Parsed source fields are server-owned; manual corrections remain separately visible.
       const confirmation = input.confirmation ? { channel: input.confirmation.channel, confirmedBy: input.confirmation.confirmedBy, contact: input.confirmation.contact } : undefined;
-      const attachment = file ? await storeCustomerEvidence(tx, tenantId, proposalId, actor.userId, file) : undefined;
+      const purchaseOrder = purchaseOrderFile && input.purchaseOrder ? { ...input.purchaseOrder,
+        attachment: await storeCustomerEvidence(tx, tenantId, proposalId, actor.userId, purchaseOrderFile), recordedAt: now.toISOString(), recordedBy: actor.userId } : continuing?.purchaseOrder;
+      const attachment = file ? await storeCustomerEvidence(tx, tenantId, proposalId, actor.userId, file) : input.confirmation?.channel === "purchase_order" ? purchaseOrder?.attachment : undefined;
       current = { revision: (current?.revision ?? 0) + 1, policyRevision: continuing?.policyRevision ?? policy.revision, rules, fingerprint: doc.fingerprint,
         acceptedOn: input.acceptedOn, acceptedAt: now.toISOString(), acceptedBy: actor.userId, acceptanceEvidence: input.evidence,
         ...(confirmation ? { customerConfirmation: { ...confirmation, ...(attachment ? { attachment } : {}), ...(email ? { email } : {}) } } : {}),
+        ...(purchaseOrder ? { purchaseOrder } : {}),
         customerEvidenceRequired, decisions: {}, consolidatedAt: null, cancelledAt: null,
         procurementDraftsEnabled: continuing ? continuing.procurementDraftsEnabled : policy.procurementDraftsEnabled === true };
     } else {
       if (!current) throw new WinError("Registra primero la aceptación");
-      if (input.action === "cancel") {
+      if (input.action === "attach-purchase-order") {
+        if (!view.canAttachPurchaseOrder) throw new WinError("No puedes adjuntar una PO a esta aceptación", 403);
+        const attachment = await storeCustomerEvidence(tx, tenantId, proposalId, actor.userId, purchaseOrderFile!);
+        // Supplemental evidence advances concurrency without changing the closure used by Compras.
+        current = { ...current, ...(current.consolidatedAt ? { consolidatedRevision: current.consolidatedRevision ?? current.revision } : {}),
+          revision: current.revision + 1, purchaseOrder: { ...input.purchaseOrder, attachment, recordedAt: now.toISOString(), recordedBy: actor.userId } };
+      } else if (input.action === "cancel") {
         if (!view.canCancel) throw new WinError("No puedes retirar este circuito", 403);
         current = { ...current, cancelledAt: now.toISOString(), revision: current.revision + 1 };
       } else {
@@ -311,11 +325,11 @@ export async function actOnWin(tenantId: string, proposalId: string, inputActor:
       await tx.proposals.update({ where: { proposal_id: proposalId }, data: { outcome: "won", outcome_at: outcomeAt } });
       await audit(tx, tenantId, proposalId, actor.userId, "outcome_changed", { fromOutcome: doc.proposal.outcome, toOutcome: "won", outcomeAt: outcomeAt.toISOString(),
         acceptedOn: current.acceptedOn, consolidatedAt, policyRevision: current.policyRevision, datePrecision: "day", recordedAt: consolidatedAt });
-      current = { ...current, consolidatedAt };
+      current = { ...current, consolidatedAt, consolidatedRevision: current.revision };
       doc.proposal.outcome = "won";
     }
     await saveCase(tx, tenantId, proposalId, current, actor.userId, input.action);
-    if (current.consolidatedAt && !current.cancelledAt && current.procurementDraftsEnabled && policy.procurementDraftsEnabled) {
+    if (input.action !== "attach-purchase-order" && current.consolidatedAt && !current.cancelledAt && current.procurementDraftsEnabled && policy.procurementDraftsEnabled) {
       await prepareProcurementInTransaction(tx,await procurementBasis(tx,tenantId,current,doc),actor.userId);
     }
     view = project(tenantId, proposalId, policy, current, doc, actor);
@@ -341,7 +355,7 @@ async function procurementBasis(tx: Tx, tenantId: string, current: WinCase, doc:
       proposalNumber:number?.proposal_number,formalDocId:formal?.proposal_doc_id,quoteId:formal?.quote_id??null,
       opportunityId:doc.proposal.opportunity_id,customer:formal?.recipient_company,subject:formal?.subject??"",
       currency:doc.currency,terms:formal?.terms_and_conditions??"",fingerprint:doc.fingerprint,
-      winRevision:current.revision,policyRevision:current.policyRevision,acceptedAt:current.acceptedAt,consolidatedAt:current.consolidatedAt,
+      winRevision:current.consolidatedRevision??current.revision,policyRevision:current.policyRevision,acceptedAt:current.acceptedAt,consolidatedAt:current.consolidatedAt,
       acceptedBy:current.acceptedBy,acceptanceEvidence:current.acceptanceEvidence,
       ...(current.customerConfirmation ? { customerConfirmation: current.customerConfirmation } : {}),
       approvals:current.rules.map(rule=>({ruleId:rule.id,label:rule.label,...current.decisions[rule.id]})),
@@ -367,12 +381,12 @@ async function procurementProjection(tx:Tx,tenantId:string,source:Awaited<Return
   const key=current?.consolidatedAt?procurementClosureKey({tenantId,proposalId,acceptedAt:current.acceptedAt,consolidatedAt:current.consolidatedAt}):null;
   const drafts=enabled?(await readProcurementDrafts(tx,tenantId,proposalId)).map(draft=>{
     const fresh=!procurementEligibility(current,doc.proposal.outcome,doc.proposal.status,doc.fingerprint)
-      && key===draft.closureKey && draft.basis.fingerprint===doc.fingerprint && draft.basis.winRevision===current?.revision;
+      && key===draft.closureKey && draft.basis.fingerprint===doc.fingerprint && draft.basis.winRevision===(current?.consolidatedRevision??current?.revision);
     return {...draft,current:fresh&&draft.state==="draft",state:!fresh?"review_required" as const:draft.state,
       reason:!fresh?"El cierre o su documento cambiaron; esta requisición conserva la versión anterior.":draft.reason};
   }):[];
   return {tenantId,proposalId,enabled,canPrepare:enabled&&!reason&&!drafts.some(d=>d.closureKey===key),reason,
-    winRevision:current?.revision??null,fingerprint:current?.fingerprint??null,drafts};
+    winRevision:current?.consolidatedRevision??current?.revision??null,fingerprint:current?.fingerprint??null,drafts};
 }
 export function getProcurementView(tenantId:string,proposalId:string,actor:WinActor) {
   return prisma.$transaction(async tx=>procurementProjection(tx,tenantId,await procurementAccess(tx,tenantId,proposalId,actor)),

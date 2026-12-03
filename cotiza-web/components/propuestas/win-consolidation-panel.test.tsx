@@ -98,3 +98,36 @@ it("ignores a late email preview after the medium changes", async () => {
   expect(field("¿Quién").value).toBe("Nombre capturado"); expect(field("Medio").value).toBe("whatsapp");
   expect(container.textContent).not.toContain("Datos leídos del correo adjunto");
 });
+async function attachPurchaseOrder() {
+  const input = container.querySelector<HTMLInputElement>('input[aria-label="Archivo de orden de compra (PO)"]')!;
+  Object.defineProperty(input, "files", { value: [new File(["%PDF-1.7\nSynthetic PO"], "PO-123.pdf", { type: "application/pdf" })] });
+  await act(async () => input.dispatchEvent(new Event("change", { bubbles: true })));
+}
+it("keeps the original email while submitting a separate optional customer PO", async () => {
+  await render(); m.fetch.mockResolvedValueOnce(response({ tenantId: "tenant-a", proposalId: "proposal-1", ...preview() }));
+  await attachEmail(); await attachPurchaseOrder(); await fill(field("Número de PO"), "PO-123");
+  m.fetch.mockResolvedValueOnce(response({ ...view(), state: "consolidated", canRecordAcceptance: false })); await submit();
+  const body = m.fetch.mock.calls[2][1].body as FormData;
+  expect((body.get("file") as File).name).toBe("confirmacion.eml");
+  expect((body.get("purchaseOrderFile") as File).name).toBe("PO-123.pdf");
+  expect(JSON.parse(body.get("data") as string)).toMatchObject({ confirmation: { channel: "email", emailSourceHash: "a".repeat(64) }, purchaseOrder: { number: "PO-123" } });
+});
+it("allows a PO as the written acceptance without requiring another file or pasted text", async () => {
+  await render(); await fill(field("Medio"), "purchase_order"); await fill(field("¿Quién"), "Ana Cliente");
+  await attachPurchaseOrder();
+  expect(container.querySelector<HTMLButtonElement>("form button:not([type])")!.disabled).toBe(false);
+  expect(container.querySelector<HTMLTextAreaElement>("textarea")!.required).toBe(false);
+  m.fetch.mockResolvedValueOnce(response({ ...view(), state: "consolidated", canRecordAcceptance: false })); await submit();
+  const body = m.fetch.mock.calls[1][1].body as FormData;
+  expect(body.get("file")).toBeNull(); expect((body.get("purchaseOrderFile") as File).name).toBe("PO-123.pdf");
+});
+it("offers a separate PO upload after consolidation and links the saved PO", async () => {
+  const closed = { ...view(), state: "consolidated" as const, canRecordAcceptance: false, canAttachPurchaseOrder: true,
+    case: { revision: 4, policyRevision: 3, rules: [], fingerprint: "a".repeat(64), acceptedOn: "2026-11-27", acceptedAt: "2026-11-27T18:00:00Z", acceptedBy: "seller", acceptanceEvidence: "Aceptamos por correo", decisions: {}, consolidatedAt: "2026-11-27T18:00:00Z", cancelledAt: null } };
+  m.fetch.mockResolvedValueOnce(response(closed)); await render(); await attachPurchaseOrder();
+  m.fetch.mockResolvedValueOnce(response({ ...closed, case: { ...closed.case, revision: 5, purchaseOrder: { number: "", attachment: { id: "po-file", filename: "PO-123.pdf" }, recordedAt: "2026-12-01T18:00:00Z", recordedBy: "seller" } } })); await submit();
+  const body = m.fetch.mock.calls[1][1].body as FormData;
+  expect(JSON.parse(body.get("data") as string)).toEqual({ action: "attach-purchase-order", expectedRevision: 4, purchaseOrder: { number: "" } });
+  expect(container.textContent).toContain("Aceptamos por correo"); expect(container.textContent).toContain("Ganada consolidada");
+  expect([...container.querySelectorAll("a")].find(link => link.textContent?.startsWith("Descargar PO"))?.getAttribute("href")).toBe("/api/proposals/proposal-1/consolidation/evidence/po-file");
+});

@@ -14,6 +14,24 @@ const STATES: Record<WinView["state"], string> = {
   stale: "Documento modificado · requiere nueva aceptación", consolidated: "Ganada consolidada", legacy: "Ganada · cierre previo conservado", cancelled: "Aceptación retirada",
 };
 function date(value: string) { return new Date(value).toLocaleString("es-MX", { timeZone: "America/Mexico_City" }); }
+function PurchaseOrderFields({ file, number, disabled, onFile, onNumber }: {
+  file: File | null; number: string; disabled: boolean; onFile: (file: File | null) => void; onNumber: (number: string) => void;
+}) {
+  return <fieldset disabled={disabled} className="space-y-3 rounded-lg border border-zinc-400 bg-zinc-50 p-4 text-zinc-900">
+    <legend className="px-1 font-semibold">Orden de compra del cliente (PO) · opcional</legend>
+    <p className="text-sm text-zinc-700">Adjunta la PO si el cliente la emite. Puedes conservarla junto con el correo o mensaje de aceptación y agregarla más adelante.</p>
+    <label className="block text-sm font-medium">Archivo de orden de compra (PO)
+      <input key={file ? "selected" : "empty"} type="file" accept=".pdf,.png,.jpg,.jpeg" aria-label="Archivo de orden de compra (PO)"
+        onChange={event => onFile(event.target.files?.[0] ?? null)} className="mt-1 block w-full rounded-lg border border-zinc-500 bg-white p-2 text-zinc-900 file:mr-3 file:rounded file:border-0 file:bg-blue-800 file:px-3 file:py-2 file:font-medium file:text-white" /></label>
+    <p className="text-sm text-zinc-700">PDF, PNG o JPG. Máximo 3 MB.</p>
+    {file ? <>
+      <p aria-live="polite" className="break-all text-sm font-medium">PO seleccionada: {file.name}</p>
+      <label className="block text-sm font-medium">Número de PO (opcional)
+        <input maxLength={100} value={number} onChange={event => onNumber(event.target.value)} className="mt-1 block w-full rounded-lg border border-zinc-500 bg-white p-2 text-zinc-900" /></label>
+      <button type="button" onClick={() => onFile(null)} className="min-h-11 rounded-lg border border-zinc-500 bg-white px-3 py-2 text-sm">Quitar PO seleccionada</button>
+    </> : null}
+  </fieldset>;
+}
 export function WinConsolidationPanel({ proposalId, tenantId }: { proposalId: string; tenantId?: string }) {
   const router = useRouter();
   const [view, setView] = useState<WinView | null>(null), [error, setError] = useState<string | null>(null);
@@ -21,6 +39,7 @@ export function WinConsolidationPanel({ proposalId, tenantId }: { proposalId: st
   const [acceptedOn, setAcceptedOn] = useState(mexicoCalendarDate(new Date())), [evidence, setEvidence] = useState("");
   const [confirmation, setConfirmation] = useState<CustomerConfirmationInput>({ channel: "email", confirmedBy: "", contact: "" });
   const [file, setFile] = useState<File | null>(null);
+  const [purchaseOrderFile, setPurchaseOrderFile] = useState<File | null>(null), [purchaseOrderNumber, setPurchaseOrderNumber] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
   const emailRequest = useRef<AbortController | null>(null);
   const appliedEmail = useRef<{ before: EmailFormValues; after: EmailFormValues } | null>(null);
@@ -89,8 +108,12 @@ export function WinConsolidationPanel({ proposalId, tenantId }: { proposalId: st
     if (!view || busy || uncertain) return;
     setBusy(true); setError(null);
     try {
-      const multipart = input.action === "accept" && file ? new FormData() : null;
-      if (multipart && file) { multipart.set("data", JSON.stringify(input)); multipart.set("file", file); }
+      const multipart = (input.action === "accept" && (file || purchaseOrderFile)) || (input.action === "attach-purchase-order" && purchaseOrderFile) ? new FormData() : null;
+      if (multipart) {
+        multipart.set("data", JSON.stringify(input));
+        if (input.action === "accept" && file) multipart.set("file", file);
+        if (purchaseOrderFile) multipart.set("purchaseOrderFile", purchaseOrderFile);
+      }
       const response = await fetch(`/api/proposals/${encodeURIComponent(proposalId)}/consolidation`, {
         method: "POST", headers: { ...(!multipart ? { "Content-Type": "application/json" } : {}), "X-Tenant-Context": view.tenantId }, body: multipart ?? JSON.stringify(input),
       });
@@ -102,6 +125,7 @@ export function WinConsolidationPanel({ proposalId, tenantId }: { proposalId: st
         setEmailPreview(null); appliedEmail.current = null;
         if (body.state === "evidence_pending") setConfirmation(current => ({ ...current, channel: "email" }));
       }
+      if (input.action === "accept" || input.action === "attach-purchase-order") { setPurchaseOrderFile(null); setPurchaseOrderNumber(""); }
       window.dispatchEvent(new Event("cotiza:approval-requests-changed")); router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "No se pudo confirmar el guardado"); setUncertain(true);
@@ -111,7 +135,14 @@ export function WinConsolidationPanel({ proposalId, tenantId }: { proposalId: st
     event.preventDefault();
     if (emailLoading || (file && confirmation.channel === "email" && file.name.toLowerCase().endsWith(".eml") && !emailPreview)) return;
     if (view) void submit({ action: "accept", expectedRevision: view.case?.revision ?? 0, expectedPolicyRevision: view.policy.revision, acceptedOn, evidence,
-      confirmation: { ...confirmation, ...(emailPreview ? { emailSourceHash: emailPreview.email.sha256 } : {}) } });
+      confirmation: { ...confirmation, ...(emailPreview ? { emailSourceHash: emailPreview.email.sha256 } : {}) },
+      ...(purchaseOrderFile ? { purchaseOrder: { number: purchaseOrderNumber } } : {}) });
+  }
+  function selectPurchaseOrderFile(selected: File | null) {
+    if (selected && (selected.size < 1 || selected.size > 3 * 1024 * 1024 || !/\.(pdf|png|jpe?g)$/i.test(selected.name))) {
+      setError("Adjunta la orden de compra en PDF, PNG o JPG de hasta 3 MB."); setPurchaseOrderFile(null); return;
+    }
+    setError(null); setPurchaseOrderFile(selected);
   }
   const disabled = busy || uncertain;
   const readingEmail = emailLoading || Boolean(file && confirmation.channel === "email" && file.name.toLowerCase().endsWith(".eml") && !emailPreview);
@@ -137,21 +168,26 @@ export function WinConsolidationPanel({ proposalId, tenantId }: { proposalId: st
           <p className="mt-1 font-medium">{view.case.customerConfirmation.channel === "verbal" ? "Respaldo escrito pendiente · confirmación verbal" : CUSTOMER_CONFIRMATION_CHANNELS[view.case.customerConfirmation.channel]}</p>
           <p>Confirmó: {view.case.customerConfirmation.confirmedBy}{view.case.customerConfirmation.contact ? ` · ${view.case.customerConfirmation.contact}` : ""}.</p>
           {view.case.customerConfirmation.email ? <CustomerEmailSummary email={view.case.customerConfirmation.email} /> : null}
-          {view.case.customerConfirmation.attachment ? <a className="mt-2 inline-block break-all font-medium text-blue-800 underline"
+          {view.case.customerConfirmation.attachment && view.case.customerConfirmation.attachment.id !== view.case.purchaseOrder?.attachment.id ? <a className="mt-2 inline-block break-all font-medium text-blue-800 underline"
             href={`/api/proposals/${encodeURIComponent(proposalId)}/consolidation/evidence/${encodeURIComponent(view.case.customerConfirmation.attachment.id)}`}>Descargar respaldo: {view.case.customerConfirmation.attachment.filename}</a> : null}
         </> : null}
         {view.case.acceptanceEvidence ? <p className="mt-1 whitespace-pre-wrap">{view.case.customerConfirmation?.channel === "verbal" ? "Notas" : "Confirmación registrada"}: {view.case.acceptanceEvidence}</p> : null}
         <p className="mt-1">Política aplicada: revisión {view.case.policyRevision}. {view.requirements.filter(r => isSatisfied(r.decision)).length} de {view.requirements.length} autorizaciones completas.</p>
         {view.case.consolidatedAt ? <p className="mt-1">Consolidación: {date(view.case.consolidatedAt)}.</p> : null}
       </div> : null}
+      {view.case?.purchaseOrder ? <div className="space-y-2 break-words rounded-lg border border-blue-300 bg-white p-4 text-zinc-900">
+        <h3 className="font-semibold">Orden de compra del cliente (PO){view.case.purchaseOrder.number ? ` · ${view.case.purchaseOrder.number}` : ""}</h3>
+        <a className="inline-block min-h-11 break-all py-2 font-medium text-blue-800 underline" href={`/api/proposals/${encodeURIComponent(proposalId)}/consolidation/evidence/${encodeURIComponent(view.case.purchaseOrder.attachment.id)}`}>Descargar PO: {view.case.purchaseOrder.attachment.filename}</a>
+        <p className="text-sm text-zinc-700">Registrada {date(view.case.purchaseOrder.recordedAt)}.</p>
+      </div> : null}
       {view.canRecordAcceptance ? <form className="space-y-4 rounded-lg bg-white p-4 text-zinc-900" onSubmit={accept}>
         <h3 className="font-semibold text-zinc-950">¿Con qué evidencia cuentas para respaldar que el cliente aceptó esta propuesta?</h3>
         <p className="text-sm text-zinc-700">Puedes adjuntar un archivo, pegar el mensaje de confirmación o hacer ambas cosas.</p>
         <label className="block text-sm font-medium">Medio de confirmación
-          <select value={confirmation.channel} disabled={disabled} onChange={e => { clearEmailAutofill(); setConfirmation(current => ({ ...current, channel: e.target.value as CustomerConfirmationInput["channel"] })); setFile(null); }} className="mt-1 block w-full rounded-lg border border-zinc-500 bg-white p-2 text-zinc-900">
+          <select value={confirmation.channel} disabled={disabled} onChange={e => { clearEmailAutofill(); setConfirmation(current => ({ ...current, channel: e.target.value as CustomerConfirmationInput["channel"] })); setFile(null); if (e.target.value === "verbal") { setPurchaseOrderFile(null); setPurchaseOrderNumber(""); } }} className="mt-1 block w-full rounded-lg border border-zinc-500 bg-white p-2 text-zinc-900">
             {Object.entries(CUSTOMER_CONFIRMATION_CHANNELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select></label>
-        {confirmation.channel !== "verbal" ? <div className="space-y-3 rounded-lg border border-zinc-400 bg-zinc-50 p-4 text-zinc-900">
+        {confirmation.channel !== "verbal" && confirmation.channel !== "purchase_order" ? <div className="space-y-3 rounded-lg border border-zinc-400 bg-zinc-50 p-4 text-zinc-900">
           <h4 className="font-semibold">Adjuntar archivo de correo o respaldo</h4>
           <p className="text-sm text-zinc-700">Correo original <strong>.eml</strong>, PDF o captura PNG/JPG. Máximo 3 MB.</p>
           {confirmation.channel === "email" ? <p className="text-sm text-zinc-700">Al adjuntar un .eml se completan el remitente, la fecha de envío y el texto de la respuesta con su contexto.</p> : null}
@@ -168,6 +204,7 @@ export function WinConsolidationPanel({ proposalId, tenantId }: { proposalId: st
           {file ? <button type="button" disabled={disabled} onClick={() => { clearEmailAutofill(); setFile(null); }} className="min-h-11 rounded-lg border border-zinc-500 bg-white px-3 py-2 text-sm text-zinc-900">Quitar archivo</button> : null}
           <p className="text-xs text-zinc-700">El archivo se guardará al registrar la aceptación. También puedes pegar el texto de confirmación en el campo de abajo.</p>
         </div> : null}
+        {confirmation.channel !== "verbal" ? <PurchaseOrderFields file={purchaseOrderFile} number={purchaseOrderNumber} disabled={editingDisabled} onFile={selectPurchaseOrderFile} onNumber={setPurchaseOrderNumber} /> : null}
         <label className="block text-sm font-medium">¿Quién confirmó por parte del cliente?
           <input required minLength={2} maxLength={200} value={confirmation.confirmedBy} disabled={editingDisabled} onChange={e => setConfirmation({ ...confirmation, confirmedBy: e.target.value })} className="mt-1 block w-full rounded-lg border border-zinc-500 bg-white p-2 text-zinc-900" /></label>
         <label className="block text-sm font-medium">Correo o teléfono del contacto (opcional)
@@ -177,11 +214,18 @@ export function WinConsolidationPanel({ proposalId, tenantId }: { proposalId: st
             onChange={e => setAcceptedOn(e.target.value)} className="mt-1 block max-w-full rounded-lg border border-zinc-500 bg-white p-2 text-zinc-900" /></label>
         {emailPreview ? <p className="text-xs text-zinc-700">Se completó con la fecha de envío. Puedes ajustar la fecha de aceptación; la fecha original del correo se conserva por separado.</p> : null}
         <label className="block text-sm font-medium">{confirmation.channel === "verbal" ? "Notas de la confirmación verbal (opcional)" : "Pega la confirmación o los mensajes relevantes"}
-          <textarea required={confirmation.channel !== "verbal" && !file} minLength={3} maxLength={20000} rows={5} value={evidence} disabled={editingDisabled} onChange={e => setEvidence(e.target.value)}
+          <textarea required={confirmation.channel !== "verbal" && !file && !(confirmation.channel === "purchase_order" && purchaseOrderFile)} minLength={3} maxLength={20000} rows={5} value={evidence} disabled={editingDisabled} onChange={e => setEvidence(e.target.value)}
             placeholder="Incluye el mensaje y el contexto que identifica la propuesta, condiciones o versión aceptadas." className="mt-1 block w-full rounded-lg border border-zinc-500 bg-white p-2 text-zinc-900 placeholder:text-zinc-600" /></label>
         <p className="text-xs text-zinc-600">{emailPreview ? "Texto completado a partir del correo. Puedes revisarlo o ajustarlo; el mensaje original y sus datos se conservan en el respaldo." : "El texto pegado se registra como captura manual. Incluye el contexto si la respuesta del cliente solo dice «adelante»."}</p>
         <p className="text-xs text-zinc-600">{evidenceRequired && confirmation.channel === "verbal" ? "Se guardará con respaldo escrito pendiente. Esta empresa exige completarlo antes de consolidar como ganada." : (view.state === "evidence_pending" ? view.case?.rules.length : view.policy.rules.length) ? "Se aplicarán los requisitos de la política vigente según sus condiciones." : "Sin requisitos adicionales y con el respaldo exigido completo, registrar la aceptación consolidará la ganada de inmediato."}</p>
-        <button disabled={disabled || readingEmail || !acceptedOn || confirmation.confirmedBy.trim().length < 2 || (view.state === "evidence_pending" && confirmation.channel === "verbal") || (confirmation.channel !== "verbal" && evidence.trim().length < 3 && !file)} className="min-h-11 rounded-lg bg-blue-800 px-4 py-2 font-medium text-white disabled:opacity-50">{view.state === "evidence_pending" ? "Completar respaldo del cliente" : "Registrar aceptación del cliente"}</button>
+        <button disabled={disabled || readingEmail || !acceptedOn || confirmation.confirmedBy.trim().length < 2 || (view.state === "evidence_pending" && confirmation.channel === "verbal") || (confirmation.channel !== "verbal" && evidence.trim().length < 3 && !file && !(confirmation.channel === "purchase_order" && purchaseOrderFile))} className="min-h-11 rounded-lg bg-blue-800 px-4 py-2 font-medium text-white disabled:opacity-50">{view.state === "evidence_pending" ? "Completar respaldo del cliente" : "Registrar aceptación del cliente"}</button>
+      </form> : null}
+      {!view.canRecordAcceptance && view.canAttachPurchaseOrder ? <form className="space-y-3 rounded-lg bg-white p-4" onSubmit={event => {
+        event.preventDefault(); if (purchaseOrderFile && view.case) void submit({ action: "attach-purchase-order", expectedRevision: view.case.revision, purchaseOrder: { number: purchaseOrderNumber } });
+      }}>
+        <PurchaseOrderFields file={purchaseOrderFile} number={purchaseOrderNumber} disabled={disabled} onFile={selectPurchaseOrderFile} onNumber={setPurchaseOrderNumber} />
+        <p className="text-sm text-zinc-700">La PO se agrega al expediente y conserva la aceptación y las autorizaciones registradas.{view.case?.purchaseOrder ? " Al sustituirla, la versión anterior queda en el historial." : ""}</p>
+        <button disabled={disabled || !purchaseOrderFile} className="min-h-11 rounded-lg bg-blue-800 px-4 py-2 font-medium text-white disabled:opacity-50">{view.case?.purchaseOrder ? "Sustituir PO del cliente" : "Guardar PO del cliente"}</button>
       </form> : null}
       {view.requirements.length ? <ul className="space-y-3">{view.requirements.map(rule => <li key={rule.id} className="min-w-0 break-words rounded-lg border border-zinc-200 bg-white p-3 text-sm">
         <h3 className="font-semibold text-zinc-950">{rule.label} · {rule.decision?.decision === "approved" ? "OK" : rule.decision?.decision === "waived" ? "Excepción autorizada" : rule.decision?.decision === "rejected" ? "Observado" : "Pendiente"}</h3>

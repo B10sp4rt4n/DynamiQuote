@@ -21,3 +21,13 @@ it("limits a chunked body without trusting Content-Length", async () => {
   const request = new Request("https://cotiza.test", { method: "POST", headers: { "Content-Type": "application/json" }, body: stream, duplex: "half" } as RequestInit);
   await expect(readCustomerEvidenceRequest(request)).rejects.toMatchObject({ status: 413 });
 });
+it("reads the email and PO independently and rejects duplicate PO fields", async () => {
+  const form = new FormData(); form.set("data", JSON.stringify({ action: "accept", purchaseOrder: { number: "PO-123" } }));
+  form.set("file", new File(["From: cliente@example.test\r\nSubject: Aceptamos\r\n\r\nAdelante"], "confirmacion.eml"));
+  form.set("purchaseOrderFile", new File(["%PDF-1.7\nSynthetic PO"], "PO-123.pdf"));
+  const request = () => new Request("https://cotiza.test", { method: "POST", body: form });
+  const result = await readCustomerEvidenceRequest(request());
+  expect(result.file?.mimeType).toBe("message/rfc822"); expect(result.purchaseOrderFile?.filename).toBe("PO-123.pdf");
+  form.append("purchaseOrderFile", new File(["%PDF-1.7\nAnother"], "PO-456.pdf"));
+  await expect(readCustomerEvidenceRequest(request())).rejects.toMatchObject({ status: 422 });
+});
