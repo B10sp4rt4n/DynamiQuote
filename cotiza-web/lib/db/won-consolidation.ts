@@ -8,7 +8,7 @@ import { closeDateInstant, earliestCommercialStart, isValidCloseDate, mexicoCale
 import { procurementEligibility, validateProcurementBasis, type ProcurementAction, type ProcurementBasis, type ProcurementView } from "@/lib/domain/procurement-draft";
 import { invalidateProcurementInTransaction, prepareProcurementInTransaction, procurementClosureKey, procurementTablesReady, readProcurementDrafts, updateProcurementInTransaction } from "./procurement-store";
 import { isCustomerEvidencePending } from "@/lib/domain/customer-confirmation";
-import { readCustomerEvidence, storeCustomerEvidence, type CustomerEvidenceUpload } from "./customer-evidence";
+import { MAX_CUSTOMER_EVIDENCE_TOTAL_BYTES, readCustomerEvidence, storeCustomerEvidence, type CustomerEvidenceUpload } from "./customer-evidence";
 import { parseCustomerEmail } from "@/lib/customer-email";
 import { approvalProjectName, type ApprovalCaseSummary } from "@/lib/domain/approval-worklist";
 
@@ -253,6 +253,7 @@ export async function actOnWin(tenantId: string, proposalId: string, inputActor:
     let view = project(tenantId, proposalId, policy, current, doc, actor);
     if (input.expectedRevision !== (current?.revision ?? 0)) throw new WinError("El circuito cambió. Recarga antes de continuar");
     const now = new Date();
+    if ((file?.bytes.length ?? 0) + (purchaseOrderFile?.bytes.length ?? 0) > MAX_CUSTOMER_EVIDENCE_TOTAL_BYTES) throw new WinError("Los archivos juntos deben ocupar como máximo 4 MB. Puedes agregar la PO después de registrar la aceptación.", 413);
     if (file && (input.action !== "accept" || !input.confirmation || input.confirmation.channel === "verbal")) throw new WinError("Selecciona el medio escrito al que corresponde el archivo", 422);
     if (purchaseOrderFile && !["accept", "attach-purchase-order"].includes(input.action)) throw new WinError("La PO solo puede adjuntarse a la evidencia del cliente", 422);
     if (purchaseOrderFile && !["application/pdf", "image/png", "image/jpeg"].includes(purchaseOrderFile.mimeType)) throw new WinError("Adjunta la orden de compra en PDF, PNG o JPG de hasta 3 MB", 422);

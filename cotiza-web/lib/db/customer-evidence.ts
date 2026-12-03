@@ -4,6 +4,7 @@ import type { Prisma } from "@prisma/client";
 import type { CustomerEvidenceAttachment } from "@/lib/domain/customer-confirmation";
 
 export const MAX_CUSTOMER_EVIDENCE_BYTES = 3 * 1024 * 1024;
+export const MAX_CUSTOMER_EVIDENCE_TOTAL_BYTES = 4 * 1024 * 1024;
 export type CustomerEvidenceUpload = { bytes: Uint8Array; filename: string; mimeType: string };
 export class CustomerEvidenceError extends Error {
   constructor(message: string, public status = 422) { super(message); }

@@ -31,3 +31,9 @@ it("reads the email and PO independently and rejects duplicate PO fields", async
   form.append("purchaseOrderFile", new File(["%PDF-1.7\nAnother"], "PO-456.pdf"));
   await expect(readCustomerEvidenceRequest(request())).rejects.toMatchObject({ status: 422 });
 });
+it("bounds combined uploads before they exceed the hosting request limit", async () => {
+  const form = new FormData(); form.set("data", JSON.stringify({ action: "accept" }));
+  const bytes = new Uint8Array(2100 * 1024); bytes.set(Buffer.from("%PDF-1.7\n"));
+  form.set("file", new File([bytes], "respaldo.pdf")); form.set("purchaseOrderFile", new File([bytes], "po.pdf"));
+  await expect(readCustomerEvidenceRequest(new Request("https://cotiza.test", { method: "POST", body: form }))).rejects.toMatchObject({ status: 413 });
+});

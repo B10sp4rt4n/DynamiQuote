@@ -23,7 +23,7 @@ function PurchaseOrderFields({ file, number, disabled, onFile, onNumber }: {
     <label className="block text-sm font-medium">Archivo de orden de compra (PO)
       <input key={file ? "selected" : "empty"} type="file" accept=".pdf,.png,.jpg,.jpeg" aria-label="Archivo de orden de compra (PO)"
         onChange={event => onFile(event.target.files?.[0] ?? null)} className="mt-1 block w-full rounded-lg border border-zinc-500 bg-white p-2 text-zinc-900 file:mr-3 file:rounded file:border-0 file:bg-blue-800 file:px-3 file:py-2 file:font-medium file:text-white" /></label>
-    <p className="text-sm text-zinc-700">PDF, PNG o JPG. Máximo 3 MB.</p>
+    <p className="text-sm text-zinc-700">PDF, PNG o JPG. Máximo 3 MB por archivo y 4 MB en conjunto al adjuntar también otro respaldo.</p>
     {file ? <>
       <p aria-live="polite" className="break-all text-sm font-medium">PO seleccionada: {file.name}</p>
       <label className="block text-sm font-medium">Número de PO (opcional)
@@ -82,6 +82,7 @@ export function WinConsolidationPanel({ proposalId, tenantId }: { proposalId: st
   async function selectEvidenceFile(selected: File | null) {
     const baseline = clearEmailAutofill();
     if (selected && selected.size > 3 * 1024 * 1024) { setError("El archivo debe ocupar como máximo 3 MB."); setFile(null); return; }
+    if (selected && selected.size + (purchaseOrderFile?.size ?? 0) > 4 * 1024 * 1024) { setError("Los archivos juntos deben ocupar como máximo 4 MB. Puedes agregar la PO después de registrar la aceptación."); setFile(null); return; }
     setFile(selected); setError(null);
     if (!selected || confirmation.channel !== "email" || !selected.name.toLowerCase().endsWith(".eml") || !view) return;
     const controller = new AbortController(); emailRequest.current = controller; setEmailLoading(true);
@@ -142,6 +143,7 @@ export function WinConsolidationPanel({ proposalId, tenantId }: { proposalId: st
     if (selected && (selected.size < 1 || selected.size > 3 * 1024 * 1024 || !/\.(pdf|png|jpe?g)$/i.test(selected.name))) {
       setError("Adjunta la orden de compra en PDF, PNG o JPG de hasta 3 MB."); setPurchaseOrderFile(null); return;
     }
+    if (selected && selected.size + (file?.size ?? 0) > 4 * 1024 * 1024) { setError("Los archivos juntos deben ocupar como máximo 4 MB. Puedes agregar la PO después de registrar la aceptación."); setPurchaseOrderFile(null); return; }
     setError(null); setPurchaseOrderFile(selected);
   }
   const disabled = busy || uncertain;
