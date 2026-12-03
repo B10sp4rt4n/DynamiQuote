@@ -72,7 +72,7 @@ function LoomContextSession({ tenantId, targetId, kind }: Props) {
   return <details className="min-w-0 rounded-xl border border-indigo-200 bg-white p-4 text-zinc-900"
     onToggle={event => { if (event.currentTarget.open && !loaded && !busy) void request("load"); }}>
     <summary className="min-h-11 cursor-pointer py-2 text-lg font-semibold">Reuniones y videos · Loom</summary>
-    <p className="my-3 text-sm text-zinc-700">Piloto privado: las copias solo están disponibles para quien las vincula en esta empresa. Elige el video que corresponde a {kind === "client" ? "este cliente" : "esta oportunidad"}.</p>
+    <p className="my-3 text-sm text-zinc-700">Piloto privado: las copias solo están disponibles para quien las vincula en esta empresa. Elige el video que corresponde a {kind === "client" ? "esta cuenta" : "esta oportunidad"}.</p>
     <form className="space-y-3 rounded-lg bg-indigo-50 p-3" onSubmit={event => { event.preventDefault(); void request("preview"); }}>
       <label className="block text-sm font-semibold" htmlFor={"loom-url-" + targetId}>Enlace de la grabación</label>
       <input id={"loom-url-" + targetId} type="url" required maxLength={2048} value={url} disabled={Boolean(busy)}

@@ -135,7 +135,7 @@ export function PortalShell({ data, area, selectedId, listView = "activas", acco
         </section> : null}
         {area === "Comercial" && selected ? <section className={panel}>
           <h2 className="text-lg font-semibold">Propuesta y oportunidad</h2><p className="mt-2 text-sm text-zinc-500">Estado comercial leído de Cotiza en esta consulta.</p>
-          <dl className="mt-5 grid gap-5 sm:grid-cols-2"><Field label="Propuesta" value={selected.number} /><Field label="Cliente" value={selected.client} /><Field label="Estado" value={selected.commercialStatus} /><Field label="Resultado" value={selected.outcome} /><Field label="Asunto" value={selected.subject} /><Field label="Tipo de operación" value={selected.purpose} /></dl>
+          <dl className="mt-5 grid gap-5 sm:grid-cols-2"><Field label="Propuesta" value={selected.number} /><Field label="Cuenta" value={selected.client} /><Field label="Estado" value={selected.commercialStatus} /><Field label="Resultado" value={selected.outcome} /><Field label="Asunto" value={selected.subject} /><Field label="Tipo de operación" value={selected.purpose} /></dl>
           <div className="mt-6 flex flex-wrap gap-3"><Link className={button} href={`/propuestas?proposalId=${encodeURIComponent(selected.id)}`}>Abrir propuesta en Cotiza</Link>{selected.opportunityId ? <Link className={button} href={`/oportunidades/${encodeURIComponent(selected.opportunityId)}`}>Abrir oportunidad</Link> : null}</div>
         </section> : null}
         {area === "Fiscal" && selected ? <section className={panel}>

@@ -41,7 +41,7 @@ export function ClientTasksPanel({ tasks: initialTasks }: { tasks: ClientTask[] 
   }
 
   if (tasks.length === 0) {
-    return <p className="text-sm text-zinc-500">Sin tareas pendientes para este cliente.</p>;
+    return <p className="text-sm text-zinc-500">Sin tareas pendientes para esta cuenta.</p>;
   }
 
   return (

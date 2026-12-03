@@ -58,7 +58,7 @@ try{
   await page.goto(origin+'/cotizaciones');
   await page.getByRole('heading',{name:'Nueva cotización',exact:true}).waitFor();
   assert.equal(await page.getByLabel('Oportunidad de la cotización',{exact:true}).count(),0);assert.deepEqual(oldReads,[]);
-  await page.getByLabel('Cliente de la cotización',{exact:true}).fill('Empresa nueva');
+  await page.getByLabel('Cuenta de la cotización',{exact:true}).fill('Empresa nueva');
   await page.getByLabel('Nombre de propuesta',{exact:true}).fill('Servicio nuevo');
   await page.screenshot({path:path.join(artifacts,`fresh-${width}.png`),fullPage:true});
   await page.getByRole('button',{name:'Crear cotizacion',exact:true}).click();
@@ -69,7 +69,7 @@ try{
   await page.getByRole('button',{name:'Completar datos de la oportunidad',exact:true}).click();
   await page.getByLabel('Nombre de oportunidad',{exact:true}).fill('Avance sin guardar');
   await page.getByRole('button',{name:'Nueva cotización',exact:true}).click();
-  await page.getByLabel('Cliente de la cotización',{exact:true}).fill('Otro cliente');
+  await page.getByLabel('Cuenta de la cotización',{exact:true}).fill('Otro cliente');
   assert.equal(await page.getByLabel('Contexto de la cotización seleccionada',{exact:true}).isVisible(),false);
   assert.equal(await page.getByLabel('Partidas de la cotización seleccionada',{exact:true}).isVisible(),false);
   assert.equal(new URL(page.url()).searchParams.has('quoteId'),false);

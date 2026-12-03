@@ -94,7 +94,7 @@ export default async function ClientDetailPage({ params }: ClientDetailPageProps
   if (!client) {
     return (
       <section className="rounded-xl border border-dashed border-zinc-300 bg-white p-6 text-zinc-600">
-        Cliente no encontrado.
+        Cuenta no encontrada.
       </section>
     );
   }
@@ -114,7 +114,7 @@ export default async function ClientDetailPage({ params }: ClientDetailPageProps
   return (
     <div className="space-y-4 text-zinc-900">
       <Link className="text-sm font-medium text-zinc-600 hover:text-zinc-900" href="/configuracion/clientes">
-        ← Volver a Clientes
+        ← Volver a Cuentas
       </Link>
 
       <section className="rounded-xl border border-zinc-200 bg-white p-6">

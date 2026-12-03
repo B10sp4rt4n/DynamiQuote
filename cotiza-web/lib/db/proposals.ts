@@ -904,7 +904,7 @@ export async function createProposalFromQuoteByTenant(
     tenant?.name ||
     issuerCompanyFromProfile ||
     "Cotiza";
-  const recipientCompany = input.recipientCompany?.trim() || quote.client_name || "Sin cliente";
+  const recipientCompany = input.recipientCompany?.trim() || quote.client_name || "Sin cuenta";
   const subject = normalizeQuoteName(input.subject) || normalizeQuoteName(quote.proposal_name) || "Propuesta Comercial";
 
   await prisma.$transaction(async (tx) => {

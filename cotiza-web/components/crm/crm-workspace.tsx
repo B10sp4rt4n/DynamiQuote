@@ -12,7 +12,7 @@ import type { PendingTask } from "@/lib/db/tasks";
 type Tab = "day" | "opportunities" | "clients";
 type Props = { today: string; asOf: string; tenantName: string; viewerUserId: string; clients: ClientSummary[]; opportunities: OpportunityWithStage[]; tasks: PendingTask[];
   clientLogos: { companyName: string | null; logoId: string; logoName: string }[]; vendors: PipelineVendor[] };
-const tabs: { key: Tab; label: string }[] = [{ key: "day", label: "Mi día" }, { key: "opportunities", label: "Oportunidades" }, { key: "clients", label: "Clientes y seguimiento" }];
+const tabs: { key: Tab; label: string }[] = [{ key: "day", label: "Mi día" }, { key: "opportunities", label: "Oportunidades" }, { key: "clients", label: "Cuentas y seguimiento" }];
 export function CrmWorkspace({ tenantName, viewerUserId, clients, opportunities, tasks, clientLogos, vendors, today, asOf }: Props) {
   const [tab, setTab] = useState<Tab>("day");
   const [completedTaskIds, setCompletedTaskIds] = useState<string[]>([]);
@@ -35,6 +35,6 @@ export function CrmWorkspace({ tenantName, viewerUserId, clients, opportunities,
       <PendingTasksPanel tasks={pendingTasks} onCompleted={taskId => setCompletedTaskIds(current => [...current, taskId])} />
     </div> : null}
     {tab === "opportunities" ? <section className="space-y-4"><div className="rounded-xl border border-zinc-300 bg-white p-5"><h2 className="text-xl font-semibold">Oportunidades</h2><p className="mt-2 text-zinc-700">Las decisiones de las propuestas y el seguimiento comercial determinan el estado. Puedes pausar o cerrar sin decisión desde cada oportunidad. Revisa una cuenta para consultar sus cotizaciones y propuestas.</p></div><PipelineDashboard canSeeAll opportunities={opportunities} vendors={vendors} viewerUserId={viewerUserId} /></section> : null}
-    {hasOpenedClients ? <section hidden={tab !== "clients"} className="space-y-4"><div className="rounded-xl border border-zinc-300 bg-indigo-50 p-5 text-indigo-950"><h2 className="text-xl font-semibold">Clientes y seguimiento</h2><p className="mt-2">Para dejar un próximo paso, busca la cuenta y pulsa <strong>Tarea</strong>: escribe qué sigue y cuándo. Usa <strong>Ver 360°</strong> para revisar su historial.</p></div><ClientShell clientLogos={clientLogos} initialClients={clients} /></section> : null}
+    {hasOpenedClients ? <section hidden={tab !== "clients"} className="space-y-4"><div className="rounded-xl border border-zinc-300 bg-indigo-50 p-5 text-indigo-950"><h2 className="text-xl font-semibold">Cuentas y seguimiento</h2><p className="mt-2">Para dejar un próximo paso, busca la cuenta y pulsa <strong>Tarea</strong>: escribe qué sigue y cuándo. Usa <strong>Ver 360°</strong> para revisar su historial.</p></div><ClientShell clientLogos={clientLogos} initialClients={clients} /></section> : null}
   </div>;
 }

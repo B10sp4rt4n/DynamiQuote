@@ -29,7 +29,7 @@ export function SaveTemplateButton({ quoteId, disabled }: { quoteId: string; dis
       <button aria-label="Cerrar guardar plantilla" className="absolute inset-0 bg-black/30" disabled={saving} onClick={() => setOpen(false)} type="button" />
       <form aria-labelledby="save-template-title" aria-modal="true" role="dialog" className="relative w-full max-w-lg space-y-4 rounded-xl bg-white p-5 shadow-xl" onSubmit={(e) => { void save(e); }}>
         <h3 className="text-lg font-semibold text-zinc-900" id="save-template-title">Guardar como plantilla</h3>
-        <p className="text-sm text-zinc-600">Guarda las partidas de esta versión para reutilizarlas. No incluye los datos del cliente ni de facturación.</p>
+        <p className="text-sm text-zinc-600">Guarda las partidas de esta versión para reutilizarlas. No incluye los datos de la cuenta ni de facturación.</p>
         <label className="block text-sm text-zinc-700" htmlFor="template-name">Nombre
           <input autoFocus className="mt-1 min-h-11 w-full rounded-lg border border-zinc-300 px-3" disabled={saving} id="template-name" maxLength={200} required value={name}
             onChange={(e) => { setName(e.target.value); operationId.current = null; }} placeholder="Ej. Renovación ThreatDown anual" />

@@ -19,7 +19,7 @@ export function DashboardNav({ crmWorkspaceEnabled = false, recordiaEnabled = fa
   const links: NavigationItem[] = [
     { href: "/inicio", label: "Inicio", area: "Inicio" },
     ...(suitePortalEnabled ? [{ href: "/portal", label: "Portal de la suite", area: "Inicio" as const }] : []),
-    { href: "/configuracion/clientes", label: "Clientes", area: "Comercial" },
+    { href: "/configuracion/clientes", label: "Cuentas", area: "Comercial" },
     { href: "/pipeline", label: "Oportunidades", area: "Comercial" },
     { href: "/cotizaciones", label: "Cotizaciones", area: "Comercial" },
     { href: "/propuestas", label: "Propuestas", area: "Comercial" },

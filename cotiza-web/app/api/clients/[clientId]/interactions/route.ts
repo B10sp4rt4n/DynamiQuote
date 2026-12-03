@@ -53,7 +53,7 @@ export async function POST(request: Request, context: RouteContext) {
   const client = await getClientByIdForTenant(clientId, tenant.id);
 
   if (!client) {
-    return NextResponse.json({ error: "Cliente no encontrado" }, { status: 404 });
+    return NextResponse.json({ error: "Cuenta no encontrada" }, { status: 404 });
   }
 
   const interaction = await createInteractionLogForTenant(tenant.id, clientId, {

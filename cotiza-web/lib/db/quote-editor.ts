@@ -450,7 +450,7 @@ export async function updateQuoteLinesByTenant(
     quote: {
       ...(pricingCurrency ? { currency: pricingCurrency } : {}),
       avgMargin,
-      clientName: quote.client_name ?? "Sin cliente",
+      clientName: quote.client_name ?? "Sin cuenta",
       createdAt: createdAt.toISOString(),
       playbookName: quote.playbook_name ?? null,
       proposalName: quoteNameLabel(quote.proposal_name),

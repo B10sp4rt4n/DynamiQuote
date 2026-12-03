@@ -75,7 +75,7 @@ export function ProposalDetailView({
           <h1 className="mt-1 text-2xl font-semibold text-zinc-900">
             {formal?.proposalNumber ?? proposal.proposalId}
           </h1>
-          <p className="mt-1 text-zinc-600">{formal?.recipientCompany ?? "Sin cliente"}</p>
+          <p className="mt-1 text-zinc-600">{formal?.recipientCompany ?? "Sin cuenta"}</p>
           {derivationInfo.basedOn ? (
             <p className="mt-1 text-xs text-amber-700">
               Deriva de{" "}
@@ -177,7 +177,7 @@ export function ProposalDetailView({
         </div>
         <div className="rounded-lg border border-zinc-200 p-4">
           <p className="text-sm font-semibold text-zinc-900">Receptor</p>
-          <p className="mt-2 text-sm text-zinc-700">{formal?.recipientCompany || "Sin cliente"}</p>
+          <p className="mt-2 text-sm text-zinc-700">{formal?.recipientCompany || "Sin cuenta"}</p>
           <p className="text-sm text-zinc-600">{formal?.recipientContactName || "Sin contacto"}</p>
           <p className="text-sm text-zinc-600">{formal?.recipientContactTitle || ""}</p>
           <p className="text-sm text-zinc-600">{formal?.recipientEmail || "Sin correo"}</p>

@@ -5,7 +5,7 @@ import styles from "./landing.module.css";
 
 export const metadata: Metadata = {
   title: "Cotiza · Dale claridad a cada negocio",
-  description: "Clientes, oportunidades, cotizaciones con utilidad, propuestas y facturación. Cotiza conecta tu trabajo comercial para que puedas cuidar cada negocio.",
+  description: "Cuentas, oportunidades, cotizaciones con utilidad, propuestas y facturación. Cotiza conecta tu trabajo comercial para que puedas cuidar cada negocio.",
 };
 
 const journey = [
@@ -16,7 +16,7 @@ const journey = [
 ];
 
 const capabilities = [
-  { number: "01", title: "Tus clientes, con contexto", description: "Reúne empresas, contactos y oportunidades. Consulta las propuestas de cada negocio y distingue lo abierto, lo ganado y lo descartado.", detail: "Un lugar para retomar la conversación." },
+  { number: "01", title: "Tus cuentas, con contexto", description: "Reúne empresas, contactos y oportunidades. Consulta las propuestas de cada negocio y distingue lo abierto, lo ganado y lo descartado.", detail: "Un lugar para retomar la conversación." },
   { number: "02", title: "Números que sí te dicen algo", description: "Calcula precio desde margen o margen desde precio. Consulta venta, costo y utilidad bruta estimada, y conserva las versiones de tu cotización.", detail: "Conoce lo que vendes y lo que te deja." },
   { number: "03", title: "Propuestas bien cuidadas", description: "Prepara propuestas con tu imagen, revisa las autorizaciones según la política de margen y distingue la aprobación del envío al cliente.", detail: "PDF, Excel y envío por correo desde tu operación." },
   { number: "04", title: "El trabajo sigue después del sí", description: "Genera prefacturas en PDF y continúa hacia la emisión de CFDI y el seguimiento de pagos. Consulta los indicadores de venta y margen de tu operación.", detail: "Facturación disponible según la configuración de tu empresa." },
@@ -51,7 +51,7 @@ export default function Home() {
               <Link className={styles.primaryButton} href="/inicio">Entrar a Cotiza <Arrow /></Link>
               <a className={styles.textLink} href="#recorrido">Conoce cómo te acompaña <span aria-hidden="true">↓</span></a>
             </div>
-            <p className={styles.heroNote}>Cada cliente en su lugar. Cada número más claro.</p>
+            <p className={styles.heroNote}>Cada cuenta en su lugar. Cada número más claro.</p>
           </div>
           <div className={styles.heroVisual}>
             <div className={styles.visualHeading}><span className={styles.smallSun} aria-hidden="true">✳</span> Los detalles hacen un buen negocio.</div>

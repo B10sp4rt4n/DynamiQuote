@@ -102,7 +102,7 @@ export default async function BusinessPage({ params, searchParams }: {
           <div className="flex flex-wrap items-center gap-2 text-sm font-semibold"><span>{opportunity.opportunityNumber}</span><span className={`rounded-full px-3 py-1 ${badge}`}>{DISPOSITION_LABELS[opportunity.stage]}</span></div>
           <h1 className="mt-2 break-words text-2xl font-semibold">{opportunity.title}</h1>
           <dl className="mt-3 flex flex-wrap gap-x-8 gap-y-3 text-sm">
-            <div><dt className="text-zinc-500">Cliente</dt><dd className="font-medium">{opportunity.clientCompany ?? "Sin cliente asociado"}</dd></div>
+            <div><dt className="text-zinc-500">Cuenta</dt><dd className="font-medium">{opportunity.clientCompany ?? "Sin cuenta asociada"}</dd></div>
             <div><dt className="text-zinc-500">Responsable</dt><dd>{ownerName ?? (opportunity.ownerUserId === tenant.userId ? tenant.userDisplayName : null) ?? "Sin responsable identificado en el directorio"}</dd></div>
             {closed ? <div><dt className="text-zinc-500">Cierre registrado</dt><dd>{closeDate(opportunity.closedAt)}</dd></div> : null}
           </dl>

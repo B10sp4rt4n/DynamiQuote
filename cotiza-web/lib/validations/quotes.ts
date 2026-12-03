@@ -16,7 +16,7 @@ export const createQuoteSchema = z.object({
   opportunityId: z.string().trim().min(1).max(100).optional(),
 }).superRefine((input, ctx) => {
   if (input.opportunityMode === "existing" && (!input.opportunityId || !input.clientId)) {
-    ctx.addIssue({ code: "custom", message: "Selecciona cliente y oportunidad existente", path: ["opportunityId"] });
+    ctx.addIssue({ code: "custom", message: "Selecciona cuenta y oportunidad existente", path: ["opportunityId"] });
   }
   if (input.opportunityMode !== "existing" && input.opportunityId) {
     ctx.addIssue({ code: "custom", message: "La nueva oportunidad no puede incluir un ID existente", path: ["opportunityId"] });

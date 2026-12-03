@@ -20,7 +20,7 @@ function ApprovalCard({ item, notice }: { item: ApprovalCaseSummary; notice?: Ap
   const history = isApprovalHistory(item);
   const ready = item.state === "pending" && item.completed === item.required;
   const rejection = item.decisions?.find(decision => decision.current && decision.decision === "rejected");
-  return <article className={`min-w-0 overflow-hidden rounded-xl border bg-white ${history ? "border-zinc-300" : "border-amber-300"}`} aria-label={`${item.customer || "Cliente por confirmar"} · ${item.projectName} · ${item.proposalNumber || "Sin folio"}`}>
+  return <article className={`min-w-0 overflow-hidden rounded-xl border bg-white ${history ? "border-zinc-300" : "border-amber-300"}`} aria-label={`${item.customer || "Cuenta por confirmar"} · ${item.projectName} · ${item.proposalNumber || "Sin folio"}`}>
     <div className={`flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 text-sm font-semibold ${ready ? "border-blue-300 bg-blue-50 text-blue-950" : status.tone}`}>
       <span>{ready ? "Lista para consolidar" : status.label}</span>
       {notice ? <span className="rounded-md bg-white px-2 py-1 text-blue-900 ring-1 ring-blue-300">Requiere tu aprobación</span> : null}
@@ -28,8 +28,8 @@ function ApprovalCard({ item, notice }: { item: ApprovalCaseSummary; notice?: Ap
     <div className="space-y-4 p-4">
       <div className="break-words">
         <p className="mb-2 text-xs font-semibold text-zinc-700">{item.phase === "internal" ? "Aprobación interna de propuesta" : "Validación del cierre aceptado"}</p>
-        <p className="text-xs font-semibold uppercase tracking-wide text-zinc-600">Cliente</p>
-        <h3 className="mt-1 text-lg font-bold leading-snug text-zinc-950">{item.customer || "Cliente por confirmar"}</h3>
+        <p className="text-xs font-semibold uppercase tracking-wide text-zinc-600">Cuenta</p>
+        <h3 className="mt-1 text-lg font-bold leading-snug text-zinc-950">{item.customer || "Cuenta por confirmar"}</h3>
         <p className="mt-2 text-base font-semibold text-zinc-800">{item.projectName}</p>
         <p className="mt-2 flex flex-wrap items-center gap-2 text-sm text-zinc-700">
           <Link href={`/propuestas/${encodeURIComponent(item.proposalId)}`} title="Abrir propuesta completa" aria-label={`Abrir propuesta completa ${item.proposalNumber || item.projectName}`} className="inline-flex min-h-11 items-center rounded-md border border-blue-200 bg-blue-50 px-2 py-1 font-semibold text-blue-900 underline underline-offset-2 hover:bg-blue-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700">
@@ -93,7 +93,7 @@ export function ApprovalsBoard({ cases, notices, tenantId, tenantName, canSeeCom
         <div className="rounded-xl border border-rose-300 bg-rose-50 p-4"><p className="text-3xl font-bold text-rose-950">{rejected.length}</p><p className="mt-1 font-semibold text-rose-950">Rechazadas</p></div>
         <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-4"><p className="text-3xl font-bold text-emerald-950">{visible.filter(isApprovalAuthorized).length}</p><p className="mt-1 font-semibold text-emerald-950">Autorizadas</p></div>
       </div>
-      <label className="block text-sm font-semibold text-zinc-800">Buscar por cliente, proyecto o folio
+      <label className="block text-sm font-semibold text-zinc-800">Buscar por cuenta, proyecto o folio
         <input type="search" maxLength={200} value={search} onChange={event => setSearch(event.target.value)} placeholder="Ej. Price Shoes, hidrolavadora o PROP-2026-0303" className="mt-2 min-h-11 w-full rounded-lg border border-zinc-400 bg-white px-3 py-2 font-normal text-zinc-950 placeholder:text-zinc-500 focus-visible:outline-2 focus-visible:outline-blue-700" />
       </label>
       <ApprovalReportActions key={`${perspective}:${audience}`} tenantId={tenantId} tenantName={tenantName} cases={viewCases} search={search} perspective={perspective} audience={audience} />

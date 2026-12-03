@@ -21,7 +21,7 @@ export async function POST(request: Request) {
   const limit = enforceRateLimit(`opportunities:create:${tenant.id}:${tenant.userId}`, 20, 60_000);
   if (!limit.allowed) return NextResponse.json({ error: "Demasiadas operaciones. Intenta en un momento." }, { status: 429 });
   const parsed = declarationSchema.safeParse(await request.json().catch(() => null));
-  if (!parsed.success) return NextResponse.json({ error: "Selecciona un cliente y escribe el nombre del negocio." }, { status: 422 });
+  if (!parsed.success) return NextResponse.json({ error: "Selecciona una cuenta y escribe el nombre del negocio." }, { status: 422 });
   try { return NextResponse.json({ opportunity: await declareOpportunity(tenant.id, tenant.userId, parsed.data) }, { status: 201 }); }
   catch (error) { return NextResponse.json({ error: error instanceof DeclarationError ? error.message : "No se pudo confirmar el alta. Reintenta con los mismos datos." }, { status: error instanceof DeclarationError ? error.status : 409 }); }
 }
