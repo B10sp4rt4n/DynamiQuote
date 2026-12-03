@@ -23,7 +23,9 @@ it("distinguishes projects for the same client, shows the approver and links to 
   expect(cards[0].textContent).toContain("Hidrolavadora"); expect(cards[1].textContent).toContain("Tienda Ixtapaluca");
   expect(cards[0].textContent).toContain("Ana Autorizadora"); expect(cards[0].textContent).toContain("27,170.00 MXN");
   expect(cards[0].textContent).toContain("0 de 1 autorizaciones completas");
-  expect(cards[0].querySelector("a")?.getAttribute("href")).toBe("/autorizaciones/internal-uuid-1");
+  expect(cards[0].querySelector('a[aria-label="Abrir propuesta completa PROP-001"]')?.getAttribute("href")).toBe("/propuestas/internal-uuid-1");
+  expect(cards[1].querySelector('a[aria-label="Abrir propuesta completa PROP-002"]')?.getAttribute("href")).toBe("/propuestas/internal-uuid-2");
+  expect(cards[0].querySelector('a[href="/autorizaciones/internal-uuid-1"]')?.textContent).toContain("Ver validaciones");
   expect(container.textContent).not.toContain("internal-uuid");
   expect(cards[0].textContent).toContain("Ver validaciones"); expect(cards[1].textContent).toContain("Ver validaciones");
 });
@@ -31,7 +33,8 @@ it("keeps withdrawn cases in history and searches a specific project without tre
   await act(async () => root.render(<ApprovalsBoard tenantId="tenant-a" tenantName="Empresa de prueba" cases={[sample(), sample({ proposalId: "withdrawn", proposalNumber: "PROP-003", projectName: "Vaporizador", state: "cancelled" })]} notices={[]} />));
   const history = container.querySelector("details")!;
   expect(history.open).toBe(false); expect(history.textContent).toContain("Aceptación retirada");
-  expect(history.querySelector("a")?.textContent).toContain("Ver historial");
+  expect(history.querySelector('a[aria-label="Abrir propuesta completa PROP-003"]')?.getAttribute("href")).toBe("/propuestas/withdrawn");
+  expect(history.querySelector('a[href="/autorizaciones/withdrawn"]')?.textContent).toContain("Ver historial");
   const input = container.querySelector("input")!;
   await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "PROP-003"); input.dispatchEvent(new Event("input", { bubbles: true })); });
   expect(container.querySelectorAll("article")).toHaveLength(1); expect(container.querySelector("details")?.open).toBe(true);
