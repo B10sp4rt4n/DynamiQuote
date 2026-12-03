@@ -272,12 +272,26 @@ export function PipelineDashboard({
   );
   const [stageFilter, setStageFilter] = useState<PipelineStageFilter>("all");
   const [closeFilter, setCloseFilter] = useState<PipelineCloseFilter>("all");
+  const [clientFilter, setClientFilter] = useState<string | null>("");
   const [search, setSearch] = useState("");
 
+  const clients = useMemo(() => {
+    const byId = new Map<string, string>();
+    for (const opportunity of opportunities) {
+      if (opportunity.clientId) {
+        byId.set(opportunity.clientId, opportunity.clientCompany?.trim() || "Cliente sin nombre");
+      }
+    }
+    return [...byId].map(([clientId, label]) => ({ clientId, label }))
+      .sort((a, b) => a.label.localeCompare(b.label, "es-MX", { sensitivity: "base" }));
+  }, [opportunities]);
+
   const filteredOpportunities = useMemo(() => {
-    if (!showVendorFilter) return opportunities;
-    return opportunities.filter((opp) => selectedVendorIds.has(opp.ownerUserId ?? UNASSIGNED_KEY));
-  }, [opportunities, selectedVendorIds, showVendorFilter]);
+    return opportunities.filter((opp) =>
+      (!showVendorFilter || selectedVendorIds.has(opp.ownerUserId ?? UNASSIGNED_KEY)) &&
+      (clientFilter === "" || opp.clientId === clientFilter),
+    );
+  }, [opportunities, selectedVendorIds, showVendorFilter, clientFilter]);
 
   const summary = useMemo(() => computeSummary(filteredOpportunities), [filteredOpportunities]);
   const closingCurrencies = [...new Set([...summary.won.totals.keys(), ...summary.lost.totals.keys()])].sort();
@@ -342,7 +356,7 @@ export function PipelineDashboard({
           <p className="mt-1 text-2xl font-semibold text-zinc-900">
             {wonCycles.length > 0 ? averageDays(wonCycles) : summary.won.count > 0 ? "Aún sin cierres calculables" : "Aún sin ganadas"}
           </p>
-          <p className="text-xs text-zinc-500">Calculado con {wonCycles.length} de {summary.won.count} ganadas del filtro de vendedor.</p>
+          <p className="text-xs text-zinc-500">Calculado con {wonCycles.length} de {summary.won.count} ganadas de los filtros de vendedor y cliente.</p>
           <div className="mt-3 flex flex-wrap gap-2">
             {([
               { filter: "calculable", label: "Incluidas en el promedio", count: wonCycles.length },
@@ -369,16 +383,19 @@ export function PipelineDashboard({
         <button type="button" className="rounded-lg border border-zinc-300 bg-white p-3" onClick={() => goToStage("no_decision")}>Cerradas sin decisión: {summary.no_decision.count}</button>
         <span className="self-center text-xs">Fuera del total abierto y de la tasa de cierre ganado/perdido.</span>
       </div>
-      {filteredOpportunities.length === 0 ? (
+      {opportunities.length === 0 ? (
         <div className="rounded-xl border border-dashed border-zinc-300 bg-white px-6 py-12 text-center">
           <p className="text-sm text-zinc-500">
-            {opportunities.length === 0 ? "Aún no hay oportunidades registradas." : "Ningún vendedor seleccionado tiene oportunidades."}
+            Aún no hay oportunidades registradas.
           </p>
         </div>
       ) : (
         <PipelineTable
           canChooseOptions={canSeeAll}
           viewerUserId={viewerUserId}
+          clients={clients}
+          clientFilter={clientFilter}
+          onClientFilterChange={setClientFilter}
           closeFilter={closeFilter}
           onCloseFilterChange={setCloseFilter}
           onSearchChange={setSearch}
