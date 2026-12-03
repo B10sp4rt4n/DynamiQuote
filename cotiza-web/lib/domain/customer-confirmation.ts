@@ -4,7 +4,7 @@ import { customerEmailSchema } from "./customer-email";
 export const CUSTOMER_CONFIRMATION_CHANNELS = {
   email: "Correo de confirmación",
   whatsapp: "Conversación de WhatsApp",
-  purchase_order: "Orden de compra",
+  purchase_order: "Orden de compra del cliente (PO)",
   signed_document: "Propuesta o contrato firmado",
   other: "Otra evidencia escrita",
   verbal: "Solo confirmación verbal, pendiente de respaldo escrito",
@@ -21,6 +21,10 @@ export const customerEvidenceAttachmentSchema = z.object({
   id: z.uuid(), filename: z.string().min(1).max(200), mimeType: z.enum(["application/pdf", "image/png", "image/jpeg", "message/rfc822"]), sha256: z.string().regex(/^[a-f0-9]{64}$/),
 }).strict();
 export type CustomerEvidenceAttachment = z.infer<typeof customerEvidenceAttachmentSchema>;
+export const customerPurchaseOrderInputSchema = z.object({ number: z.string().trim().max(100) }).strict();
+export type CustomerPurchaseOrder = z.infer<typeof customerPurchaseOrderInputSchema> & {
+  attachment: CustomerEvidenceAttachment; recordedAt: string; recordedBy: string;
+};
 export const customerConfirmationRecordSchema = customerConfirmationSchema.omit({ emailSourceHash: true }).extend({ attachment: customerEvidenceAttachmentSchema.optional(), email: customerEmailSchema.optional() });
 export type CustomerConfirmation = z.infer<typeof customerConfirmationRecordSchema>;
 

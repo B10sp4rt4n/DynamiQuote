@@ -314,6 +314,54 @@ suite("consolidation with actual PostgreSQL transactions", () => {
     expect((await pool.query("SELECT count(*) FROM customer_acceptance_files WHERE proposal_id='file-rollback'")).rows[0].count).toBe("0");
     expect((await api.getWinView("a", "file-rollback", seller)).case).toBeNull();
   });
+  it("keeps a customer PO alongside the email and permits late replacement without changing the win or requisition", async () => {
+    const previous = await api.getWinPolicy("a");
+    const policy = await api.saveWinPolicy("a", seller, { rules: [], customerEvidenceRequired: true, procurementDraftsEnabled: true }, previous.revision);
+    await purchasingProposal("customer-po");
+    const file = { bytes: new Uint8Array(Buffer.from("From: Ana <cliente@example.test>\r\nDate: Thu, 1 Oct 2026 10:15:00 -0600\r\nSubject: Aceptamos\r\n\r\nAceptamos la propuesta")), filename: "correo.eml", mimeType: "message/rfc822" };
+    const po = { bytes: new Uint8Array(Buffer.from("%PDF-1.7\nSynthetic PO 123")), filename: "PO-123.pdf", mimeType: "application/pdf" };
+    const closed = await api.actOnWin("a", "customer-po", seller, { action: "accept", expectedRevision: 0, expectedPolicyRevision: policy.revision,
+      acceptedOn: "2026-10-01", evidence: "Aceptamos por correo", confirmation: { channel: "email", confirmedBy: "Ana Cliente", contact: "cliente@example.test" }, purchaseOrder: { number: "PO-123" } }, file, po);
+    expect(closed.state).toBe("consolidated"); expect(closed.case!.customerConfirmation?.attachment?.filename).toBe("correo.eml");
+    expect(closed.case!.purchaseOrder).toMatchObject({ number: "PO-123", attachment: { filename: "PO-123.pdf" }, recordedBy: "seller" });
+    const originalPo = closed.case!.purchaseOrder!.attachment;
+    expect(Buffer.from((await api.getCustomerEvidenceFile("a", "customer-po", originalPo.id, seller))!.bytes)).toEqual(Buffer.from(po.bytes));
+    const before = await api.getProcurementView("a", "customer-po", seller);
+    const outcomeAt = (await db.proposals.findUniqueOrThrow({ where: { proposal_id: "customer-po" } })).outcome_at;
+    const replacement = { ...po, bytes: new Uint8Array(Buffer.from("%PDF-1.7\nSynthetic PO 456")), filename: "PO-456.pdf" };
+    const input = { action: "attach-purchase-order" as const, expectedRevision: closed.case!.revision, purchaseOrder: { number: "PO-456" } };
+    await expect(api.actOnWin("a", "customer-po", seller, input)).rejects.toMatchObject({ status: 422 });
+    await expect(api.actOnWin("a", "customer-po", seller, input, undefined, file)).rejects.toMatchObject({ status: 422 });
+    await expect(api.actOnWin("b", "customer-po", { userId: "intruder", userRole: "user", isSuperAdmin: false }, input, undefined, replacement)).rejects.toMatchObject({ status: 404 });
+    await expect(api.actOnWin("a", "customer-po", legal, input, undefined, replacement)).rejects.toMatchObject({ status: 404 });
+    const updated = await api.actOnWin("a", "customer-po", seller, input, undefined, replacement);
+    expect(updated.state).toBe("consolidated"); expect(updated.case!.revision).toBe(closed.case!.revision + 1);
+    expect(updated.case!.customerConfirmation).toEqual(closed.case!.customerConfirmation);
+    expect(updated.case!.acceptedAt).toBe(closed.case!.acceptedAt); expect(updated.case!.consolidatedAt).toBe(closed.case!.consolidatedAt);
+    expect((await db.proposals.findUniqueOrThrow({ where: { proposal_id: "customer-po" } })).outcome_at).toEqual(outcomeAt);
+    const after = await api.getProcurementView("a", "customer-po", seller);
+    expect(after.drafts).toEqual(before.drafts); expect(after.drafts[0].current).toBe(true);
+    expect(await api.getCustomerEvidenceFile("a", "customer-po", originalPo.id, seller)).not.toBeNull();
+    await expect(api.actOnWin("a", "customer-po", seller, input, undefined, replacement)).rejects.toThrow("circuito cambió");
+    const history = await db.proposal_audit_events.findMany({ where: { proposal_id: "customer-po", event_type: "win_consolidation" } });
+    expect(history).toHaveLength(2); expect(history.map(row => JSON.parse(row.payload!).snapshot.purchaseOrder.number).sort()).toEqual(["PO-123", "PO-456"]);
+  });
+  it("accepts a PO as the only written file and keeps approvals pending when attaching one later", async () => {
+    let policy = await api.getWinPolicy("a");
+    policy = await api.saveWinPolicy("a", seller, { rules: [{ ...rule, approverUserIds: ["legal"] }], customerEvidenceRequired: true }, policy.revision);
+    await purchasingProposal("po-only");
+    const po = { bytes: new Uint8Array(Buffer.from("%PDF-1.7\nSynthetic PO")), filename: "po.pdf", mimeType: "application/pdf" };
+    const accepted = await api.actOnWin("a", "po-only", seller, { action: "accept", expectedRevision: 0, expectedPolicyRevision: policy.revision, acceptedOn: "2026-10-01", evidence: "",
+      confirmation: { channel: "purchase_order", confirmedBy: "Ana Cliente", contact: "" }, purchaseOrder: { number: "" } }, undefined, po);
+    expect(accepted.state).toBe("pending"); expect(accepted.case!.customerConfirmation?.attachment?.id).toBe(accepted.case!.purchaseOrder?.attachment.id);
+    const updated = await api.actOnWin("a", "po-only", seller, { action: "attach-purchase-order", expectedRevision: accepted.case!.revision, purchaseOrder: { number: "PO-123" } }, undefined, po);
+    expect(updated.state).toBe("pending"); expect(updated.requirements[0].decision).toBeNull();
+    expect((await api.getWinView("a", "po-only", legal)).canAttachPurchaseOrder).toBe(false);
+    await expect(api.actOnWin("a", "po-only", legal, { action: "attach-purchase-order", expectedRevision: updated.case!.revision, purchaseOrder: { number: "PO-X" } }, undefined, po)).rejects.toMatchObject({ status: 403 });
+    const cancelled = await api.actOnWin("a", "po-only", seller, { action: "cancel", expectedRevision: updated.case!.revision });
+    await expect(api.actOnWin("a", "po-only", seller, { action: "attach-purchase-order", expectedRevision: cancelled.case!.revision, purchaseOrder: { number: "PO-X" } }, undefined, po)).rejects.toMatchObject({ status: 403 });
+    expect((await pool.query("SELECT count(*) FROM customer_acceptance_files WHERE proposal_id='po-only'")).rows[0].count).toBe("1");
+  });
   it("preserves an internal rejection across correction and resubmission without duplicating the proposal or reopening discarded work", async () => {
     const { listAuthorizationWorklist } = await import("./authorization-worklist");
     const { clearProposalApprovalsByTenant } = await import("./proposal-approvals");

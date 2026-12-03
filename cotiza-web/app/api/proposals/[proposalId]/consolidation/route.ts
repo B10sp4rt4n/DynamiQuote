@@ -27,12 +27,13 @@ export async function POST(request: Request, context: Context) {
   const limit = enforceRateLimit(`win:${tenant.id}:${tenant.userId}`, 30, 60_000);
   if (!limit.allowed) return NextResponse.json({ error: "Demasiadas solicitudes. Intenta en breve" }, { status: 429 });
   try {
-    const { input, file } = await readCustomerEvidenceRequest(request);
+    const { input, file, purchaseOrderFile } = await readCustomerEvidenceRequest(request);
     const parsed = winActionSchema.safeParse(input);
     if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Revisa los datos" }, { status: 422 });
     const proposalId = (await context.params).proposalId;
     const actor = { ...tenant, userId: tenant.userId };
-    const view = file ? await actOnWin(tenant.id, proposalId, actor, parsed.data, file) : await actOnWin(tenant.id, proposalId, actor, parsed.data);
+    const view = purchaseOrderFile ? await actOnWin(tenant.id, proposalId, actor, parsed.data, file, purchaseOrderFile)
+      : file ? await actOnWin(tenant.id, proposalId, actor, parsed.data, file) : await actOnWin(tenant.id, proposalId, actor, parsed.data);
     if (parsed.data.action === "accept" || parsed.data.action === "decide") scheduleApprovalEmails(tenant.id, proposalId);
     return NextResponse.json(view, { headers: { "Cache-Control": "no-store" } });
   } catch (error) { return failure(error); }
