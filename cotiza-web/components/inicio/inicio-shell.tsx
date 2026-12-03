@@ -268,7 +268,7 @@ export function InicioShell({
                 <thead className="text-left text-zinc-600">
                   <tr>
                     <th className="py-2 pr-4 font-medium">Folio</th>
-                    <th className="py-2 pr-4 font-medium">Cliente</th>
+                    <th className="py-2 pr-4 font-medium">Cuenta</th>
                     <th className="py-2 font-medium">Vence</th>
                   </tr>
                 </thead>

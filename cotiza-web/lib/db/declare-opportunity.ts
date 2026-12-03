@@ -11,7 +11,7 @@ export async function declareOpportunity(tenantId: string, userId: string, input
     // Shared with initial quote creation, which allocates the same opportunity folios.
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`quote-create:${tenantId}`}, 0))`;
     const client = await tx.client.findFirst({ where: { tenant_id: tenantId, client_id: input.clientId, active: true } });
-    if (!client) throw new DeclarationError("Cliente no disponible", 404);
+    if (!client) throw new DeclarationError("Cuenta no disponible", 404);
     const prior = await tx.opportunities.findFirst({ where: { tenant_id: tenantId, intake_metadata: { path: ["declarationId"], equals: input.creationId } } });
     if (prior) {
       if (prior.owner_user_id !== userId || prior.client_id !== input.clientId || prior.title !== input.title) throw new DeclarationError("Esta solicitud ya se utilizó con otros datos", 409);

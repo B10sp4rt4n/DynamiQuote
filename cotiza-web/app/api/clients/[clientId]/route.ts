@@ -43,7 +43,7 @@ export async function PATCH(request: Request, context: RouteContext) {
   const client = await updateClientForTenant(clientId, tenant.id, parsed.data);
 
   if (!client) {
-    return NextResponse.json({ error: "Cliente no encontrado" }, { status: 404 });
+    return NextResponse.json({ error: "Cuenta no encontrada" }, { status: 404 });
   }
 
   return NextResponse.json({ client });

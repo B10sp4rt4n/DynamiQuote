@@ -447,7 +447,7 @@ export function ProposalInvoicePanel({ canPrepareInvoice, proposalId, recipientC
     <div ref={panel} className="min-w-0 rounded-lg border border-zinc-200 p-4">
       <p className="text-sm font-semibold text-zinc-900">Facturación (CFDI)</p>
       <p className="mt-1 text-xs text-zinc-500">
-        Datos del receptor para timbrar. Se prellenan si ya están capturados en el cliente.
+        Datos del receptor para timbrar. Se prellenan si ya están capturados en la cuenta.
       </p>
       <p className="mt-2 text-sm text-zinc-600">Factura nacional en {invoiceCurrency ?? "moneda pendiente"} e IVA 16%. Revisa la clasificación fiscal de cada partida. En PPD registra los pagos recibidos y emite su complemento.</p>
       {invoiceCurrency && !["MXN", "USD"].includes(invoiceCurrency) ? <p className="mt-2 text-sm text-amber-800">La moneda de esta propuesta aún no está habilitada para facturación.</p> : null}
@@ -592,7 +592,7 @@ export function ProposalInvoicePanel({ canPrepareInvoice, proposalId, recipientC
             onChange={(e) => setField("saveToClient", e.target.checked)}
             type="checkbox"
           />
-          Guardar estos datos en el cliente
+          Guardar estos datos en la cuenta
         </label>
       </div>
 

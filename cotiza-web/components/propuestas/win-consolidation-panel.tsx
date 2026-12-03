@@ -124,8 +124,8 @@ export function WinConsolidationPanel({ proposalId, tenantId }: { proposalId: st
       <p role="status" className="font-medium text-blue-950">{STATES[view.state]}</p>
       <p className="text-sm text-zinc-700">La aceptación del cliente abre las validaciones de tu empresa. Los KPIs de ganadas se actualizan al consolidar.</p>
       {view.document ? <div className="break-words rounded-lg border border-blue-300 bg-white p-4 text-sm text-zinc-800">
-        <p className="text-xs font-semibold uppercase tracking-wide text-zinc-600">Cliente</p>
-        <h3 className="mt-1 text-xl font-bold text-zinc-950">{view.document.customer ?? "Cliente por confirmar"}</h3>
+        <p className="text-xs font-semibold uppercase tracking-wide text-zinc-600">Cuenta</p>
+        <h3 className="mt-1 text-xl font-bold text-zinc-950">{view.document.customer ?? "Cuenta por confirmar"}</h3>
         <p className="mt-2 text-base font-semibold text-zinc-900">{view.document.projectName || view.document.quoteName || "Proyecto sin nombre"}</p>
         <p className="mt-2 font-semibold">{view.document.proposalNumber ?? "Folio por confirmar"}{view.document.opportunityNumber ? ` · ${view.document.opportunityNumber}` : ""}</p>
         <p className="mt-2">{view.document.amount !== null && view.document.currency ? `${view.document.amount.toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${view.document.currency} antes de IVA` : "Importe o moneda por confirmar"}</p>

@@ -36,7 +36,7 @@ it("shows areas only when their capabilities and role permit them", async () => 
   expect(areas()).toEqual(["Inicio", "Comercial", "Inteligencia"]);
 });
 it("resolves KPIs before the general proposals path and clients before configuration", async () => {
-  for (const [path, label, area] of [["/propuestas/kpis", "KPIs comerciales", "Inteligencia"], ["/clientes/123", "Clientes", "Comercial"], ["/configuracion/clientes", "Clientes", "Comercial"]]) {
+  for (const [path, label, area] of [["/propuestas/kpis", "KPIs comerciales", "Inteligencia"], ["/clientes/123", "Cuentas", "Comercial"], ["/configuracion/clientes", "Cuentas", "Comercial"]]) {
     state.path = path;
     await act(async () => root.render(<DashboardNav canAdminister />));
     expect(container.querySelector('[aria-current="page"]')?.textContent).toBe(label);

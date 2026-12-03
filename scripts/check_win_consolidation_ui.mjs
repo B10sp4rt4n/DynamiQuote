@@ -139,7 +139,7 @@ try {
       assert.equal(download.suggestedFilename(),'Autorizaciones_prueba.pdf');
       assert.deepEqual(await readFile(await download.path()),reportPdf);
     }
-    const search=page.getByRole('searchbox',{name:'Buscar por cliente, proyecto o folio'});
+    const search=page.getByRole('searchbox',{name:'Buscar por cuenta, proyecto o folio'});
     await search.fill('hidrolavadora');assert.equal(await page.locator('article:visible').count(),2);
     assert.equal(new URL(await printable.getAttribute('href'),origin).searchParams.get('q'),'hidrolavadora');
     await page.getByLabel('Contenido del reporte',{exact:true}).selectOption('history');

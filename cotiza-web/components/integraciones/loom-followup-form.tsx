@@ -24,7 +24,7 @@ export function LoomFollowupForm({ link, endpoint, tenantId }: Props) {
       if (!confirm) setReview(data);
       else {
         setReview(null); setExcerpt(""); setDescription(""); setDueDate("");
-        setMessage(data.unchanged ? "El seguimiento ya estaba guardado; se conservó una sola entrada." : data.kind === "task" ? "Tarea guardada en el expediente." : "Nota guardada en la bitácora del cliente.");
+        setMessage(data.unchanged ? "El seguimiento ya estaba guardado; se conservó una sola entrada." : data.kind === "task" ? "Tarea guardada en el expediente." : "Nota guardada en la bitácora de la cuenta.");
         router.refresh();
       }
     } catch (err) { if (!controller.signal.aborted) setError(err instanceof Error ? err.message : "No se pudo guardar el seguimiento"); }

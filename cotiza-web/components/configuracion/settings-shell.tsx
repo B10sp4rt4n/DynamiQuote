@@ -2046,7 +2046,7 @@ function IssuerProfilesTab({
             value={logoType}
           >
             <option value="issuer">Proveedor</option>
-            <option value="client">Cliente</option>
+            <option value="client">Cuenta</option>
           </select>
         </label>
 
@@ -2427,7 +2427,7 @@ export function SettingsShell({
           className="shrink-0 rounded-lg px-3 py-1.5 text-sm font-medium text-zinc-500 transition hover:bg-zinc-100 hover:text-zinc-900"
           href="/configuracion/clientes"
         >
-          Clientes
+          Cuentas
         </a>
       </div>
 

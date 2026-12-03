@@ -50,7 +50,7 @@ describe("deferred opportunity intake from quotation", () => {
   it("starts a new quotation without selecting or querying the previous customer's opportunity",async()=>{
     const old={...quote,quoteId:'old-quote',quoteGroupId:'COT-OLD',clientName:'Previous company',proposalName:'Previous pilot'};
     await act(async()=>root.render(<QuoteShell items={[old]} tenantName="Test"/>));
-    await input(container.querySelector('[aria-label="Cliente de la cotización"]')!, 'New customer');
+    await input(container.querySelector('[aria-label="Cuenta de la cotización"]')!, 'New customer');
     expect(container.querySelector('[aria-label="Contexto de la cotización seleccionada"]')).toBeNull();
     expect(container.textContent).not.toContain('Editor de partidas disponible');
     expect(m.fetch.mock.calls.some(([url])=>url.includes('old-quote'))).toBe(false);
@@ -71,11 +71,11 @@ describe("deferred opportunity intake from quotation", () => {
     expect(context().hidden).toBe(false);expect(context().textContent).toContain('OPP-OLD');
     await click('Nueva cotización');
     expect(context().hidden).toBe(true);
-    await input(container.querySelector('[aria-label="Cliente de la cotización"]')!, 'New customer');
+    await input(container.querySelector('[aria-label="Cuenta de la cotización"]')!, 'New customer');
     await input(container.querySelector('[aria-label="Nombre de la cotización"]')!, 'New service');
     await click('Volver a cotización seleccionada');expect(context().hidden).toBe(false);
     await click('Nueva cotización');
-    expect((container.querySelector('[aria-label="Cliente de la cotización"]') as HTMLInputElement).value).toBe('New customer');
+    expect((container.querySelector('[aria-label="Cuenta de la cotización"]') as HTMLInputElement).value).toBe('New customer');
     await click('Crear cotizacion');expect(context().hidden).toBe(false);
     expect(context().textContent).toContain('OPP-TEST');expect(context().textContent).not.toContain('OPP-OLD');
     const writes=m.fetch.mock.calls.filter(([,init])=>init?.method && init.method!=='GET');
@@ -84,13 +84,13 @@ describe("deferred opportunity intake from quotation", () => {
   });
   it("shows and submits the variable field when the tenant explicitly enables it", async () => {
     await renderShell(true);
-    await input(container.querySelector('[aria-label="Cliente de la cotización"]')!, "Synthetic company");
+    await input(container.querySelector('[aria-label="Cuenta de la cotización"]')!, "Synthetic company");
     await input(field("Guía comercial (opcional)"), "Renovación");
     await click("Crear cotizacion");
     expect(JSON.parse(m.fetch.mock.calls.find(([url]) => url === "/api/quotes")![1].body)).toMatchObject({ playbookName: "Renovación" });
   });
   it("creates immediately without CRM fields and shows the linked persistent reminder", async () => {
-    await renderShell(); await input(container.querySelector('[aria-label="Cliente de la cotización"]')!, "Synthetic company");
+    await renderShell(); await input(container.querySelector('[aria-label="Cuenta de la cotización"]')!, "Synthetic company");
     await click("Crear cotizacion");
     expect(container.querySelector('input[placeholder="Playbook"]')).toBeNull();
     expect(container.textContent).not.toContain("Guía comercial (opcional)");
@@ -108,7 +108,7 @@ describe("deferred opportunity intake from quotation", () => {
       if (url === "/api/quotes" && ++attempts === 1) throw Error("Respuesta interrumpida");
       return fallback(url, init);
     });
-    await renderShell(); await input(container.querySelector('[aria-label="Cliente de la cotización"]')!, "Synthetic company");
+    await renderShell(); await input(container.querySelector('[aria-label="Cuenta de la cotización"]')!, "Synthetic company");
     await click("Crear cotizacion");
     await act(async () => { button("Crear cotizacion").click(); button("Crear cotizacion").click(); }); await settle();
     const requests = m.fetch.mock.calls.filter(([url]) => url === "/api/quotes").map(([, init]) => JSON.parse(init.body));
@@ -117,7 +117,7 @@ describe("deferred opportunity intake from quotation", () => {
   it("requires selecting an available opportunity for the chosen catalog client", async () => {
     await renderShell();
     await act(async () => (container.querySelector('input[value="existing"]') as HTMLInputElement).click());
-    await input(container.querySelector('[aria-label="Cliente de la cotización"]')!, "Synthetic"); await settle(300);
+    await input(container.querySelector('[aria-label="Cuenta de la cotización"]')!, "Synthetic"); await settle(300);
     expect(button("Crear cotizacion").disabled).toBe(true);
     await act(async () => button("Synthetic company").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }))); await settle();
     const select = container.querySelector("fieldset select") as HTMLSelectElement;

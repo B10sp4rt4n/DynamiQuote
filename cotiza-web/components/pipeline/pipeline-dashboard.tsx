@@ -279,7 +279,7 @@ export function PipelineDashboard({
     const byId = new Map<string, string>();
     for (const opportunity of opportunities) {
       if (opportunity.clientId) {
-        byId.set(opportunity.clientId, opportunity.clientCompany?.trim() || "Cliente sin nombre");
+        byId.set(opportunity.clientId, opportunity.clientCompany?.trim() || "Cuenta sin nombre");
       }
     }
     return [...byId].map(([clientId, label]) => ({ clientId, label }))
@@ -356,7 +356,7 @@ export function PipelineDashboard({
           <p className="mt-1 text-2xl font-semibold text-zinc-900">
             {wonCycles.length > 0 ? averageDays(wonCycles) : summary.won.count > 0 ? "Aún sin cierres calculables" : "Aún sin ganadas"}
           </p>
-          <p className="text-xs text-zinc-500">Calculado con {wonCycles.length} de {summary.won.count} ganadas de los filtros de vendedor y cliente.</p>
+          <p className="text-xs text-zinc-500">Calculado con {wonCycles.length} de {summary.won.count} ganadas de los filtros de vendedor y cuenta.</p>
           <div className="mt-3 flex flex-wrap gap-2">
             {([
               { filter: "calculable", label: "Incluidas en el promedio", count: wonCycles.length },

@@ -93,7 +93,7 @@ export function getBusinessFollowUp(input: {
   }
   if (stage === "paused") return { label: "Revisar pausa y seguimiento", href: `${base}#resumen-negocio`, message: "El negocio está pausado. Consulta el motivo y la fecha para retomarlo en Revisar oportunidad." };
   if (stage === "lost" || stage === "no_decision") return { label: "Consultar antecedentes del cierre", href: `${base}#propuestas`, message: "El negocio está cerrado. Conserva sus documentos y consulta el resultado registrado." };
-  if (!input.clientId) return { label: "Revisar datos del negocio", href: `${base}#datos-oportunidad`, message: "El negocio no tiene un cliente asociado. Revisa sus datos antes de continuar con la cotización." };
+  if (!input.clientId) return { label: "Revisar datos del negocio", href: `${base}#datos-oportunidad`, message: "El negocio no tiene una cuenta asociada. Revisa sus datos antes de continuar con la cotización." };
   const active = proposals.find(proposal => proposal.outcome === null);
   if (active) return { label: isProposalAuthorized(active) ? "Revisar propuesta autorizada" : "Revisar propuesta", href: proposalLink(active.proposal_id), message: "Continúa con la propuesta vinculada y registra el resultado cuando el cliente tome una decisión." };
   const quote = quotes.find(quote => quote.status !== "archived");

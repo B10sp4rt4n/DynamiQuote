@@ -35,7 +35,7 @@ export async function POST(request: Request) {
   const client = await getClientByIdForTenant(parsed.data.clientId, tenant.id);
 
   if (!client) {
-    return NextResponse.json({ error: "Cliente no encontrado" }, { status: 404 });
+    return NextResponse.json({ error: "Cuenta no encontrada" }, { status: 404 });
   }
 
   const taskId = await createTaskForTenant(tenant.id, {

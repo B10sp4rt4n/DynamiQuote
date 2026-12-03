@@ -31,7 +31,7 @@ export default async function FiscalPage() {
         <Link href={`/propuestas?proposalId=${encodeURIComponent(item.proposalId)}`} className="inline-flex min-h-11 items-center gap-2 rounded text-sm font-semibold underline underline-offset-4 focus-visible:outline-2">
           {item.formal?.proposalNumber || item.proposalId}
         </Link>
-        <p className="break-words text-sm text-zinc-600">{item.formal?.recipientCompany || "Cliente sin nombre"}</p>
+        <p className="break-words text-sm text-zinc-600">{item.formal?.recipientCompany || "Cuenta sin nombre"}</p>
       </li>)}
     </ul> : <p className="mt-6 text-sm text-zinc-600">No hay propuestas ganadas disponibles para tu sesión.</p>}
     {page.hasMore ? <p className="mt-4 text-sm text-zinc-600">Se muestran las propuestas ganadas más recientes. <Link className="underline" href="/propuestas?outcome=won">Consultar más propuestas</Link></p> : null}

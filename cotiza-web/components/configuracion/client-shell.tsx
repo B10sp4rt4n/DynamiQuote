@@ -421,7 +421,7 @@ export function ClientShell({ clientLogos, initialClients, csfEnabled = false }:
 
   async function handleDeleteContact(contact: ClientContact) {
     if (!editingClient) return;
-    if (!confirm(`¿Borrar a ${contact.firstName} de los contactos de este cliente?`)) return;
+    if (!confirm(`¿Borrar a ${contact.firstName} de los contactos de esta cuenta?`)) return;
 
     try {
       const res = await fetch(`/api/clients/${editingClient.clientId}/contacts/${contact.contactId}`, {
@@ -635,7 +635,7 @@ export function ClientShell({ clientLogos, initialClients, csfEnabled = false }:
       }
       setLogoFile(null);
       setLogoName("");
-      setMessage({ text: "Logo cargado y seleccionado para este cliente.", type: "success" });
+      setMessage({ text: "Logo cargado y seleccionado para esta cuenta.", type: "success" });
     } catch {
       setMessage({ text: "Error de conexión al cargar el logo.", type: "error" });
     } finally {
@@ -692,11 +692,11 @@ export function ClientShell({ clientLogos, initialClients, csfEnabled = false }:
       const data = (await res.json()) as { client?: ClientSummary; error?: unknown };
 
       if (!res.ok || !data.client) {
-        setMessage({ text: "No se pudo guardar el cliente. Intenta nuevamente.", type: "error" });
+        setMessage({ text: "No se pudo guardar la cuenta. Intenta nuevamente.", type: "error" });
         return;
       }
 
-      setMessage({ text: editingClient ? "Cliente actualizado." : "Cliente creado.", type: "success" });
+      setMessage({ text: editingClient ? "Cuenta actualizada." : "Cuenta creada.", type: "success" });
 
       // Actualizar lista local
       if (editingClient) {
@@ -744,12 +744,12 @@ export function ClientShell({ clientLogos, initialClients, csfEnabled = false }:
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-semibold tracking-tight text-slate-950">Clientes</h1>
+            <h1 className="text-2xl font-semibold tracking-tight text-slate-950">Cuentas</h1>
             <span className="inline-flex items-center rounded-full bg-zinc-100 px-2.5 py-0.5 text-xs font-medium text-zinc-600">
               {clients.length} {clients.length === 1 ? "cuenta" : "cuentas"}
             </span>
           </div>
-          <p className="mt-1 text-sm text-zinc-500">Catálogo de clientes del tenant. Los datos se reutilizan en cotizaciones y propuestas.</p>
+          <p className="mt-1 text-sm text-zinc-500">Cuentas comerciales de tu empresa: prospectos y clientes en un mismo catálogo. Reutiliza sus datos en oportunidades, cotizaciones y propuestas.</p>
         </div>
         <button
           className="inline-flex items-center gap-2 rounded-lg bg-slate-950 px-4 py-2 text-sm font-medium text-white transition hover:bg-slate-800"
@@ -757,7 +757,7 @@ export function ClientShell({ clientLogos, initialClients, csfEnabled = false }:
           type="button"
         >
           <IconPlus className="h-4 w-4" />
-          Nuevo cliente
+          Nueva cuenta
         </button>
       </div>
 
@@ -774,7 +774,7 @@ export function ClientShell({ clientLogos, initialClients, csfEnabled = false }:
       {clients.length === 0 ? (
         <div className="rounded-xl border border-dashed border-zinc-300 bg-white px-6 py-12 text-center">
           <p className="text-sm text-zinc-500">
-            {search.trim() ? "No hay clientes que coincidan con la búsqueda." : "Aún no hay clientes. Crea el primero."}
+            {search.trim() ? "No hay cuentas que coincidan con la búsqueda." : "Aún no hay cuentas. Crea la primera."}
           </p>
         </div>
       ) : (
@@ -822,7 +822,7 @@ export function ClientShell({ clientLogos, initialClients, csfEnabled = false }:
                           }`}
                         >
                           <span className={`h-1.5 w-1.5 rounded-full ${client.active ? "bg-emerald-500" : "bg-zinc-400"}`} />
-                          {client.active ? "Activo" : "Inactivo"}
+                          {client.active ? "Activa" : "Inactiva"}
                         </span>
                       </td>
                       <td className="px-4 py-3">
@@ -869,7 +869,7 @@ export function ClientShell({ clientLogos, initialClients, csfEnabled = false }:
             </table>
             <div className="flex items-center justify-between border-t border-zinc-100 bg-zinc-50 px-4 py-2.5">
               <span className="text-xs text-zinc-400">
-                {clients.length} {clients.length === 1 ? "cliente" : "clientes"}
+                {clients.length} {clients.length === 1 ? "cuenta" : "cuentas"}
               </span>
             </div>
           </div>
@@ -900,7 +900,7 @@ export function ClientShell({ clientLogos, initialClients, csfEnabled = false }:
                       }`}
                     >
                       <span className={`h-1.5 w-1.5 rounded-full ${client.active ? "bg-emerald-500" : "bg-zinc-400"}`} />
-                      {client.active ? "Activo" : "Inactivo"}
+                      {client.active ? "Activa" : "Inactiva"}
                     </span>
                   </div>
                   <div className="mt-3 space-y-1 border-t border-zinc-100 pt-3">
@@ -967,7 +967,7 @@ export function ClientShell({ clientLogos, initialClients, csfEnabled = false }:
           <div className={`flex w-full ${csfEnabled ? "max-w-4xl" : "max-w-lg"} max-h-[calc(100vh-2rem)] flex-col overflow-hidden rounded-xl bg-white shadow-xl`}>
             <div className="flex items-center justify-between border-b border-zinc-200 px-6 py-4">
               <h2 className="text-base font-semibold text-zinc-900">
-                {editingClient ? "Editar cliente" : "Nuevo cliente"}
+                {editingClient ? "Editar cuenta" : "Nueva cuenta"}
               </h2>
               <button
                 className="text-zinc-400 hover:text-zinc-700"
@@ -1083,7 +1083,7 @@ export function ClientShell({ clientLogos, initialClients, csfEnabled = false }:
                 />
               </div>
               <div className="sm:col-span-2">
-                <label className="mb-1 block text-xs font-medium text-zinc-700">Logo del cliente</label>
+                <label className="mb-1 block text-xs font-medium text-zinc-700">Logo de la cuenta</label>
                 <select
                   className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900"
                   onChange={(e) => setField("clientLogoId", e.target.value)}
@@ -1100,7 +1100,7 @@ export function ClientShell({ clientLogos, initialClients, csfEnabled = false }:
                 <p className="mt-1 text-xs text-zinc-500">Puedes elegir uno existente o subir uno nuevo aquí mismo.</p>
               </div>
               <div className="sm:col-span-2 rounded-lg border border-dashed border-zinc-300 bg-zinc-50 p-3">
-                <p className="text-xs font-medium text-zinc-700">Subir nuevo logo de cliente</p>
+                <p className="text-xs font-medium text-zinc-700">Subir nuevo logo de cuenta</p>
                 <div className="mt-2 grid gap-2 sm:grid-cols-[1fr_auto]">
                   <input
                     accept="image/png,image/jpeg,image/jpg,image/webp,image/svg+xml"
@@ -1179,7 +1179,7 @@ export function ClientShell({ clientLogos, initialClients, csfEnabled = false }:
                 <textarea
                   className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900"
                   onChange={(e) => setField("notes", e.target.value)}
-                  placeholder="Notas internas del cliente"
+                  placeholder="Notas internas de la cuenta"
                   rows={3}
                   value={form.notes}
                 />

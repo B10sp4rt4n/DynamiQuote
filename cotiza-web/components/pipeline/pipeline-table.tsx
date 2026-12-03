@@ -97,16 +97,16 @@ export function PipelineTable({
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-100 px-4 py-3">
         <div className="flex flex-wrap items-center gap-3">
           <label className="flex min-w-0 max-w-full items-center gap-2 text-sm text-zinc-700">
-            Cliente:
+            Cuenta:
             <select
-              aria-label="Filtrar por cliente"
+              aria-label="Filtrar por cuenta"
               className="min-h-11 min-w-0 max-w-[15rem] rounded-md border border-zinc-300 bg-white px-2 py-1 text-sm text-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
               onChange={(event) => onClientFilterChange(event.target.value === "__without_client__" ? null : event.target.value)}
               value={clientFilter ?? "__without_client__"}
             >
-              <option value="">Todos los clientes</option>
+              <option value="">Todas las cuentas</option>
               {clients.map((client) => <option key={client.clientId} value={client.clientId}>{client.label}</option>)}
-              <option value="__without_client__">Sin cliente asociado</option>
+              <option value="__without_client__">Sin cuenta asociada</option>
             </select>
           </label>
           <label className="flex items-center gap-2 text-sm text-zinc-600">
@@ -137,10 +137,10 @@ export function PipelineTable({
             </select>
           </label>
           <input
-            aria-label="Buscar título, folio o cliente"
+            aria-label="Buscar título, folio o cuenta"
             className="w-56 rounded-md border border-zinc-300 bg-white px-2 py-1 text-sm text-zinc-900 placeholder:text-zinc-400"
             onChange={(event) => onSearchChange(event.target.value)}
-            placeholder="Buscar título, folio o cliente..."
+            placeholder="Buscar título, folio o cuenta..."
             type="search"
             value={search}
           />
@@ -152,7 +152,7 @@ export function PipelineTable({
 
       {filtered.length === 0 ? (
         <p className="px-4 py-10 text-center text-sm text-zinc-500">
-          {search.trim().length > 0 ? "Ningún título, folio o cliente coincide con la búsqueda." : "Sin oportunidades para este filtro."}
+          {search.trim().length > 0 ? "Ningún título, folio o cuenta coincide con la búsqueda." : "Sin oportunidades para este filtro."}
         </p>
       ) : (
         <div className="overflow-x-auto">
@@ -161,7 +161,7 @@ export function PipelineTable({
               <tr className="border-b border-zinc-100 text-xs text-zinc-500">
                 <th className="px-4 py-2 font-medium">Título</th>
                 <th className="px-4 py-2 font-medium">Folio</th>
-                <th className="px-4 py-2 font-medium">Cliente</th>
+                <th className="px-4 py-2 font-medium">Cuenta</th>
                 <th className="px-4 py-2 font-medium">Monto</th>
                 <th className="px-4 py-2 font-medium">Inicio</th>
                 <th className="px-4 py-2 font-medium">Cierre real</th>
@@ -181,10 +181,10 @@ export function PipelineTable({
                   <td className="px-4 py-2.5">
                     {opp.clientId ? (
                       <Link className="font-medium text-zinc-600 hover:underline" href={`/clientes/${opp.clientId}`}>
-                        {opp.clientCompany ?? "Ver cliente"}
+                        {opp.clientCompany ?? "Ver cuenta"}
                       </Link>
                     ) : (
-                      <span className="text-zinc-400">Sin cliente</span>
+                      <span className="text-zinc-400">Sin cuenta</span>
                     )}
                   </td>
                   <td className="px-4 py-2.5 text-zinc-700">{opp.amountUnestimated ? <span>Por estimar</span> : <OpportunityAmount amount={opp.amount} options={opp.commercialOptions} relationship={opp.proposalRelationship} opportunityId={opp.opportunityId} canChoose={canChooseOptions} stage={opp.stage} />}</td>

@@ -1524,7 +1524,7 @@ export function ProposalShell({
               <input
                 className="w-full rounded-lg border border-zinc-300 bg-zinc-50 px-3 py-1.5 text-sm text-zinc-800 placeholder:text-zinc-400"
                 onChange={(event) => setSearchQuery(event.target.value)}
-                placeholder="Buscar por folio, cliente, asunto o vendedor..."
+                placeholder="Buscar por folio, cuenta, asunto o vendedor..."
                 type="search"
                 value={searchQuery}
               />
@@ -1535,7 +1535,7 @@ export function ProposalShell({
               >
                 <option value="date_desc">Mas recientes</option>
                 <option value="date_asc">Mas antiguas</option>
-                <option value="client_asc">Cliente A-Z</option>
+                <option value="client_asc">Cuenta A-Z</option>
                 <option value="status_asc">Estado A-Z</option>
               </select>
             </div>
@@ -1545,7 +1545,7 @@ export function ProposalShell({
               <thead className="sticky top-0 z-10 bg-zinc-50 text-left text-zinc-600">
               <tr>
                 <th className="px-4 py-3 font-medium">Propuesta</th>
-                <th className="px-4 py-3 font-medium">Cliente</th>
+                <th className="px-4 py-3 font-medium">Cuenta</th>
                 <th className="px-4 py-3 font-medium">Autorización y envío</th>
                 <th className="px-4 py-3 font-medium">Fecha</th>
               </tr>
@@ -1573,7 +1573,7 @@ export function ProposalShell({
                       </Link>
                     </td>
                     <td className="px-4 py-3 text-zinc-900">
-                      {item.formal?.recipientCompany ?? "Sin cliente"}
+                      {item.formal?.recipientCompany ?? "Sin cuenta"}
                     </td>
                     <td className="px-4 py-3 text-zinc-600">
                       <div className="flex flex-col gap-1">
@@ -1599,7 +1599,7 @@ export function ProposalShell({
                 <tr>
                   <td className="px-4 py-4 text-sm text-zinc-500" colSpan={4}>
                     {searchQuery.trim().length > 0
-                      ? "Ningun folio, cliente, asunto o vendedor coincide con la busqueda."
+                      ? "Ningun folio, cuenta, asunto o vendedor coincide con la busqueda."
                       : "No hay propuestas para el filtro seleccionado."}
                   </td>
                 </tr>
@@ -1848,7 +1848,7 @@ export function ProposalShell({
                     disabled={!canEditContent}
                     id="recipient-company"
                     onChange={(event) => setRecipientCompany(event.target.value)}
-                    placeholder="Nombre de empresa cliente"
+                    placeholder="Nombre de la empresa o cuenta"
                     value={recipientCompany}
                   />
                 </div>

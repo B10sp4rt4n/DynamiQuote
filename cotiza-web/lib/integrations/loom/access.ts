@@ -25,7 +25,7 @@ export async function authorizeLoom(request: Request, kind: "client" | "opportun
   if (kind === "opportunity" && !opportunity) throw new LoomError("Oportunidad no encontrada", 404);
   const clientId = opportunity?.client_id ?? id;
   const client = await prisma.client.findFirst({ where: { tenant_id: tenant.id, client_id: clientId }, select: { client_id: true } });
-  if (!client) throw new LoomError("Cliente no encontrado", 404);
+  if (!client) throw new LoomError("Cuenta no encontrada", 404);
   const limit = enforceRateLimit("loom:" + request.method + ":" + tenant.id + ":" + tenant.userId, request.method === "POST" ? 8 : 40, 60_000);
   if (!limit.allowed) throw new LoomError("Demasiadas consultas. Intenta en un minuto", 429, "60");
   return { tenantId: tenant.id, actorId: tenant.userId, connectionKey: config.connectionKey, clientId, opportunityId: opportunity?.opportunity_id ?? null };

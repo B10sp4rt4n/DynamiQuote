@@ -71,7 +71,7 @@ export function MercadoLibreInbox({ initial, ready, tenantName, callback }: {
     <div className="rounded-xl border border-zinc-200 bg-white p-5">
       <h2 className="font-semibold">2. Consulta e importa tus ventas</h2>
       <p className="mt-2 text-sm text-zinc-600">Cada consulta importa hasta 50 ventas. Las órdenes repetidas se actualizan conservando sus cambios.</p>
-      <p className="mt-2 text-sm text-zinc-600">Esta bandeja prepara la integración comercial y fiscal. Las ventas todavía no generan clientes, oportunidades, indicadores ni facturas.</p>
+      <p className="mt-2 text-sm text-zinc-600">Esta bandeja prepara la integración comercial y fiscal. Las ventas todavía no generan cuentas, oportunidades, indicadores ni facturas.</p>
       <div className="mt-4 flex flex-wrap gap-3"><button className={button} disabled={!connected || !ready || busy} onClick={() => void run("sync", 0)}>Consultar ventas recientes</button>
         {nextRemote !== null ? <button className={button} disabled={!connected || busy} onClick={() => void run("sync", nextRemote)}>Importar siguientes 50</button> : null}</div>
       {inbox.connection?.lastSyncAt ? <p className="mt-3 text-xs text-zinc-500">Última consulta (CDMX): {new Date(inbox.connection.lastSyncAt).toLocaleString("es-MX", { timeZone: "America/Mexico_City" })}</p> : null}
