@@ -4,6 +4,7 @@ import type {Prisma} from '@prisma/client';
 import {z} from 'zod';
 import {withRecurringScope,withRecurringPreparationScope,type RecurringActor} from './recurring-services';
 import {readRecurringPreview,readPreparedPeriod,type RecurringPreview} from './recurring-preview';
+import {recurringInvoiceReserved} from './recurring-invoice-records';
 import {RECURRING_TENANT_ID,RecurringError,planPeriods,recurringCalendarStart,todayInZone,type RecurringTerms} from '@/lib/domain/recurring-services';
 import {assertPreparationReviewable,preparationActionSchema,preparationPolicySchema,preparedPeriodSchema,preparationSubtotal,
  type PreparationAction,type PreparationPolicy,type PreparedPeriod,type PreparationWorkspace} from '@/lib/domain/recurring-preparation';
@@ -59,7 +60,7 @@ async function workspace(tx:Tx,actor:RecurringActor,id:string):Promise<Preparati
  const periods=[];
  for(const row of rows.reverse()){
   const start=civil(row.start),base=await readRecurringPreview(tx,actor,id,start),draft=await readPreparedPeriod(tx,actor.tenantId,id,start);
-  periods.push({start,end:civil(row.end),prepareOn:civil(row.prepare_on),termsRevision:row.terms_revision,invoiceLinked:await isLinked(tx,actor,id,start),draft,
+  periods.push({start,end:civil(row.end),prepareOn:civil(row.prepare_on),termsRevision:row.terms_revision,invoiceLinked:await isLinked(tx,actor,id,start),invoicePrepared:await recurringInvoiceReserved(tx,actor.tenantId,id,start),draft,
    sourceChanged:!!draft&&draft.sourceFingerprint!==preparationSourceFingerprint(base),subtotal:draft?preparationSubtotal(draft.lines):preparationSubtotal(initialDraft(base,row.terms_revision,config??{vatRate:'0.16'},actor.actorId).lines),currency:base.terms.currency});
  }
  return {policy:config?{enabled:config.enabled,vatRate:config.vatRate,paymentMethod:config.paymentMethod,paymentForm:config.paymentForm}:null,policyRevision:config?.revision??0,periods,schedulerEnabled:recurringSchedulerEnabled()};
@@ -91,7 +92,7 @@ async function prepareDue(tx:Tx,actor:RecurringActor,id:string,row:Agreement,con
    AND l.coverage_start=recurring_periods.coverage_start) ORDER BY coverage_start LIMIT 24`;
  for(const period of due){
   const start=civil(period.start);
-  if(row.generation_floor&&start<civil(row.generation_floor)||await isLinked(tx,actor,id,start)||await readPreparedPeriod(tx,actor.tenantId,id,start))continue;
+  if(row.generation_floor&&start<civil(row.generation_floor)||await isLinked(tx,actor,id,start)||await recurringInvoiceReserved(tx,actor.tenantId,id,start)||await readPreparedPeriod(tx,actor.tenantId,id,start))continue;
   const base=await readRecurringPreview(tx,actor,id,start),draft=initialDraft(base,period.terms_revision,config,actor.actorId);
   await append(tx,actor,id,'period.preparation',draft);prepared++;
  }
@@ -109,6 +110,7 @@ export async function actOnRecurringPreparation(actor:RecurringActor,id:string,i
    await prepareDue(tx,actor,id,row,action.policy);
   }else{
    if(await isLinked(tx,actor,id,action.start))throw new RecurringError('Este periodo ya tiene una factura vinculada; sus cambios requieren el flujo de corrección fiscal',409);
+   if(await recurringInvoiceReserved(tx,actor.tenantId,id,action.start))throw new RecurringError('Este periodo ya tiene una prefactura fiscal. Conserva su revisión y consulta la facturación del periodo',409);
    const base=await readRecurringPreview(tx,actor,id,action.start),current=await readPreparedPeriod(tx,actor.tenantId,id,action.start);
    if((current?.revision??0)!==action.expectedRevision)throw new RecurringError('El borrador cambió. Actualiza antes de continuar',409);
    const rows=await tx.$queryRaw<{terms_revision:number}[]>`SELECT terms_revision FROM recurring_periods WHERE tenant_id=${actor.tenantId} AND agreement_id=${id}::uuid AND coverage_start=${action.start}::date`;

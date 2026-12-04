@@ -16,9 +16,9 @@ function nextPeriodStart(agreement?:RecurringView) {
   if(!agreement)return '';
   try{return agreement.status==='paused'&&subscriptionMode(agreement.terms)==='annual'?todayInZone(agreement.terms.timezone):agreement.periods.length?agreement.periods.at(-1)!.end:boundary(agreement.terms,0);}catch{return '';}
 }
-function agreementLocation(id?:string) {
+function agreementLocation(id?:string,billing=false) {
   const url=new URL(window.location.href);
-  if(id){url.searchParams.set('agreementId',id);url.hash='detalle-acuerdo';}
+  if(id){url.searchParams.set('agreementId',id);url.hash=billing?'facturacion-periodos':'detalle-acuerdo';}
   else{url.searchParams.delete('agreementId');url.hash='';}
   window.history.replaceState(window.history.state,'',url);
 }
@@ -31,10 +31,12 @@ export function RecurringServicesPanel({tenantId,initialWorkspace,initialAgreeme
   const [detailOpen,setDetailOpen]=useState(initialAgreement?1:0);
   const requestId=useRef<string|null>(null),controller=useRef<AbortController|null>(null);
   const editorHeading=useRef<HTMLHeadingElement>(null);
+  const billingSection=useRef<HTMLDivElement>(null);
   useEffect(()=>{
     if(!detailOpen)return;
-    editorHeading.current?.focus({preventScroll:true});
-    editorHeading.current?.scrollIntoView?.({block:'start',behavior:'instant'});
+    const target=window.location.hash==='#facturacion-periodos'?billingSection.current:editorHeading.current;
+    target?.focus({preventScroll:true});
+    target?.scrollIntoView?.({block:'start',behavior:'instant'});
   },[detailOpen]);
   const headers={'X-Tenant-Context':tenantId};
   const load=useCallback(async(search='',before?:string)=>{
@@ -65,8 +67,8 @@ export function RecurringServicesPanel({tenantId,initialWorkspace,initialAgreeme
     }
     void readContacts();return()=>abort.abort();
   },[tenantId,terms.clientId,needsContact]);
-  function select(agreement:RecurringView) {
-    setDetailOpen(value=>value+1);agreementLocation(agreement.id);
+  function select(agreement:RecurringView,billing=false) {
+    setDetailOpen(value=>value+1);agreementLocation(agreement.id,billing);
     setSelected(agreement);setTerms(agreement.terms);setError(null);setNotice(null);setEvidence('');setUncertain(false);
     requestId.current=null;setCount(agreement.terms.cadence==='annual'?1:3);
     setFrom(nextPeriodStart(agreement));
@@ -131,7 +133,7 @@ export function RecurringServicesPanel({tenantId,initialWorkspace,initialAgreeme
     <section aria-label="Cartera" className="rounded-xl border border-zinc-300 bg-white p-4">
       <div className="flex flex-wrap justify-between gap-3"><h2 className="text-xl font-semibold">Acuerdos registrados</h2><div className="flex flex-wrap gap-3"><button className={button} disabled={busy||uncertain} onClick={()=>newAgreement(true)}>Incorporar servicio existente</button><button className={button} disabled={busy||uncertain} onClick={()=>newAgreement()}>Nuevo acuerdo</button></div></div>
       <p className="mt-2 text-sm text-zinc-700">Avisos sobre la vigencia del contrato y su preaviso. Revisa por separado la cobertura de licencias, la facturación y los pagos.</p>
-      <ul className="mt-3 grid gap-3 sm:grid-cols-2">{workspace?.agreements.map(a=><li key={a.id} className="min-w-0 rounded-lg border border-zinc-300 p-3"><p className="font-semibold break-words">{a.number} · {a.terms.title}</p>{a.terms.commercialOrigin?<p className="mt-1 break-words text-sm font-semibold text-indigo-950">{recurringOriginLabels[a.terms.commercialOrigin.kind]} · {a.terms.commercialOrigin.serviceReference||'Referencia pendiente'}</p>:null}<p className="text-sm">{status[a.status]} · {a.terms.contractKind?contractLabels[a.terms.contractKind]:'Plazo contractual pendiente'} · {a.terms.cadence?cadenceLabels[a.terms.cadence]:'Frecuencia pendiente'} · {a.terms.currency??'Moneda pendiente'} · {a.missing.length} datos por completar</p><RecurringRenewalNotice review={a.renewalReview}/><button className={`${button} mt-2`} disabled={busy||uncertain} onClick={()=>select(a)}>Abrir acuerdo</button></li>)}</ul>
+      <ul className="mt-3 grid gap-3 sm:grid-cols-2">{workspace?.agreements.map(a=><li key={a.id} className="min-w-0 rounded-lg border border-zinc-300 p-3"><p className="font-semibold break-words">{a.number} · {a.terms.title}</p>{a.terms.commercialOrigin?<p className="mt-1 break-words text-sm font-semibold text-indigo-950">{recurringOriginLabels[a.terms.commercialOrigin.kind]} · {a.terms.commercialOrigin.serviceReference||'Referencia pendiente'}</p>:null}<p className="text-sm">{status[a.status]} · {a.terms.contractKind?contractLabels[a.terms.contractKind]:'Plazo contractual pendiente'} · {a.terms.cadence?cadenceLabels[a.terms.cadence]:'Frecuencia pendiente'} · {a.terms.currency??'Moneda pendiente'} · {a.missing.length} datos por completar</p><RecurringRenewalNotice review={a.renewalReview}/><button className={`${button} mt-2`} disabled={busy||uncertain} onClick={()=>select(a)}>Abrir acuerdo</button><button className={`${button} ml-2 mt-2 bg-blue-900 text-white`} disabled={busy||uncertain} onClick={()=>select(a,true)}>Facturar periodos</button></li>)}</ul>
       {workspace?.agreements.length===0?<p className="mt-3">Aún no hay acuerdos. Puedes comenzar con un borrador y completar sus condiciones.</p>:null}
       {workspace?.hasMore?<button className={`${button} mt-3`} disabled={busy} onClick={()=>void load(clientSearch,workspace.agreements.at(-1)?.number)}>Ver más acuerdos</button>:null}
     </section>
@@ -232,7 +234,7 @@ export function RecurringServicesPanel({tenantId,initialWorkspace,initialAgreeme
       <div className="mt-4 overflow-x-auto"><table className="w-full text-left text-sm"><caption className="mb-2 text-left">Periodos planeados · no son facturas ni pagos · últimos 120</caption><thead><tr>{['Inicio','Fin exclusivo','Preparar','Pago esperado','Revisión'].map(t=><th className="p-2" key={t} scope="col">{t}</th>)}</tr></thead><tbody>{selected.periods.map(period=><tr className="border-t border-zinc-200" key={period.start}><td className="p-2 whitespace-nowrap">{day(period.start)}</td><td className="p-2 whitespace-nowrap">{day(period.end)}</td><td className="p-2 whitespace-nowrap">{day(period.prepareOn)}</td><td className="p-2 whitespace-nowrap">{day(period.dueOn)}</td><td className="p-2">{period.termsRevision}</td></tr>)}</tbody></table></div>
       {selected.periods.length===0?<p className="mt-2">Todavía no hay periodos registrados.</p>:null}
     </section>:null}
-    {selected?<RecurringBillingPanel key={`${selected.id}:${selected.revision}`} tenantId={tenantId} agreementId={selected.id} revision={selected.revision} locked={locked||dirty}/>:null}
+    {selected?<div id="facturacion-periodos" ref={billingSection} tabIndex={-1} className="scroll-mt-4 rounded focus:outline-2 focus:outline-offset-4 focus:outline-indigo-600"><RecurringBillingPanel key={`${selected.id}:${selected.revision}`} tenantId={tenantId} agreementId={selected.id} revision={selected.revision} locked={locked||dirty}/></div>:null}
   </div>;
 }
 

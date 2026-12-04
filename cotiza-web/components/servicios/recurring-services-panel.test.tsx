@@ -16,6 +16,14 @@ async function change(label:string,value:string){await act(async()=>{const eleme
 beforeEach(()=>{window.history.replaceState(null,'','/servicios-recurrentes');vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);vi.stubGlobal('fetch',fetcher);fetcher.mockReset();host=document.createElement('div');document.body.append(host);root=createRoot(host);});
 afterEach(async()=>{await act(async()=>root.unmount());host.remove();vi.unstubAllGlobals();vi.useRealTimers();});
 async function open(){await act(async()=>root.render(<RecurringServicesPanel tenantId="synthetic" initialWorkspace={workspace()}/>));await act(async()=>button('Abrir acuerdo').click());}
+it('opens period invoicing directly from the agreement card without creating or issuing a document',async()=>{
+ await act(async()=>root.render(<RecurringServicesPanel tenantId="synthetic" initialWorkspace={workspace()}/>));
+ await act(async()=>button('Facturar periodos').click());
+ expect(window.location.hash).toBe('#facturacion-periodos');
+ expect(new URL(window.location.href).searchParams.get('agreementId')).toBe(agreement().id);
+ expect(document.activeElement).toBe(host.querySelector('#facturacion-periodos'));
+ expect(fetcher).not.toHaveBeenCalled();
+});
 it('incorporates an existing service as a draft with optional sale provenance and no inferred commercial terms',async()=>{
  await act(async()=>root.render(<RecurringServicesPanel tenantId="synthetic" initialWorkspace={workspace()}/>));
  await act(async()=>button('Incorporar servicio existente').click());

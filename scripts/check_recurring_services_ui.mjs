@@ -34,13 +34,25 @@ try {
   browser=await chromium.launch({headless:true,...(process.env.CHROMIUM_EXECUTABLE?{executablePath:process.env.CHROMIUM_EXECUTABLE}:{}),args:['--no-sandbox','--disable-dev-shm-usage',...(process.env.RECURRING_CHROMIUM_SINGLE_PROCESS?['--single-process','--no-zygote','--no-process-singleton']:[])]});
   const page=await browser.newPage({viewport:{width,height:1000},timezoneId:'America/Mexico_City'}),errors=[],writes=[];
   await page.clock.setFixedTime(new Date('2030-06-15T18:00:00Z'));
-  page.on('pageerror',error=>errors.push(error.message));let agreement=null,drop=false,sequence=0,billingLinked=false;const billingWrites=[];let prepared=null,preparationPolicy=null,policyRevision=0;const preparationWrites=[];
+  page.on('pageerror',error=>errors.push(error.message));let agreement=null,drop=false,sequence=0,billingLinked=false;const billingWrites=[];let prepared=null,preparationPolicy=null,policyRevision=0,monthlyInvoice=null;const preparationWrites=[],invoiceWrites=[];
   const invoiceUuid='cccccccc-dddd-4eee-8fff-000000000000';
   const billingData=()=>({periods:[{start:'2030-01-31',end:'2030-02-28',prepareOn:'2030-01-31',termsRevision:1,subtotal:prepared?.lines[0].quantity==='3'?'375.75':'250.50',currency:'MXN',invoice:billingLinked?{id:'bbbbbbbb-cccc-4ddd-8eee-000000000000',uuid:invoiceUuid,proposalId:'synthetic-proposal',number:'A-1',issuedAt:'2030-03-02T10:00:00',subtotal:prepared?.lines[0].quantity==='3'?'375.75':'250.50',currency:'MXN',linkedAt:'2030-03-03T10:00:00Z',replacesId:null,fiscalState:'unverified',checkedAt:null,satCheckedAt:null,replacementUuid:null,historyCount:1}:null}],totalPeriods:1,totalLinked:billingLinked?1:0,nextUnlinkedStart:billingLinked?null:'2030-01-31',candidates:[{proposalId:'synthetic-proposal',uuid:invoiceUuid,number:'A-1',issuedAt:'2030-03-02T10:00:00',subtotal:prepared?.lines[0].quantity==='3'?'375.75':'250.50',currency:'MXN'}],candidatesTruncated:false});
   await page.route('**/*',async route=>{
    const req=route.request(),url=new URL(req.url());assert.equal(url.origin,origin);
    if(!url.pathname.startsWith('/api/'))return route.continue();
    assert.equal(req.headers()['x-tenant-context'],'synthetic-tenant');
+   if(url.pathname.endsWith('/invoice')) {
+    if(req.method()==='POST'){
+     const body=req.postDataJSON();invoiceWrites.push(body);assert.equal(body.start,'2030-01-31');
+     if(body.action==='prepare'){
+      assert.equal(prepared.status,'approved');assert.equal(body.preparationRevision,prepared.revision);
+      assert.equal(body.expectedRevision,monthlyInvoice?.revision??0);
+      monthlyInvoice={start:body.start,end:'2030-02-28',revision:2,status:'draft',draftId:'synthetic-monthly-draft',uuid:null,missingFields:[],readyToStamp:true,totals:{subtotal:375.75,taxes:60.12,total:435.87},exchangeRateDate:null,currency:'MXN'};
+     }else if(body.action==='reopen')monthlyInvoice={...monthlyInvoice,revision:3,status:'discarded',draftId:null,readyToStamp:false,totals:null};
+     else throw Error('This browser fixture must not submit a stamp');
+    }
+    return route.fulfill({json:{invoice:monthlyInvoice}});
+   }
    if(url.pathname.endsWith('/preparation')) {
     if(req.method()==='POST'){
      const body=req.postDataJSON();preparationWrites.push(body);
@@ -55,7 +67,7 @@ try {
       if(body.action==='approve')prepared={...prepared,status:'approved',approvedAt:'2030-01-31T16:00:00Z',approvedBy:'synthetic-operator'};
      }
     }
-    return route.fulfill({json:{policy:preparationPolicy,policyRevision,schedulerEnabled:true,periods:(agreement?.periods??[]).map(p=>({...p,invoiceLinked:billingLinked,draft:prepared,sourceChanged:false,subtotal:prepared?.lines[0].quantity==='3'?'375.75':'250.50',currency:'MXN'}))}});
+    return route.fulfill({json:{policy:preparationPolicy,policyRevision,schedulerEnabled:true,periods:(agreement?.periods??[]).map(p=>({...p,invoiceLinked:billingLinked,invoicePrepared:!!monthlyInvoice&&!['discarded','prepare_failed'].includes(monthlyInvoice.status),draft:prepared,sourceChanged:false,subtotal:prepared?.lines[0].quantity==='3'?'375.75':'250.50',currency:'MXN'}))}});
    }
    if(url.pathname.endsWith('/billing')) {
     if(req.method()==='POST'){const body=req.postDataJSON();billingWrites.push(body);assert.equal(body.action,'link');assert.equal(body.start,'2030-01-31');assert.equal(body.expectedUuid,invoiceUuid);billingLinked=true;}
@@ -64,7 +76,7 @@ try {
    if(req.method()==='GET'&&url.searchParams.has('contactsFor'))return route.fulfill({json:{contacts:[{id:'billing-contact',name:'Administradora sintética',email:'admin@example.test'}]}});
    if(req.method()==='GET')return route.fulfill({json:url.pathname.endsWith('/api/recurring-services')&&!url.searchParams.has('requestId')?{agreements:agreement?[agreement]:[],clients:[{id:'synthetic-client',name:'Cliente sintético'}],hasMore:false,clientsTruncated:false}:{agreement}});
    assert.equal(url.pathname,'/api/recurring-services');const body=req.postDataJSON();writes.push(body);
-   if(body.action==='create'){prepared=null;preparationPolicy=null;policyRevision=0;}
+   if(body.action==='create'){prepared=null;preparationPolicy=null;policyRevision=0;monthlyInvoice=null;}
    if(body.action==='create')agreement={id:++sequence===1?'11111111-1111-4111-8111-111111111111':'22222222-2222-4222-8222-222222222222',number:'SR-'+String(sequence).padStart(10,'0'),revision:1,status:'draft',terms:body.terms,missing:[],periods:[],createdAt:'2030-01-01T00:00:00Z',updatedAt:'2030-01-01T00:00:00Z'};
    else if(body.action==='generate')agreement.periods=agreement.terms.cadence==='annual'?[{start:'2030-01-01',end:'2031-01-01',prepareOn:'2030-01-01',dueOn:'2030-01-11',termsRevision:1,state:'planned'}]:[{start:'2030-01-31',end:'2030-02-28',prepareOn:'2030-01-31',dueOn:'2030-02-10',termsRevision:1,state:'planned'}];
    else {assert.equal(body.expectedRevision,agreement.revision);agreement.revision++;agreement.status={activate:'active',pause:'paused',resume:'active',end:'ended'}[body.action];}
@@ -107,6 +119,12 @@ try {
   assert.equal(prepared.lines[0].quantity,'3');assert.equal(agreement.terms.lines[0].quantity,'2');assert.equal(prepared.lines[0].sku,'NP EXACTO 01');await capture('manual-takeover');
   await page.getByRole('button',{name:'Validar este previo',exact:true}).click();await page.getByText('Previo validado · sin timbrar ni enviar',{exact:true}).waitFor();await capture('prepared-reviewed');
   assert.equal(preparationWrites.length,4);
+  await page.getByRole('button',{name:'Generar prefactura',exact:true}).click();await page.getByText('Prefactura lista para revisión',{exact:true}).waitFor();
+  assert.equal(invoiceWrites.length,1);assert.equal(invoiceWrites[0].action,'prepare');
+  assert.equal(await page.getByRole('link',{name:'Ver prefactura PDF',exact:true}).getAttribute('href'),`/api/recurring-services/${agreement.id}/invoice?start=2030-01-31&document=pdf`);
+  assert.equal(await page.getByRole('button',{name:'Tomar control y volver a editar',exact:true}).isDisabled(),true);
+  await capture('monthly-prefactura');
+  await page.getByRole('button',{name:'Retirar prefactura para editar el periodo',exact:true}).click();await page.getByText('Prefactura retirada para editar el periodo',{exact:true}).waitFor();
   await page.getByRole('button',{name:'Ver facturación por periodo',exact:true}).click();await page.getByRole('button',{name:'Elegir factura para 31/01/2030',exact:true}).click();
   await page.getByLabel('Factura existente del cliente',{exact:true}).selectOption('synthetic-proposal');await page.getByLabel('Evidencia del periodo que cubre la factura',{exact:true}).fill('Mensualidad sintética de enero');
   await page.getByRole('button',{name:'Guardar vínculo de factura',exact:true}).click();await page.getByText('Factura vinculada · vigencia por verificar',{exact:true}).waitFor();await capture('invoice-linked');

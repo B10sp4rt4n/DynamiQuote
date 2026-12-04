@@ -1,5 +1,6 @@
 "use client";
 import {useEffect,useState} from 'react';
+import {RecurringInvoicePanel} from './recurring-invoice-panel';
 import {preparationSubtotal,type PreparationAction,type PreparationLine,type PreparationWorkspace,type PreparedPeriod,type PreparationPolicy} from '@/lib/domain/recurring-preparation';
 const button='min-h-11 rounded-lg border border-zinc-400 px-4 py-2 text-sm font-semibold disabled:opacity-50';
 const input='mt-1 min-h-11 w-full rounded-lg border border-zinc-400 bg-white px-3 py-2 text-zinc-950';
@@ -24,8 +25,8 @@ export function RecurringPreparationPanel({tenantId,agreementId,revision,locked}
    if(!response.ok){if(response.status>=500)setUncertain(true);if([401,403,404].includes(response.status)){setData(null);setEdit(null);}throw Error(result.error??'No se pudo guardar');}accept(result);
    setNotice(action.action==='save'?'Ajustes guardados sólo para este periodo. El previo requiere validación.':action.action==='takeover'?'Tomaste control del periodo. La automatización conservará tus ajustes.':action.action==='approve'?'Previo validado. No se timbró ni se envió.':action.action==='reset'?'Borrador rehecho desde el acuerdo; revisa antes de validar.':'Configuración guardada. Los periodos que ya correspondan quedan preparados para revisión.');
   }catch(e){if(e instanceof TypeError||e instanceof SyntaxError)setUncertain(true);setError(e instanceof Error?e.message:'Consulta el resultado antes de repetir');}finally{setBusy(false);}}
- const period=data?.periods.find(p=>p.start===selected),editable=!!edit&&edit.mode==='manual'&&edit.status==='pending_review'&&!period?.invoiceLinked;
- const blocked=busy||locked||uncertain;
+ const period=data?.periods.find(p=>p.start===selected),editable=!!edit&&edit.mode==='manual'&&edit.status==='pending_review'&&!period?.invoiceLinked&&!period?.invoicePrepared;
+ const blocked=busy||locked||uncertain,periodBlocked=blocked||!!period?.invoicePrepared;
  function update(index:number,key:keyof PreparationLine,value:string|null){if(!edit)return;setEdit({...edit,lines:edit.lines.map((l,i)=>i===index?{...l,[key]:value}:l)});setDirty(true);setPreview(null);}
  async function openPreview(){setBusy(true);setError(null);try{
   const response=await fetch(`/api/recurring-services/${encodeURIComponent(agreementId)}/preview?${new URLSearchParams({start:selected})}`,{headers,cache:'no-store'});
@@ -35,8 +36,8 @@ export function RecurringPreparationPanel({tenantId,agreementId,revision,locked}
  }catch(e){setError(e instanceof Error?e.message:'Previo pendiente');}finally{setBusy(false);}}
  let subtotal='';try{if(edit)subtotal=preparationSubtotal(edit.lines);}catch{subtotal='Completa cantidades y precios';}
  return <section aria-label="Preparación y control del periodo" className="space-y-4 rounded-xl border border-blue-300 bg-blue-50 p-4 text-zinc-950">
-  <h2 className="text-xl font-semibold">Preparación automática y revisión</h2>
-  <p>El sistema prepara un borrador por periodo. Tú revisas, puedes tomar control y ajustar el mes antes de validarlo. El timbrado y el envío se realizan por separado.</p>
+  <h2 className="text-xl font-semibold">Preparar y facturar el periodo</h2>
+  <p>Revisa el borrador del mes, valida el previo y genera su prefactura. El timbrado requiere una confirmación adicional.</p>
   <button type="button" className={button} disabled={busy||(dirty&&!uncertain)} onClick={()=>void load()}>{uncertain?'Consultar resultado antes de repetir':'Actualizar preparación'}</button>
   {error?<p role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3">{error}</p>:null}
   {notice?<p role="status" className="rounded-lg border border-emerald-300 bg-emerald-50 p-3">{notice}</p>:null}
@@ -58,12 +59,12 @@ export function RecurringPreparationPanel({tenantId,agreementId,revision,locked}
     {edit?<p className="text-sm">Revisión {edit.revision} · Última actualización: {new Date(edit.updatedAt).toLocaleString('es-MX',{timeZone:'America/Mexico_City'})}</p>:null}
     {period.sourceChanged?<p className="text-amber-950">Las condiciones o datos fiscales de origen cambiaron. El sistema conserva tus ajustes; rehace el borrador desde el acuerdo para revisar la nueva base.</p>:null}
     {period.invoiceLinked?<p>La factura se conserva. Para cambiar un documento ya emitido usa el flujo de corrección fiscal.</p>:<div className="flex flex-wrap gap-2">
-     <button type="button" className={button} disabled={blocked||dirty||editable} onClick={()=>void act({action:'takeover',start:selected,expectedRevision:edit?.revision??0})}>{edit?.status==='approved'?'Tomar control y volver a editar':'Tomar control'}</button>
-     {edit?<button type="button" className={button} disabled={blocked||dirty} onClick={()=>void act({action:'reset',start:selected,expectedRevision:edit.revision})}>Rehacer desde el acuerdo</button>:null}
+     <button type="button" className={button} disabled={periodBlocked||dirty||editable} onClick={()=>void act({action:'takeover',start:selected,expectedRevision:edit?.revision??0})}>{edit?.status==='approved'?'Tomar control y volver a editar':'Tomar control'}</button>
+     {edit?<button type="button" className={button} disabled={periodBlocked||dirty} onClick={()=>void act({action:'reset',start:selected,expectedRevision:edit.revision})}>Rehacer desde el acuerdo</button>:null}
     </div>}
     {edit?<>
      <p className="text-sm">Los ajustes de abajo corresponden sólo a este periodo. Cambiar condiciones permanentes requiere guardar una revisión futura del acuerdo. «Rehacer desde el acuerdo» reemplaza los ajustes del mes.</p>
-     <fieldset disabled={blocked||!editable} className="space-y-3">
+     <fieldset disabled={periodBlocked||!editable} className="space-y-3">
       {edit.lines.map((line,index)=><div key={line.lineId} className="space-y-2 rounded-lg border border-zinc-300 p-3">
        <div className="grid gap-3 md:grid-cols-2"><label>Número de parte<input className={input} aria-label={`Número de parte ${index+1}`} value={line.sku??''} onChange={e=>update(index,'sku',e.target.value||null)}/></label>
        <label>Descripción<input className={input} aria-label={`Descripción del periodo ${index+1}`} value={line.description} onChange={e=>update(index,'description',e.target.value)}/></label>
@@ -90,6 +91,8 @@ export function RecurringPreparationPanel({tenantId,agreementId,revision,locked}
       {preview?<a className="font-semibold text-blue-900 underline" href={preview} target="_blank" rel="noreferrer">Abrir previo guardado</a>:null}
       {!period.invoiceLinked?<button type="button" className={button} disabled={blocked||dirty||period.sourceChanged||edit.status==='approved'} onClick={()=>void act({action:'approve',start:selected,expectedRevision:edit.revision})}>Validar este previo</button>:null}
      </div><p className="text-sm">Validar conserva tu revisión del borrador. No timbra ni envía la factura.</p>
+     <RecurringInvoicePanel key={selected} tenantId={tenantId} agreementId={agreementId} start={selected} preparationRevision={edit.revision}
+      approved={edit.status==='approved'&&!period.sourceChanged&&!dirty} currency={period.currency} locked={busy||locked||dirty||uncertain} onChange={()=>void load()}/>
     </>:null}
    </div>:null}
   </>:null}
