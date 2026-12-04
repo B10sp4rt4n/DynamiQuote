@@ -4,6 +4,7 @@ import {createRoot,type Root} from 'react-dom/client';
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {RecurringBillingPanel} from './recurring-billing-panel';
 import type {RecurringBillingWorkspace} from '@/lib/domain/recurring-billing';
+vi.mock('./recurring-preparation-panel',()=>({RecurringPreparationPanel:()=> <div>Preparación automática y revisión</div>}));
 vi.mock('next/link',()=>({default:({href,children}:{href:string;children:React.ReactNode})=><a href={href}>{children}</a>}));
 let root:Root,host:HTMLDivElement;const fetcher=vi.fn();
 const uuid='11111111-2222-4333-8444-555555555555',id='aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
@@ -28,17 +29,4 @@ it('allows a replacement selection only after a saved cancellation observation',
  await mount();respond(linked());await act(async()=>button('Ver facturación por periodo').click());expect(button('Elegir factura para 01/01/2030')).toBeUndefined();
  const cancelled=linked();cancelled.periods[0].invoice!.fiscalState='cancelled';respond(cancelled);await act(async()=>button('Revisar vigencia').click());expect(button('Elegir factura para 01/01/2030')).toBeTruthy();expect(JSON.parse(fetcher.mock.calls[1][1].body)).toMatchObject({action:'refresh',linkId:id});
 });
-it('opens a read-only preview only after period and proposed VAT are selected',async()=>{
- vi.stubGlobal('URL',{createObjectURL:vi.fn().mockReturnValue('blob:synthetic-preview'),revokeObjectURL:vi.fn()});
- await mount();respond(workspace());await act(async()=>button('Ver facturación por periodo').click());
- expect(button('Preparar previo PDF').disabled).toBe(true);
- await act(async()=>{for(const [label,value] of [['Periodo del previo','2030-01-01'],['IVA propuesto para el previo','0.16']]){
-  const select=host.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!;select.value=value;select.dispatchEvent(new Event('change',{bubbles:true}));
- }});
- fetcher.mockResolvedValueOnce({ok:true,headers:new Headers({'content-type':'application/pdf'}),blob:async()=>new Blob(['%PDF-1.7'],{type:'application/pdf'})});
- await act(async()=>button('Preparar previo PDF').click());
- expect(fetcher.mock.calls.at(-1)![0]).toContain('/preview?start=2030-01-01&vatRate=0.16');
- expect(fetcher.mock.calls.every(call=>!call[1].method||call[1].method==='GET')).toBe(true);
- expect(host.querySelector('a[href="blob:synthetic-preview"]')?.textContent).toContain('Abrir previo PDF');
- expect(host.textContent).toContain('sin timbrar y sin enviar');
-});
+it('keeps preparation separate from reconciliation',async()=>{await mount();expect(host.textContent).toContain('Preparación automática y revisión');expect(fetcher).not.toHaveBeenCalled();});

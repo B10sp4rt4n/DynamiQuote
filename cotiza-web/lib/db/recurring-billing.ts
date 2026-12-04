@@ -1,4 +1,6 @@
 import "server-only";
+import {readPreparedPeriod} from './recurring-preview';
+import {preparedPeriodSchema} from '@/lib/domain/recurring-preparation';
 import { createHash, randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { readInvoiceIdentity } from "@/lib/domain/invoice-stamp";
@@ -49,12 +51,14 @@ function linkView(row: LinkRow): RecurringInvoiceLink {
 }
 async function workspace(tx: Tx, actor: RecurringActor, id: string, search = ""): Promise<RecurringBillingWorkspace> {
   const a = await agreement(tx,actor,id);
-  const periods = await tx.$queryRaw<(LinkRow & { coverage_start: Date; coverage_end: Date; prepare_on: Date; terms_revision: number; terms: RecurringTerms; prior_links:{uuid:string;proposalId:string;linkedAt:string}[]|null })[]>`
-    SELECT p.coverage_start,p.coverage_end,p.prepare_on,p.terms_revision,v.snapshot AS terms,l.link_id,l.invoice_uuid,l.proposal_id,l.draft_id,l.snapshot,l.created_at,l.replaces_link_id,o.fiscal_state,o.observed_at,o.sat_checked_at,o.replacement_uuid,
+  const periods = await tx.$queryRaw<(LinkRow & { coverage_start: Date; coverage_end: Date; prepare_on: Date; terms_revision: number; terms: RecurringTerms; preparation:unknown|null; prior_links:{uuid:string;proposalId:string;linkedAt:string}[]|null })[]>`
+    SELECT p.coverage_start,p.coverage_end,p.prepare_on,p.terms_revision,v.snapshot AS terms,prep.payload AS preparation,l.link_id,l.invoice_uuid,l.proposal_id,l.draft_id,l.snapshot,l.created_at,l.replaces_link_id,o.fiscal_state,o.observed_at,o.sat_checked_at,o.replacement_uuid,
       (SELECT count(*) FROM recurring_invoice_links h WHERE h.tenant_id=p.tenant_id AND h.agreement_id=p.agreement_id AND h.coverage_start=p.coverage_start AND h.coverage_end=p.coverage_end) AS history_count,
       (SELECT jsonb_agg(jsonb_build_object('uuid',h.invoice_uuid,'proposalId',h.proposal_id,'linkedAt',h.created_at)) FROM
         (SELECT invoice_uuid,proposal_id,created_at FROM recurring_invoice_links old WHERE old.tenant_id=p.tenant_id AND old.agreement_id=p.agreement_id AND old.coverage_start=p.coverage_start AND old.coverage_end=p.coverage_end AND old.link_id<>l.link_id ORDER BY created_at DESC,link_id DESC LIMIT 20) h) AS prior_links
     FROM recurring_periods p JOIN recurring_agreement_versions v ON v.tenant_id=p.tenant_id AND v.agreement_id=p.agreement_id AND v.terms_revision=p.terms_revision
+    LEFT JOIN LATERAL(SELECT payload FROM recurring_events e WHERE e.tenant_id=p.tenant_id AND e.agreement_id=p.agreement_id
+      AND e.event_type='period.preparation' AND e.payload->>'start'=p.coverage_start::text ORDER BY (e.payload->>'revision')::int DESC LIMIT 1) prep ON true
     LEFT JOIN recurring_invoice_links l ON l.tenant_id=p.tenant_id AND l.agreement_id=p.agreement_id AND l.coverage_start=p.coverage_start AND l.coverage_end=p.coverage_end
       AND NOT EXISTS(SELECT 1 FROM recurring_invoice_links child WHERE child.tenant_id=l.tenant_id AND child.replaces_link_id=l.link_id)
     LEFT JOIN LATERAL(SELECT fiscal_state,observed_at,sat_checked_at,replacement_uuid FROM recurring_invoice_observations
@@ -65,7 +69,7 @@ async function workspace(tx: Tx, actor: RecurringActor, id: string, search = "")
     min(coverage_start) FILTER(WHERE NOT EXISTS(SELECT 1 FROM recurring_invoice_links l WHERE l.tenant_id=p.tenant_id AND l.agreement_id=p.agreement_id AND l.coverage_start=p.coverage_start AND l.coverage_end=p.coverage_end)) AS next
     FROM recurring_periods p WHERE tenant_id=${actor.tenantId} AND agreement_id=${id}::uuid`;
   const candidates = a.client_id ? await sourceInvoices(tx,actor,a.client_id,null,search) : [];
-  return { periods: periods.reverse().map(p=>({start:day(p.coverage_start),end:day(p.coverage_end),prepareOn:day(p.prepare_on),termsRevision:p.terms_revision,subtotal:recurringPeriodSubtotal(p.terms),currency:p.terms.currency,invoice:p.link_id?linkView(p):null,priorInvoices:p.prior_links??[]})),
+  return { periods: periods.reverse().map(p=>({start:day(p.coverage_start),end:day(p.coverage_end),prepareOn:day(p.prepare_on),termsRevision:p.terms_revision,subtotal:recurringPeriodSubtotal(p.preparation?{lines:preparedPeriodSchema.parse(p.preparation).lines}:p.terms),currency:p.terms.currency,invoice:p.link_id?linkView(p):null,priorInvoices:p.prior_links??[]})),
     totalPeriods:Number(summary[0].total),totalLinked:Number(summary[0].linked),nextUnlinkedStart:summary[0].next?day(summary[0].next):null,
     candidates:candidates.slice(0,50).flatMap(s=>{try {const h=identity(s);return [{proposalId:s.proposal_id,uuid:h.uuid,number:h.number,issuedAt:h.issuedAt,subtotal:h.subtotal,currency:h.currency}];}catch{return [];}}),candidatesTruncated:candidates.length>50 };
 }
@@ -112,7 +116,8 @@ export async function actOnRecurringBilling(actor: RecurringActor, id: string, i
     const sources=await sourceInvoices(tx,actor,a.client_id,action.proposalId);
     if(!sources[0]||sources[0].invoice_uuid.toLowerCase()!==uuid)throw new RecurringError("Selecciona una factura timbrada del cliente exacto de este acuerdo",422);
     const h=identity(sources[0]),terms=period[0].terms;
-    if(h.currency!==terms.currency||h.subtotal!==recurringPeriodSubtotal(terms))throw new RecurringError("La moneda o el subtotal neto no coincide con el periodo. Las facturas agrupadas o parciales requieren conciliación separada",422);
+    const prepared=await readPreparedPeriod(tx,actor.tenantId,id,action.start);
+    if(h.currency!==terms.currency||h.subtotal!==recurringPeriodSubtotal(prepared?{lines:prepared.lines}:terms))throw new RecurringError("La moneda o el subtotal neto no coincide con el periodo. Las facturas agrupadas o parciales requieren conciliación separada",422);
     const linkId=randomUUID();
     await tx.$executeRaw`INSERT INTO recurring_invoice_links(tenant_id,agreement_id,coverage_start,coverage_end,link_id,invoice_uuid,proposal_id,draft_id,document_sha256,snapshot,evidence,replaces_link_id,created_by)
       VALUES(${actor.tenantId},${id}::uuid,${action.start}::date,${action.end}::date,${linkId}::uuid,${uuid}::uuid,${sources[0].proposal_id},${sources[0].invoice_draft_id},${createHash('sha256').update(Buffer.from(sources[0].invoice_xml_base64,'base64')).digest('hex')},${JSON.stringify(h)}::jsonb,${action.evidence},${action.replacesId}::uuid,${actor.actorId})`;

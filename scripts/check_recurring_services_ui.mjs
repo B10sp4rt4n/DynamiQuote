@@ -34,13 +34,29 @@ try {
   browser=await chromium.launch({headless:true,...(process.env.CHROMIUM_EXECUTABLE?{executablePath:process.env.CHROMIUM_EXECUTABLE}:{}),args:['--no-sandbox','--disable-dev-shm-usage',...(process.env.RECURRING_CHROMIUM_SINGLE_PROCESS?['--single-process','--no-zygote','--no-process-singleton']:[])]});
   const page=await browser.newPage({viewport:{width,height:1000},timezoneId:'America/Mexico_City'}),errors=[],writes=[];
   await page.clock.setFixedTime(new Date('2030-06-15T18:00:00Z'));
-  page.on('pageerror',error=>errors.push(error.message));let agreement=null,drop=false,sequence=0,billingLinked=false;const billingWrites=[];
+  page.on('pageerror',error=>errors.push(error.message));let agreement=null,drop=false,sequence=0,billingLinked=false;const billingWrites=[];let prepared=null,preparationPolicy=null,policyRevision=0;const preparationWrites=[];
   const invoiceUuid='cccccccc-dddd-4eee-8fff-000000000000';
-  const billingData=()=>({periods:[{start:'2030-01-31',end:'2030-02-28',prepareOn:'2030-01-31',termsRevision:1,subtotal:'250.50',currency:'MXN',invoice:billingLinked?{id:'bbbbbbbb-cccc-4ddd-8eee-000000000000',uuid:invoiceUuid,proposalId:'synthetic-proposal',number:'A-1',issuedAt:'2030-03-02T10:00:00',subtotal:'250.50',currency:'MXN',linkedAt:'2030-03-03T10:00:00Z',replacesId:null,fiscalState:'unverified',checkedAt:null,satCheckedAt:null,replacementUuid:null,historyCount:1}:null}],totalPeriods:1,totalLinked:billingLinked?1:0,nextUnlinkedStart:billingLinked?null:'2030-01-31',candidates:[{proposalId:'synthetic-proposal',uuid:invoiceUuid,number:'A-1',issuedAt:'2030-03-02T10:00:00',subtotal:'250.50',currency:'MXN'}],candidatesTruncated:false});
+  const billingData=()=>({periods:[{start:'2030-01-31',end:'2030-02-28',prepareOn:'2030-01-31',termsRevision:1,subtotal:prepared?.lines[0].quantity==='3'?'375.75':'250.50',currency:'MXN',invoice:billingLinked?{id:'bbbbbbbb-cccc-4ddd-8eee-000000000000',uuid:invoiceUuid,proposalId:'synthetic-proposal',number:'A-1',issuedAt:'2030-03-02T10:00:00',subtotal:prepared?.lines[0].quantity==='3'?'375.75':'250.50',currency:'MXN',linkedAt:'2030-03-03T10:00:00Z',replacesId:null,fiscalState:'unverified',checkedAt:null,satCheckedAt:null,replacementUuid:null,historyCount:1}:null}],totalPeriods:1,totalLinked:billingLinked?1:0,nextUnlinkedStart:billingLinked?null:'2030-01-31',candidates:[{proposalId:'synthetic-proposal',uuid:invoiceUuid,number:'A-1',issuedAt:'2030-03-02T10:00:00',subtotal:prepared?.lines[0].quantity==='3'?'375.75':'250.50',currency:'MXN'}],candidatesTruncated:false});
   await page.route('**/*',async route=>{
    const req=route.request(),url=new URL(req.url());assert.equal(url.origin,origin);
    if(!url.pathname.startsWith('/api/'))return route.continue();
    assert.equal(req.headers()['x-tenant-context'],'synthetic-tenant');
+   if(url.pathname.endsWith('/preparation')) {
+    if(req.method()==='POST'){
+     const body=req.postDataJSON();preparationWrites.push(body);
+     if(body.action==='policy'){
+      preparationPolicy=body.policy;policyRevision++;
+      if(body.policy.enabled&&!prepared)prepared={schemaVersion:1,start:'2030-01-31',end:'2030-02-28',termsRevision:1,revision:1,mode:'automatic',status:'pending_review',vatRate:body.policy.vatRate,paymentMethod:body.policy.paymentMethod,paymentForm:body.policy.paymentForm,
+       lines:[{...agreement.terms.lines[0],claveProdServ:'81112501',claveUnidad:'E48',unidad:'Servicio',objetoImp:'02'}],notes:'Servicio enero 2030.',sourceFingerprint:'a'.repeat(64),updatedAt:'2030-01-31T14:00:00Z',updatedBy:'system:recurring-preparation',approvedAt:null,approvedBy:null};
+     }else{
+      assert.equal(body.expectedRevision,prepared.revision);prepared={...prepared,revision:prepared.revision+1,updatedBy:'synthetic-operator'};
+      if(body.action==='takeover')prepared={...prepared,mode:'manual',status:'pending_review',approvedAt:null,approvedBy:null};
+      if(body.action==='save')prepared={...prepared,lines:body.lines,notes:body.notes,vatRate:body.vatRate,paymentMethod:body.paymentMethod,paymentForm:body.paymentForm};
+      if(body.action==='approve')prepared={...prepared,status:'approved',approvedAt:'2030-01-31T16:00:00Z',approvedBy:'synthetic-operator'};
+     }
+    }
+    return route.fulfill({json:{policy:preparationPolicy,policyRevision,schedulerEnabled:true,periods:(agreement?.periods??[]).map(p=>({...p,invoiceLinked:billingLinked,draft:prepared,sourceChanged:false,subtotal:prepared?.lines[0].quantity==='3'?'375.75':'250.50',currency:'MXN'}))}});
+   }
    if(url.pathname.endsWith('/billing')) {
     if(req.method()==='POST'){const body=req.postDataJSON();billingWrites.push(body);assert.equal(body.action,'link');assert.equal(body.start,'2030-01-31');assert.equal(body.expectedUuid,invoiceUuid);billingLinked=true;}
     return route.fulfill({json:billingData()});
@@ -48,6 +64,7 @@ try {
    if(req.method()==='GET'&&url.searchParams.has('contactsFor'))return route.fulfill({json:{contacts:[{id:'billing-contact',name:'Administradora sintética',email:'admin@example.test'}]}});
    if(req.method()==='GET')return route.fulfill({json:url.pathname.endsWith('/api/recurring-services')&&!url.searchParams.has('requestId')?{agreements:agreement?[agreement]:[],clients:[{id:'synthetic-client',name:'Cliente sintético'}],hasMore:false,clientsTruncated:false}:{agreement}});
    assert.equal(url.pathname,'/api/recurring-services');const body=req.postDataJSON();writes.push(body);
+   if(body.action==='create'){prepared=null;preparationPolicy=null;policyRevision=0;}
    if(body.action==='create')agreement={id:++sequence===1?'11111111-1111-4111-8111-111111111111':'22222222-2222-4222-8222-222222222222',number:'SR-'+String(sequence).padStart(10,'0'),revision:1,status:'draft',terms:body.terms,missing:[],periods:[],createdAt:'2030-01-01T00:00:00Z',updatedAt:'2030-01-01T00:00:00Z'};
    else if(body.action==='generate')agreement.periods=agreement.terms.cadence==='annual'?[{start:'2030-01-01',end:'2031-01-01',prepareOn:'2030-01-01',dueOn:'2030-01-11',termsRevision:1,state:'planned'}]:[{start:'2030-01-31',end:'2030-02-28',prepareOn:'2030-01-31',dueOn:'2030-02-10',termsRevision:1,state:'planned'}];
    else {assert.equal(body.expectedRevision,agreement.revision);agreement.revision++;agreement.status={activate:'active',pause:'paused',resume:'active',end:'ended'}[body.action];}
@@ -64,7 +81,7 @@ try {
   await page.getByLabel('Frecuencia de facturación',{exact:true}).selectOption('monthly');assert.equal(await page.getByLabel('Plazo contractual',{exact:true}).inputValue(),'');await page.getByLabel('Plazo contractual',{exact:true}).selectOption('month_to_month');await page.getByLabel('Renovación pactada',{exact:true}).selectOption('false');
   await page.getByLabel('Inicio del contrato',{exact:true}).fill('2030-01-31');await page.getByLabel('Fin exclusivo (primer día fuera del contrato)',{exact:true}).fill('2031-01-31');await page.getByLabel('Condiciones vigentes desde',{exact:true}).fill('2030-01-31');await page.getByLabel('Preaviso en días',{exact:true}).fill('30');
   await page.getByLabel('Momento del cobro',{exact:true}).selectOption('advance');await page.getByLabel('Día ancla',{exact:true}).fill('31');await page.getByLabel('Días de pago desde preparación',{exact:true}).fill('10');await page.getByLabel('Moneda',{exact:true}).selectOption('MXN');
-  await page.getByRole('button',{name:'Agregar partida',exact:true}).click();await page.getByLabel('Descripción',{exact:true}).fill('Servicio de prueba');await page.getByLabel('Cantidad',{exact:true}).fill('2');await page.getByLabel('Precio unitario',{exact:true}).fill('125.2500');await page.getByLabel('Referencia de aceptación o contratación',{exact:true}).fill('Contrato sintético');
+  await page.getByRole('button',{name:'Agregar partida',exact:true}).click();await page.getByLabel('Descripción',{exact:true}).fill('Servicio de prueba');await page.getByLabel('Cantidad',{exact:true}).fill('2');await page.getByLabel('SKU opcional',{exact:true}).fill('NP EXACTO 01');await page.getByLabel('Precio unitario',{exact:true}).fill('125.2500');await page.getByLabel('Referencia de aceptación o contratación',{exact:true}).fill('Contrato sintético');
   await page.getByRole('button',{name:'Usar sólo factura para el administrador',exact:true}).click();await page.getByLabel('Administrador destinatario',{exact:true}).selectOption('billing-contact');
   await page.getByRole('button',{name:'Agregar aviso sobre cambios de precio',exact:true}).click();
   assert.deepEqual(await page.locator('input[type="checkbox"]').evaluateAll(inputs=>inputs.map(input=>input.checked)),[true,false,false]);
@@ -78,6 +95,18 @@ try {
   assert.equal(writes[0].terms.commercialOrigin.originalSaleReference,'');
   assert.equal(agreement.number,'SR-0000000001');
   assert.equal(await page.getByLabel('Referencia estable del servicio',{exact:true}).isDisabled(),true);
+  await page.getByRole('button',{name:'Actualizar preparación',exact:true}).click();
+  await page.getByLabel('Preparar automáticamente cuando corresponda cada periodo',{exact:true}).check();
+  await page.getByLabel('Método de pago habitual',{exact:true}).selectOption('PUE');await page.getByLabel('Forma de pago habitual',{exact:true}).selectOption('03');
+  await page.getByRole('button',{name:'Guardar preparación automática',exact:true}).click();
+  await page.getByText('Preparado automáticamente · pendiente de revisión',{exact:true}).waitFor();
+  assert.equal(await page.getByLabel('Cantidad del periodo 1',{exact:true}).isDisabled(),true);
+  await page.getByRole('button',{name:'Tomar control',exact:true}).click();await page.getByLabel('Cantidad del periodo 1',{exact:true}).fill('3');
+  assert.equal(await page.getByRole('button',{name:'Validar este previo',exact:true}).isDisabled(),true);
+  await page.getByRole('button',{name:'Guardar ajustes de este periodo',exact:true}).click();
+  assert.equal(prepared.lines[0].quantity,'3');assert.equal(agreement.terms.lines[0].quantity,'2');assert.equal(prepared.lines[0].sku,'NP EXACTO 01');await capture('manual-takeover');
+  await page.getByRole('button',{name:'Validar este previo',exact:true}).click();await page.getByText('Previo validado · sin timbrar ni enviar',{exact:true}).waitFor();await capture('prepared-reviewed');
+  assert.equal(preparationWrites.length,4);
   await page.getByRole('button',{name:'Ver facturación por periodo',exact:true}).click();await page.getByRole('button',{name:'Elegir factura para 31/01/2030',exact:true}).click();
   await page.getByLabel('Factura existente del cliente',{exact:true}).selectOption('synthetic-proposal');await page.getByLabel('Evidencia del periodo que cubre la factura',{exact:true}).fill('Mensualidad sintética de enero');
   await page.getByRole('button',{name:'Guardar vínculo de factura',exact:true}).click();await page.getByText('Factura vinculada · vigencia por verificar',{exact:true}).waitFor();await capture('invoice-linked');

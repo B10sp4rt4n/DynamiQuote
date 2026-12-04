@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import {RecurringPreparationPanel} from './recurring-preparation-panel';
+import { useState } from "react";
 import type { InvoiceFiscalState, RecurringBillingAction, RecurringBillingWorkspace } from "@/lib/domain/recurring-billing";
 const button="min-h-11 rounded-lg border border-zinc-400 px-4 py-2 text-sm font-semibold disabled:opacity-50";
 const input="mt-1 min-h-11 w-full rounded-lg border border-zinc-400 bg-white px-3 py-2 text-zinc-950";
@@ -10,8 +11,6 @@ export function RecurringBillingPanel({tenantId,agreementId,revision,locked}:{te
   const [data,setData]=useState<RecurringBillingWorkspace|null>(null),[busy,setBusy]=useState(false),[uncertain,setUncertain]=useState(false);
   const [error,setError]=useState<string|null>(null),[notice,setNotice]=useState<string|null>(null),[search,setSearch]=useState('');
   const [periodStart,setPeriodStart]=useState(''),[candidateId,setCandidateId]=useState(''),[evidence,setEvidence]=useState('');
-  const [vatRate,setVatRate]=useState(''),[previewStart,setPreviewStart]=useState(''),[preview,setPreview]=useState<{url:string;start:string}|null>(null);
-  useEffect(()=>()=>{if(preview)URL.revokeObjectURL(preview.url);},[preview]);
   const url=`/api/recurring-services/${encodeURIComponent(agreementId)}/billing`,headers={'X-Tenant-Context':tenantId};
   async function load() {
     setBusy(true);setError(null);
@@ -33,32 +32,15 @@ export function RecurringBillingPanel({tenantId,agreementId,revision,locked}:{te
     finally{setBusy(false);}
   }
   const period=data?.periods.find(p=>p.start===periodStart),candidate=data?.candidates.find(c=>c.proposalId===candidateId);
-  async function preparePreview() {
-    setBusy(true);setError(null);setPreview(null);
-    try {
-      const response=await fetch(`/api/recurring-services/${encodeURIComponent(agreementId)}/preview?${new URLSearchParams({start:previewStart,vatRate})}`,{headers,cache:'no-store'});
-      if(!response.ok){const result=await response.json();throw Error(result.error??'No se pudo preparar el previo');}
-      if(!response.headers.get('content-type')?.startsWith('application/pdf'))throw Error('El servidor no devolvió un previo PDF');
-      setPreview({url:URL.createObjectURL(await response.blob()),start:previewStart});
-    }catch(failure){setError(failure instanceof Error?failure.message:'No se pudo preparar el previo');}
-    finally{setBusy(false);}
-  }
   const canLink=period&&(!period.invoice||period.invoice.fiscalState==='cancelled')&&candidate&&candidate.currency===period.currency&&candidate.subtotal===period.subtotal;
   return <section className="space-y-4 rounded-xl border border-zinc-300 bg-white p-4 text-zinc-950">
+    <RecurringPreparationPanel tenantId={tenantId} agreementId={agreementId} revision={revision} locked={locked}/>
     <h2 className="text-xl font-semibold">Facturación por periodo</h2>
     <p className="text-sm text-zinc-700">Relaciona facturas ya emitidas con el mes que cubren. La fecha de emisión no determina el periodo. Esta conciliación conserva la venta original y no emite documentos ni envía correo.</p>
     <button type="button" className={button} disabled={busy} onClick={()=>void load()}>{uncertain?'Consultar resultado antes de repetir':data?'Actualizar facturación':'Ver facturación por periodo'}</button>
     {error?<p role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3">{error}</p>:null}
     {notice?<p role="status" className="rounded-lg border border-emerald-300 bg-emerald-50 p-3">{notice}</p>:null}
     {data?<>
-      <div className="space-y-2 rounded-lg border border-blue-300 bg-blue-50 p-3">
-        <p className="font-semibold">Previo para revisión · sin timbrar y sin enviar</p>
-        <label className="block">Periodo del previo<select aria-label="Periodo del previo" className={input} value={previewStart} onChange={e=>{setPreviewStart(e.target.value);setPreview(null);}}><option value="">Seleccionar periodo</option>{data.periods.map(p=><option key={p.start} value={p.start}>{day(p.start)} a {day(p.end)} · {p.subtotal} {p.currency}</option>)}</select></label>
-        <label className="block">IVA propuesto para el previo<select aria-label="IVA propuesto para el previo" className={input} value={vatRate} onChange={e=>{setVatRate(e.target.value);setPreview(null);}}><option value="">Seleccionar para revisión</option><option value="0.16">IVA 16%</option><option value="0">IVA 0%</option></select></label>
-        <p className="text-sm">Ver el previo no emite una factura ni autoriza su envío. Los datos y las claves fiscales se validan antes de facturar.</p>
-        <button type="button" className={button} disabled={busy||uncertain||!previewStart||!vatRate} onClick={()=>void preparePreview()}>Preparar previo PDF</button>
-        {preview?<a className="ml-3 inline-flex min-h-11 items-center font-semibold text-blue-900 underline" href={preview.url} target="_blank" rel="noreferrer">Abrir previo PDF del {day(preview.start)}</a>:null}
-      </div>
       <p><strong>{data.totalLinked} de {data.totalPeriods}</strong> periodos con factura vinculada. {data.nextUnlinkedStart?`Primer periodo sin factura vinculada: ${day(data.nextUnlinkedStart)}.`:'Todos los periodos registrados tienen una factura vinculada.'}</p>
       <p className="text-sm text-zinc-700">Un vínculo no acredita pago ni confirma por sí solo la vigencia fiscal. «Revisar vigencia» lee la evidencia ya guardada en el servicio fiscal; puede seguir pendiente una consulta actualizada.</p>
       <div className="overflow-x-auto"><table className="w-full text-left text-sm"><caption className="mb-2 text-left">Últimos 120 periodos · las fechas de fin son exclusivas</caption><thead><tr>{['Periodo','Subtotal neto','Factura y vigencia','Acción'].map(t=><th key={t} className="p-2" scope="col">{t}</th>)}</tr></thead><tbody>{data.periods.map(p=><tr key={p.start} className="border-t border-zinc-200">

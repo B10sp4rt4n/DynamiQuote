@@ -2,6 +2,7 @@
 import React,{act} from 'react';
 import {createRoot,type Root} from 'react-dom/client';
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
+vi.mock('./recurring-preparation-panel',()=>({RecurringPreparationPanel:()=>null}));
 import {RecurringServicesPanel} from './recurring-services-panel';
 import type {RecurringView,RecurringWorkspace} from '@/lib/domain/recurring-services';
 import {reviewRecurringRenewal} from '@/lib/domain/recurring-services';

@@ -14,6 +14,8 @@ import {GET,POST} from '@/app/api/recurring-services/route';
 import {GET as billingGET,POST as billingPOST} from '@/app/api/recurring-services/[id]/billing/route';
 import {actOnRecurringBilling,getRecurringBilling} from './recurring-billing';
 import {getRecurringPreview} from './recurring-preview';
+import {actOnRecurringPreparation,getRecurringPreparation,prepareRecurringAutomatically} from './recurring-preparation';
+import {GET as preparationGET,POST as preparationPOST} from '@/app/api/recurring-services/[id]/preparation/route';
 import {INVOICE_XML,INVOICE_UUID} from '@/tests/fixtures/synthetic-invoice';
 import {RECURRING_TENANT_ID as tenantId,type RecurringTerms,type RecurringView} from '@/lib/domain/recurring-services';
 import {openRecurringPostgresTestDatabase,type RecurringTestDatabase as Database} from './recurring-postgres-test-db';
@@ -143,6 +145,81 @@ suite('Recurring pilot PostgreSQL and HTTP',()=>{
    observationPrefix:'Servicio de prueba',source:{system:'CFDI sintético',uuid:randomUUID(),folio:'TEST-1',previousClaveProdServ:'81111801',evidence:'Referencia de prueba'}};
   await db.query("INSERT INTO recurring_events(event_id,tenant_id,agreement_id,event_type,actor_id,payload) VALUES($1,$2,$3,'preview.fiscal_reference',$4,$5::jsonb)",[randomUUID(),tenantId,a.id,actor.actorId,JSON.stringify(reference)]);
   await expect(getRecurringPreview(actor,a.id,'2030-01-31')).rejects.toMatchObject({status:422});
+ });
+ const enablePreparation=async()=>{
+  vi.useFakeTimers({toFake:['Date']});vi.setSystemTime(new Date('2030-01-31T18:00:00Z'));
+  vi.stubEnv('COTIZA_RECURRING_AUTO_PREPARE_ENABLED','true');vi.stubEnv('COTIZA_RECURRING_RUNTIME_ROLE','cotiza_recurring_runtime');
+  const a=await state(await create(),'activate');
+  const work=await actOnRecurringPreparation(actor,a.id,{action:'policy',expectedAgreementRevision:a.revision,expectedPolicyRevision:0,policy:{enabled:true,vatRate:'0.16',paymentMethod:'PUE',paymentForm:'03'}});
+  return {a,work};
+ };
+ it('automatically prepares one due draft and preserves a manual takeover across retries and the next month',async()=>{
+  const {a,work}=await enablePreparation();
+  expect(work.periods).toHaveLength(1);expect(work.periods[0].draft).toMatchObject({revision:1,mode:'automatic',status:'pending_review'});
+  const taken=await actOnRecurringPreparation(actor,a.id,{action:'takeover',start:'2030-01-31',expectedRevision:1});
+  const line={...taken.periods[0].draft!.lines[0],sku:'NP UNO',claveProdServ:'81112501',claveUnidad:'E48',unidad:'Servicio',quantity:'9'};
+  const saved=await actOnRecurringPreparation(actor,a.id,{action:'save',start:'2030-01-31',expectedRevision:2,vatRate:'0.16',lines:[line],notes:'Servicio enero 2030.'});
+  expect(saved.periods[0].subtotal).toBe('1127.25');
+  await prepareRecurringAutomatically(new Date('2030-01-31T18:00:00Z'));
+  expect((await getRecurringPreparation(actor,a.id)).periods[0].draft).toEqual(saved.periods[0].draft);
+  await prepareRecurringAutomatically(new Date('2030-03-01T18:00:00Z'));
+  const later=await getRecurringPreparation(actor,a.id);
+  expect(later.periods.map(p=>p.start)).toEqual(['2030-01-31','2030-02-28']);
+  expect(later.periods[0].draft!.lines[0].quantity).toBe('9');expect(later.periods[1].draft!.lines[0].quantity).toBe('2');
+  expect((await getRecurring(actor,a.id)).terms).toEqual(a.terms);
+  const preview=await getRecurringPreview(actor,a.id,'2030-01-31');expect(preview.preparation!.lines[0].sku).toBe('NP UNO');
+  expect((await db.query('SELECT * FROM recurring_invoice_links WHERE agreement_id=$1',[a.id])).rows).toHaveLength(0);
+  expect((await getRecurringBilling(actor,a.id)).periods[0].subtotal).toBe('1127.25');
+  await link(a,await invoice({subtotal:'1127.25'}));
+  expect((await getRecurringBilling(actor,a.id)).periods[0].invoice!.subtotal).toBe('1127.25');
+ });
+ it('allows manual takeover of an unprepared future period without requiring an automatic draft first',async()=>{
+  const a=await generate(await state(await create(),'activate'),'2030-01-31',1);
+  const work=await actOnRecurringPreparation(actor,a.id,{action:'takeover',start:'2030-01-31',expectedRevision:0});
+  expect(work.periods[0].draft).toMatchObject({revision:1,mode:'manual',status:'pending_review'});
+ });
+ it('requires a reviewed payment method and form before validating a complete draft',async()=>{
+  const {a}=await enablePreparation();let work=await actOnRecurringPreparation(actor,a.id,{action:'takeover',start:'2030-01-31',expectedRevision:1});
+  const lines=work.periods[0].draft!.lines.map(l=>({...l,sku:'NP 01',claveProdServ:'81112501',claveUnidad:'E48'}));
+  await actOnRecurringPreparation(actor,a.id,{action:'save',start:'2030-01-31',expectedRevision:2,vatRate:'0.16',lines,notes:'Enero',paymentMethod:null,paymentForm:null});
+  await expect(actOnRecurringPreparation(actor,a.id,{action:'approve',start:'2030-01-31',expectedRevision:3})).rejects.toMatchObject({status:422});
+  expect((await getRecurringPreparation(actor,a.id)).periods[0].draft).toMatchObject({status:'pending_review',paymentMethod:null,paymentForm:null,revision:3});
+ });
+ it('withdraws prior approval on takeover, rejects stale changes and keeps a version history',async()=>{
+  const {a}=await enablePreparation();
+  let work=await actOnRecurringPreparation(actor,a.id,{action:'takeover',start:'2030-01-31',expectedRevision:1});
+  const lines=work.periods[0].draft!.lines.map(l=>({...l,sku:'NP 01',claveProdServ:'81112501',claveUnidad:'E48'}));
+  work=await actOnRecurringPreparation(actor,a.id,{action:'save',start:'2030-01-31',expectedRevision:2,lines,vatRate:'0.16',notes:'Servicio del mes'});
+  work=await actOnRecurringPreparation(actor,a.id,{action:'approve',start:'2030-01-31',expectedRevision:3});
+  expect(work.periods[0].draft).toMatchObject({status:'approved',revision:4,approvedBy:actor.actorId});
+  await expect(actOnRecurringPreparation(actor,a.id,{action:'takeover',start:'2030-01-31',expectedRevision:3})).rejects.toMatchObject({status:409});
+  work=await actOnRecurringPreparation(actor,a.id,{action:'takeover',start:'2030-01-31',expectedRevision:4});
+  expect(work.periods[0].draft).toMatchObject({status:'pending_review',revision:5,approvedAt:null,approvedBy:null});
+  expect((await db.query("SELECT * FROM recurring_events WHERE agreement_id=$1 AND event_type='period.preparation'",[a.id])).rows).toHaveLength(5);
+ });
+ it('blocks edits to a linked fiscal document and rejects automatic-send injection at the HTTP boundary',async()=>{
+  const {a}=await enablePreparation();await link(a,await invoice());
+  await expect(actOnRecurringPreparation(actor,a.id,{action:'takeover',start:'2030-01-31',expectedRevision:1})).rejects.toMatchObject({status:409});
+  const request=new Request(`https://pilot.example.test/api/recurring-services/${a.id}/preparation`,{method:'POST',headers:{origin:'https://pilot.example.test','x-tenant-context':tenantId,'content-type':'application/json'},body:JSON.stringify({action:'policy',expectedAgreementRevision:a.revision,expectedPolicyRevision:1,policy:{enabled:true,vatRate:'0.16',automaticSend:true}})});
+  expect((await preparationPOST(request,{params:Promise.resolve({id:a.id})})).status).toBe(422);
+  const foreign=new Request(`https://pilot.example.test/api/recurring-services/${a.id}/preparation`,{headers:{'x-tenant-context':'other'}});
+  expect((await preparationGET(foreign,{params:Promise.resolve({id:a.id})})).status).toBe(409);
+ });
+ it('invalidates review when the source changes and never overwrites a saved manual draft',async()=>{
+  const {a}=await enablePreparation();
+  const taken=await actOnRecurringPreparation(actor,a.id,{action:'takeover',start:'2030-01-31',expectedRevision:1});
+  await db.query("UPDATE clients SET company='Nuevo nombre' WHERE client_id='synthetic-client'");
+  try{
+   const work=await getRecurringPreparation(actor,a.id);expect(work.periods[0].sourceChanged).toBe(true);
+   expect(work.periods[0].draft).toEqual(taken.periods[0].draft);
+   await expect(actOnRecurringPreparation(actor,a.id,{action:'approve',start:'2030-01-31',expectedRevision:2})).rejects.toMatchObject({status:409});
+  }finally{await db.query("UPDATE clients SET company='Cliente sintético' WHERE client_id='synthetic-client'");}
+ });
+ it('refuses a disabled scheduler and rolls back draft changes when audit persistence fails',async()=>{
+  const {a}=await enablePreparation();vi.stubEnv('COTIZA_RECURRING_AUTO_PREPARE_ENABLED','false');
+  await expect(prepareRecurringAutomatically()).rejects.toMatchObject({status:404});
+  failAudit=true;await expect(actOnRecurringPreparation(actor,a.id,{action:'takeover',start:'2030-01-31',expectedRevision:1})).rejects.toThrow();failAudit=false;
+  expect((await getRecurringPreparation(actor,a.id)).periods[0].draft!.revision).toBe(1);
  });
  it('persists an approximate historical start separately from the first tracked month and preserves both in future revisions',async()=>{
   const t:RecurringTerms={...terms(),startsOn:null,endsOn:null,anchorDay:1,trackingStartsOn:'2030-12-01',effectiveFrom:'2030-12-01',commercialOrigin:{kind:'existing_service',serviceReference:'BEFORE-2024',originalSaleReference:''},serviceHistory:{startedBefore:'2024-01-01',evidence:'Usuario declara servicio anterior a 2024'}};
@@ -308,6 +385,13 @@ suite('Recurring pilot PostgreSQL and HTTP',()=>{
  it('enforces SQL overlap, append-only history and client tenant foreign key',async()=>{const a=await generate(await state(await create(),'activate'),'2030-01-31',1);await expect(db.query('UPDATE recurring_agreement_versions SET snapshot=snapshot WHERE agreement_id=$1',[a.id])).rejects.toThrow('append-only');await expect(db.exec('TRUNCATE recurring_events')).rejects.toThrow('append-only');await expect(db.query('UPDATE recurring_agreements SET client_id=$1 WHERE agreement_id=$2',['foreign',a.id])).rejects.toThrow();await expect(db.query(`INSERT INTO recurring_periods(tenant_id,agreement_id,coverage_start,coverage_end,prepare_on,due_on,terms_revision,created_by) VALUES($1,$2,'2030-02-01','2030-03-01','2030-02-01','2030-02-01',1,'test')`,[tenantId,a.id])).rejects.toThrow('overlap');});
  it('hides all recurring rows without the explicit tenant SQL scope for a non-superuser',async()=>{await create();await db.exec('CREATE ROLE recurring_test_reader;GRANT SELECT ON recurring_agreements TO recurring_test_reader;SET ROLE recurring_test_reader;');try{expect((await db.query('SELECT * FROM recurring_agreements')).rows).toHaveLength(0);await db.query("SELECT set_config('app.recurring_tenant_id',$1,false)",[tenantId]);expect((await db.query('SELECT * FROM recurring_agreements')).rows.length).toBeGreaterThan(0);await db.query("SELECT set_config('app.recurring_tenant_id','other',false)");expect((await db.query('SELECT * FROM recurring_agreements')).rows).toHaveLength(0);}finally{await db.exec("RESET ROLE;SELECT set_config('app.recurring_tenant_id','',false)");}});
  describe.skipIf(!postgres)('independent PostgreSQL backends and restricted runtime role',()=>{
+  it('serializes simultaneous automatic preparation without duplicate periods or rewritten drafts',async()=>{
+   const {a}=await enablePreparation();
+   await Promise.all([prepareRecurringAutomatically(new Date('2030-03-01T18:00:00Z')),prepareRecurringAutomatically(new Date('2030-03-01T18:00:00Z'))]);
+   const work=await getRecurringPreparation(actor,a.id);expect(work.periods).toHaveLength(2);
+   expect(work.periods.every(p=>p.draft?.revision===1)).toBe(true);
+   expect((await db.query("SELECT * FROM recurring_events WHERE agreement_id=$1 AND event_type='period.preparation'",[a.id])).rows).toHaveLength(2);
+  });
   it('serializes concurrent intake of the same service with different request keys and prices',async()=>{
    const commercialOrigin={kind:'existing_service' as const,serviceReference:'CONCURRENT-SERVICE',originalSaleReference:''};
    const results=await Promise.allSettled([create({...terms(),commercialOrigin}),create({...terms(),title:'Otra alta simultánea',commercialOrigin,lines:[{...terms().lines[0],unitPrice:'150'}]})]);

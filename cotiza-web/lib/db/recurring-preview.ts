@@ -1,4 +1,6 @@
 import 'server-only';
+import type {Prisma} from '@prisma/client';
+import {preparedPeriodSchema,type PreparedPeriod} from '@/lib/domain/recurring-preparation';
 import { withRecurringScope, type RecurringActor } from './recurring-services';
 import { RecurringError, validDate, type RecurringTerms } from '@/lib/domain/recurring-services';
 import { recurringPreviewReferenceSchema, type RecurringPreviewReference } from '@/lib/domain/recurring-preview';
@@ -9,10 +11,25 @@ export type RecurringPreview = {
   client: {name:string;rfc:string|null;regime:string|null;zip:string|null;use:string|null};
   recipient: {name:string;email:string}|null;
   reference?: RecurringPreviewReference;
+  preparation?: PreparedPeriod;
 };
 export async function getRecurringPreview(actor:RecurringActor,id:string,start:string):Promise<RecurringPreview> {
   if(!validDate(start))throw new RecurringError('Selecciona un periodo registrado',422);
   return withRecurringScope(actor,async tx=>{
+    const base=await readRecurringPreview(tx,actor,id,start);
+    const preparation=await readPreparedPeriod(tx,actor.tenantId,id,start);
+    return {...base,...(preparation?{preparation}:{})};
+  });
+}
+export async function readPreparedPeriod(tx:Prisma.TransactionClient,tenantId:string,id:string,start:string):Promise<PreparedPeriod|null> {
+  const rows=await tx.$queryRaw<{payload:unknown}[]>`SELECT payload FROM recurring_events WHERE tenant_id=${tenantId} AND agreement_id=${id}::uuid
+    AND event_type='period.preparation' AND payload->>'start'=${start} ORDER BY (payload->>'revision')::int DESC LIMIT 1`;
+  if(!rows[0])return null;
+  const parsed=preparedPeriodSchema.safeParse(rows[0].payload);
+  if(!parsed.success)throw new RecurringError('El borrador guardado requiere revisión',422);
+  return parsed.data;
+}
+export async function readRecurringPreview(tx:Prisma.TransactionClient,actor:RecurringActor,id:string,start:string):Promise<RecurringPreview> {
     const rows=await tx.$queryRaw<{number:string;start:Date;end:Date;terms:RecurringTerms;terms_revision:number;
       issuer_name:string;issuer_rfc:string|null;issuer_regime:string|null;issuer_zip:string|null;
       client_name:string;client_rfc:string|null;client_regime:string|null;client_zip:string|null;client_use:string|null;
@@ -48,5 +65,5 @@ export async function getRecurringPreview(actor:RecurringActor,id:string,start:s
       issuer:{name:r.issuer_name,rfc:r.issuer_rfc,regime:r.issuer_regime,zip:r.issuer_zip},
       client:{name:r.client_name,rfc:r.client_rfc,regime:r.client_regime,zip:r.client_zip,use:r.client_use},
       recipient:r.contact_email?{name:r.contact_name??'',email:r.contact_email}:null,...(reference?{reference}:{})};
-  });
+
 }
