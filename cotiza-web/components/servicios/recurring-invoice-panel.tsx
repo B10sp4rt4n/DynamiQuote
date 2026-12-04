@@ -1,6 +1,7 @@
 "use client";
 import {useEffect,useState} from 'react';
 import type {RecurringInvoiceAction,RecurringInvoiceView} from '@/lib/domain/recurring-invoice';
+import {RecurringInvoiceDelivery} from './recurring-invoice-delivery';
 const button='min-h-11 rounded-lg border border-zinc-400 px-4 py-2 text-sm font-semibold disabled:opacity-50';
 const labels={preparing:'Preparando prefactura',prepare_failed:'Prefactura pendiente de confirmar',discarded:'Prefactura retirada para editar el periodo',draft:'Prefactura lista para revisión',stamping:'Timbrado pendiente de confirmar',rejected:'Timbrado rechazado',stamped:'Factura timbrada'};
 type Props={tenantId:string;agreementId:string;start:string;preparationRevision:number;approved:boolean;currency:string|null;locked:boolean;onChange:()=>void};
@@ -47,6 +48,7 @@ export function RecurringInvoicePanel({tenantId,agreementId,start,preparationRev
    {invoice&&['draft','rejected','prepare_failed'].includes(invoice.status)?<button type="button" className={button} disabled={blocked} onClick={()=>void act({action:'reopen',start,expectedRevision:invoice.revision})}>Retirar prefactura para editar el periodo</button>:null}
    {invoice?.status==='stamped'?<a className="inline-flex min-h-11 items-center font-semibold text-blue-900 underline" href={document('xml')}>Descargar XML</a>:null}
   </div>
+  {invoice?.draftId?<RecurringInvoiceDelivery key={`${tenantId}:${agreementId}:${start}`} tenantId={tenantId} agreementId={agreementId} start={start} stamped={invoice.status==='stamped'} disabled={blocked}/>:null}
   <p className="text-sm">La factura se conserva en este periodo del acuerdo. Emitirla no registra un pago ni envía correo.</p>
  </section>;
 }

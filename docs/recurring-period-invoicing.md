@@ -57,5 +57,11 @@ respuesta perdida y componentes React. La comprobación de escritorio y móvil
 usa respuestas sintéticas, sin acceso al PAC ni documentos reales.
 # Formato de los documentos
 
+## Envío de la factura al contacto registrado
+
+«Enviar factura al contacto» se habilita para la factura timbrada del periodo. Consulta el administrador asignado en las condiciones guardadas del acuerdo y su correo vigente en la cuenta; muestra nombre, dirección, factura y adjuntos antes de «Confirmar envío». Adjunta el mismo PDF descargable y el XML timbrado. El navegador no puede proporcionar una dirección alternativa. La preparación automática y el timbrado no disparan correo.
+
+El envío usa la configuración existente de correo de la empresa y sólo opera en producción. Se registra un evento inmutable antes de llamar al proveedor y otro con el resultado, destinatario, operador, fecha, identificador del proveedor y hashes de los documentos. Dos confirmaciones del mismo estado no duplican correos. Un reenvío aceptado necesita una nueva revisión y confirmación expresa. Una respuesta perdida queda pendiente de confirmar y bloquea nuevos envíos; aceptación por el proveedor no acredita lectura ni entrega al buzón. No requiere migraciones adicionales.
+
 El previo, la prefactura y la factura de Suscripciones usan `CfdiDocument`, con las mismas columnas de número de parte, claves SAT e importes. La prefactura se representa desde la captura fiscal guardada y los totales confirmados; no usa el PDF simplificado de Digestor. Consulta por lectura el folio reservado o la estimación de la numeración administrada, sin reservar números, recrear borradores ni solicitar timbrado. El PDF sin timbrar se identifica como prefactura sin validez fiscal y no muestra UUID, sellos ni QR.
 

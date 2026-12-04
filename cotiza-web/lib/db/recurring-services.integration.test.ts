@@ -5,6 +5,8 @@ import {afterAll,afterEach,beforeAll,beforeEach,describe,expect,it,vi} from 'vit
 vi.mock('server-only',()=>({}));
 const m=vi.hoisted(()=>({transaction:vi.fn(),auth:vi.fn(),context:vi.fn(),capability:vi.fn(),observation:vi.fn()}));
 const f=vi.hoisted(()=>({enabled:vi.fn(),create:vi.fn(),get:vi.fn(),stamp:vi.fn(),result:vi.fn(),validate:vi.fn(),pdf:vi.fn()}));
+const mail=vi.hoisted(()=>({send:vi.fn(),config:vi.fn()}));
+vi.mock('@/lib/email/resend',()=>({resolveResendConfig:mail.config}));
 vi.mock('@/lib/integrations/digestor-fiscal',()=>({isDigestorFiscalEnabledForTenant:f.enabled,createBillingDraft:f.create,getBillingDraft:f.get,
  stampBillingDraft:f.stamp,getBillingDraftStampResult:f.result,validateSatClassifications:f.validate,fetchBillingDraftPdf:f.pdf}));
 vi.mock('@/lib/integrations/proposal-payments',()=>({isPpdCaptureEnabled:()=>true}));
@@ -20,6 +22,8 @@ import {actOnRecurringBilling,getRecurringBilling} from './recurring-billing';
 import {getRecurringPreview} from './recurring-preview';
 import {actOnRecurringPreparation,getRecurringPreparation,prepareRecurringAutomatically} from './recurring-preparation';
 import {actOnRecurringInvoice,getRecurringInvoice} from '@/lib/integrations/recurring-invoices';
+import {getRecurringInvoiceDelivery,sendRecurringInvoice} from '@/lib/integrations/recurring-invoice-delivery';
+import {GET as deliveryGET,POST as deliveryPOST} from '@/app/api/recurring-services/[id]/invoice/delivery/route';
 import {GET as invoiceGET,POST as invoicePOST} from '@/app/api/recurring-services/[id]/invoice/route';
 import {GET as preparationGET,POST as preparationPOST} from '@/app/api/recurring-services/[id]/preparation/route';
 import {INVOICE_XML,INVOICE_UUID} from '@/tests/fixtures/synthetic-invoice';
@@ -80,6 +84,8 @@ suite('Recurring pilot PostgreSQL and HTTP',()=>{
   m.auth.mockResolvedValue({userId:actor.actorId});m.context.mockResolvedValue({id:tenantId,slug:'sys',authMode:'clerk',userId:actor.actorId});m.capability.mockResolvedValue(true);failAudit=false;
   m.observation.mockReset();m.observation.mockResolvedValue({fiscalState:'unverified',satCheckedAt:null,replacementUuid:null,detail:{synthetic:true}});
   Object.values(f).forEach(mock=>mock.mockReset());f.enabled.mockReturnValue(true);
+  mail.send.mockReset();mail.config.mockReset();mail.send.mockResolvedValue({data:{id:'synthetic-email'},error:null});mail.config.mockResolvedValue({from:'Facturas <billing@example.test>',client:{emails:{send:mail.send}}});
+  await db.exec("UPDATE client_contacts SET email='billing@example.test' WHERE contact_id='billing-contact'");
   f.validate.mockImplementation(async(items)=>({valid:true,catalog:{sourceSha256:'b'.repeat(64)},items:items.map((item:{itemNumber:number;satProductCode:string;unitCode:string})=>({itemNumber:item.itemNumber,valid:true,product:{valid:true,code:item.satProductCode},unit:{valid:true,code:item.unitCode}}))}));
   f.create.mockImplementation(async input=>{const result={id:'draft-'+randomUUID(),missingFields:[],readyToStamp:true,status:'draft',stampStatus:'pending',subtotal:250.5,taxes:40.08,total:290.58,
    items:input.items.map((l:{sku:string;description:string;quantity:number;unitPrice:number})=>({...l}))};f.get.mockResolvedValue(result);return result;});
@@ -167,10 +173,10 @@ suite('Recurring pilot PostgreSQL and HTTP',()=>{
   const work=await actOnRecurringPreparation(actor,a.id,{action:'policy',expectedAgreementRevision:a.revision,expectedPolicyRevision:0,policy:{enabled:true,vatRate:'0.16',paymentMethod:'PUE',paymentForm:'03'}});
   return {a,work};
  };
- const readyInvoice=async(currency:'MXN'|'USD'='MXN')=>{
+ const readyInvoice=async(currency:'MXN'|'USD'='MXN',assigned=false)=>{
   fixtureSequence++;
   await db.exec("UPDATE tenants SET fiscal_regime='601',fiscal_zip_code='01000';UPDATE clients SET fiscal_regime='601',zip_code='01000',cfdi_use='G03';");
-  const {a}=await enablePreparation({currency});
+  const {a}=await enablePreparation({currency,...(assigned?{documents:{invoice:true,collectionNotice:false,paymentReceipt:false,delivery:'assigned_contact' as const,recipientContactId:'billing-contact'}}:{})});
   const taken=await actOnRecurringPreparation(actor,a.id,{action:'takeover',start:'2030-01-31',expectedRevision:1});
   const lines=taken.periods[0].draft!.lines.map(l=>({...l,sku:'NP EXACTO 01',claveProdServ:'81112501',claveUnidad:'E48'}));
   await actOnRecurringPreparation(actor,a.id,{action:'save',start:'2030-01-31',expectedRevision:2,lines,vatRate:'0.16',notes:'Servicio enero 2030. Observación conservada.'});
@@ -179,6 +185,76 @@ suite('Recurring pilot PostgreSQL and HTTP',()=>{
  };
  const prepareInvoice=(a:RecurringView)=>actOnRecurringInvoice(actor,a.id,{action:'prepare',start:'2030-01-31',expectedRevision:0,preparationRevision:4});
  const fiscalXml=(uuid=randomUUID(),rfc='BBB010101BBB')=>({uuid,xmlBase64:Buffer.from(INVOICE_XML.replaceAll(INVOICE_UUID,uuid).replace('SubTotal="100.00"','SubTotal="250.50"').replace('Rfc="BBB010101BBB"',`Rfc="${rfc}"`)).toString('base64')});
+ const stampedForDelivery=async(assigned=true)=>{
+  vi.stubEnv('VERCEL_ENV','production');
+  const a=await readyInvoice('MXN',assigned),v=(await prepareInvoice(a)).invoice!,stamped=fiscalXml();
+  f.stamp.mockResolvedValue({ok:true,draft:{stampStatus:'stamped'},...stamped});
+  await actOnRecurringInvoice(actor,a.id,{action:'stamp',start:v.start,expectedRevision:v.revision,expectedDraftId:v.draftId,confirm:true});
+  return a;
+ };
+ it('sends the exact stamped PDF and XML only to the registered contact after explicit confirmation, with an immutable receipt',async()=>{
+  const a=await stampedForDelivery(),before=(await getRecurringInvoice(actor,a.id,'2030-01-31'))!;
+  const preview=await getRecurringInvoiceDelivery(actor,a.id,'2030-01-31');
+  expect(mail.send).not.toHaveBeenCalled();expect(preview.recipient).toEqual({contactId:'billing-contact',name:'Ana Prueba',email:'billing@example.test'});
+  expect(preview.blockedReason).toBeNull();
+  const action={start:'2030-01-31',confirmationKey:preview.confirmationKey,confirm:true};
+  const result=await sendRecurringInvoice(actor,a.id,action);
+  expect(result.delivery).toMatchObject({status:'sent',providerId:'synthetic-email',recipient:{email:'billing@example.test'},updatedBy:actor.actorId});
+  expect(mail.send).toHaveBeenCalledTimes(1);
+  const [payload,options]=mail.send.mock.calls[0];expect(payload.to).toEqual(['billing@example.test']);expect(payload.cc).toBeUndefined();
+  expect(payload.attachments.map((a:{contentType:string})=>a.contentType)).toEqual(['application/pdf','application/xml']);
+  expect(payload.attachments[0].content.subarray(0,4).toString()).toBe('%PDF');
+  expect(payload.attachments[1].content.toString('base64')).toBe(before.xmlBase64);
+  expect(options.idempotencyKey).toMatch(/^recurring-invoice-/);
+  await expect(sendRecurringInvoice(actor,a.id,action)).rejects.toMatchObject({status:409});expect(mail.send).toHaveBeenCalledTimes(1);
+  expect(await getRecurringInvoice(actor,a.id,'2030-01-31')).toEqual(before);
+  const events=(await db.query("SELECT payload FROM recurring_events WHERE agreement_id=$1 AND event_type='period.invoice_delivery' ORDER BY (payload->>'revision')::int",[a.id])).rows;
+  expect(events.map(e=>(e.payload as {status:string}).status)).toEqual(['sending','sent']);
+ });
+ it('blocks delivery of a prefactura, missing or changed contacts, payload addresses and foreign tenant access',async()=>{
+  const a=await readyInvoice('MXN',true);await prepareInvoice(a);
+  vi.stubEnv('VERCEL_ENV','production');
+  const unissued=await getRecurringInvoiceDelivery(actor,a.id,'2030-01-31');expect(unissued.blockedReason).toContain('timbrada');
+  await expect(sendRecurringInvoice(actor,a.id,{start:'2030-01-31',confirmationKey:unissued.confirmationKey,confirm:true})).rejects.toMatchObject({status:409});
+  const b=await stampedForDelivery(),view=await getRecurringInvoiceDelivery(actor,b.id,'2030-01-31');
+  await expect(sendRecurringInvoice(actor,b.id,{start:'2030-01-31',confirmationKey:view.confirmationKey,confirm:true,to:'other@example.test'})).rejects.toThrow();
+  await db.query("UPDATE client_contacts SET email='updated@example.test' WHERE contact_id='billing-contact'");
+  await expect(sendRecurringInvoice(actor,b.id,{start:'2030-01-31',confirmationKey:view.confirmationKey,confirm:true})).rejects.toMatchObject({status:409});
+  await expect(getRecurringInvoiceDelivery({...actor,tenantId:'other'},b.id,'2030-01-31')).rejects.toMatchObject({status:404});
+  await db.query("UPDATE client_contacts SET email=NULL WHERE contact_id='billing-contact'");
+  expect((await getRecurringInvoiceDelivery(actor,b.id,'2030-01-31')).blockedReason).toContain('correo válido');
+  expect(mail.send).not.toHaveBeenCalled();
+ });
+ it('retains an uncertain email response and prevents another send, while allowing only explicit re-sends after confirmed acceptance',async()=>{
+  const a=await stampedForDelivery(),view=await getRecurringInvoiceDelivery(actor,a.id,'2030-01-31');
+  mail.send.mockRejectedValueOnce(new TypeError('Lost response'));
+  await expect(sendRecurringInvoice(actor,a.id,{start:'2030-01-31',confirmationKey:view.confirmationKey,confirm:true})).rejects.toMatchObject({status:502});
+  const unknown=await getRecurringInvoiceDelivery(actor,a.id,'2030-01-31');expect(unknown.delivery?.status).toBe('unknown');
+  await expect(sendRecurringInvoice(actor,a.id,{start:'2030-01-31',confirmationKey:unknown.confirmationKey,confirm:true})).rejects.toMatchObject({status:409});
+  expect(mail.send).toHaveBeenCalledTimes(1);
+  const b=await stampedForDelivery(),initial=await getRecurringInvoiceDelivery(actor,b.id,'2030-01-31');
+  const sent=await sendRecurringInvoice(actor,b.id,{start:'2030-01-31',confirmationKey:initial.confirmationKey,confirm:true});
+  await sendRecurringInvoice(actor,b.id,{start:'2030-01-31',confirmationKey:sent.confirmationKey,confirm:true});
+  expect(mail.send).toHaveBeenCalledTimes(3);expect(mail.send.mock.calls[1][1].idempotencyKey).not.toBe(mail.send.mock.calls[2][1].idempotencyKey);
+ });
+ it('requires production, a configured sender and a valid noncancelled invoice before reserving any email',async()=>{
+  const a=await stampedForDelivery(),view=await getRecurringInvoiceDelivery(actor,a.id,'2030-01-31'),action={start:'2030-01-31',confirmationKey:view.confirmationKey,confirm:true};
+  vi.stubEnv('VERCEL_ENV','preview');await expect(sendRecurringInvoice(actor,a.id,action)).rejects.toMatchObject({status:403});
+  vi.stubEnv('VERCEL_ENV','production');mail.config.mockResolvedValueOnce({client:null,from:''});await expect(sendRecurringInvoice(actor,a.id,action)).rejects.toMatchObject({status:503});
+  m.observation.mockResolvedValueOnce({fiscalState:'cancelled'});await expect(sendRecurringInvoice(actor,a.id,action)).rejects.toMatchObject({status:409});
+  expect((await getRecurringInvoiceDelivery(actor,a.id,'2030-01-31')).delivery).toBeNull();expect(mail.send).not.toHaveBeenCalled();
+ });
+ it('protects invoice mail HTTP routes and never sends if audit reservation cannot be persisted',async()=>{
+  const a=await stampedForDelivery(),ctx={params:Promise.resolve({id:a.id})},view=await getRecurringInvoiceDelivery(actor,a.id,'2030-01-31'),action={start:'2030-01-31',confirmationKey:view.confirmationKey,confirm:true};
+  expect((await deliveryPOST(request(action,{origin:'https://evil.example.test'}),ctx)).status).toBe(403);
+  expect((await deliveryPOST(request(action,{'x-tenant-context':'other'}),ctx)).status).toBe(409);
+  expect((await deliveryPOST(request({...action,confirm:false}),ctx)).status).toBe(422);
+  const read=await deliveryGET(new Request('https://pilot.example.test/api/recurring-services/'+a.id+'/invoice/delivery?start=2030-01-31',{headers:{'x-tenant-context':tenantId}}),ctx);
+  expect(read.status).toBe(200);expect((await read.json()).recipient.email).toBe('billing@example.test');
+  failAudit=true;await expect(sendRecurringInvoice(actor,a.id,action)).rejects.toThrow();failAudit=false;
+  expect(mail.send).not.toHaveBeenCalled();expect((await getRecurringInvoiceDelivery(actor,a.id,'2030-01-31')).delivery).toBeNull();
+  m.auth.mockResolvedValue({userId:null});expect((await deliveryPOST(request(action),ctx)).status).toBe(401);
+ });
  it('connects a validated period to its exact fiscal draft without creating another proposal or sale',async()=>{
   const a=await readyInvoice();
   const before=(await db.query('SELECT (SELECT count(*) FROM proposals) AS proposals,(SELECT count(*) FROM opportunities) AS sales')).rows;
@@ -524,6 +600,13 @@ suite('Recurring pilot PostgreSQL and HTTP',()=>{
  it('enforces SQL overlap, append-only history and client tenant foreign key',async()=>{const a=await generate(await state(await create(),'activate'),'2030-01-31',1);await expect(db.query('UPDATE recurring_agreement_versions SET snapshot=snapshot WHERE agreement_id=$1',[a.id])).rejects.toThrow('append-only');await expect(db.exec('TRUNCATE recurring_events')).rejects.toThrow('append-only');await expect(db.query('UPDATE recurring_agreements SET client_id=$1 WHERE agreement_id=$2',['foreign',a.id])).rejects.toThrow();await expect(db.query(`INSERT INTO recurring_periods(tenant_id,agreement_id,coverage_start,coverage_end,prepare_on,due_on,terms_revision,created_by) VALUES($1,$2,'2030-02-01','2030-03-01','2030-02-01','2030-02-01',1,'test')`,[tenantId,a.id])).rejects.toThrow('overlap');});
  it('hides all recurring rows without the explicit tenant SQL scope for a non-superuser',async()=>{await create();await db.exec('CREATE ROLE recurring_test_reader;GRANT SELECT ON recurring_agreements TO recurring_test_reader;SET ROLE recurring_test_reader;');try{expect((await db.query('SELECT * FROM recurring_agreements')).rows).toHaveLength(0);await db.query("SELECT set_config('app.recurring_tenant_id',$1,false)",[tenantId]);expect((await db.query('SELECT * FROM recurring_agreements')).rows.length).toBeGreaterThan(0);await db.query("SELECT set_config('app.recurring_tenant_id','other',false)");expect((await db.query('SELECT * FROM recurring_agreements')).rows).toHaveLength(0);}finally{await db.exec("RESET ROLE;SELECT set_config('app.recurring_tenant_id','',false)");}});
  describe.skipIf(!postgres)('independent PostgreSQL backends and restricted runtime role',()=>{
+  it('dispatches one email for simultaneous confirmations of the same invoice and contact',async()=>{
+   const a=await stampedForDelivery(),view=await getRecurringInvoiceDelivery(actor,a.id,'2030-01-31');
+   const action={start:'2030-01-31',confirmationKey:view.confirmationKey,confirm:true};
+   const results=await Promise.allSettled([sendRecurringInvoice(actor,a.id,action),sendRecurringInvoice(actor,a.id,action)]);
+   expect(results.filter(r=>r.status==='fulfilled')).toHaveLength(1);expect(mail.send).toHaveBeenCalledTimes(1);
+   expect((await getRecurringInvoiceDelivery(actor,a.id,'2030-01-31')).delivery?.status).toBe('sent');
+  });
   it('serializes competing fiscal preparations without replacing the winning draft',async()=>{
    const a=await readyInvoice();const results=await Promise.allSettled([prepareInvoice(a),prepareInvoice(a)]);
    expect(results.filter(r=>r.status==='fulfilled')).toHaveLength(1);expect(f.create).toHaveBeenCalledTimes(1);
