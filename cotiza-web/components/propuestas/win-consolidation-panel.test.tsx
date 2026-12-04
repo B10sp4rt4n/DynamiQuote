@@ -35,6 +35,44 @@ async function fill(el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectEleme
   await act(async () => { Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(el, value); el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? "change" : "input", { bubbles: true })); });
 }
 async function submit() { await act(async () => container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }))); }
+function pendingApproval(evidenceRequired: boolean): WinView {
+  const rule = { id: "owner_approval", label: "Autorización del propietario", approverRoles: [] as const, approverUserIds: ["approver"],
+    allowSelfApproval: true, evidenceRequired, allowWaiver: false, dependsOn: [], minimumAmount: null, currency: null };
+  return { ...view(), state: "pending", canRecordAcceptance: false,
+    case: { revision: 1, policyRevision: 3, rules: [{ ...rule, approverRoles: [] }], fingerprint: "a".repeat(64), acceptedOn: "2026-11-27",
+      acceptedAt: "2026-11-27T18:00:00Z", acceptedBy: "seller", acceptanceEvidence: "Cliente confirmó", decisions: {}, consolidatedAt: null, cancelledAt: null },
+    requirements: [{ ...rule, approverRoles: [], decision: null, canDecide: true, canWaive: false, waitingFor: [] }] };
+}
+it("explains why Dar OK is disabled and enables the actual approval after the required evidence is entered", async () => {
+  const pending = pendingApproval(true);
+  m.fetch.mockResolvedValueOnce(response(pending)); await render();
+  const ok = () => [...container.querySelectorAll("button")].find(button => button.textContent === "Dar OK")!;
+  const notes = field("Evidencia o motivo");
+  expect(ok().disabled).toBe(true); expect(container.textContent).toContain("obligatorio para dar OK");
+  const hint = document.getElementById(ok().getAttribute("aria-describedby")!)!;
+  expect(hint.textContent).toContain("Para habilitar «Dar OK»");
+  expect(notes.getAttribute("aria-describedby")).toBe(hint.id);
+  await fill(notes, "OK "); expect(ok().disabled).toBe(true);
+  await fill(notes, "OC revisada"); expect(ok().disabled).toBe(false);
+  expect(hint.textContent).toContain("La evidencia cumple");
+  m.fetch.mockResolvedValueOnce(response({ ...pending, case: { ...pending.case!, revision: 2 } }));
+  await act(async () => ok().click());
+  expect(JSON.parse(m.fetch.mock.calls[1][1].body)).toEqual({ action: "decide", expectedRevision: 1, ruleId: "owner_approval", decision: "approved", evidence: "OC revisada" });
+});
+it("keeps Dar OK available when evidence is optional and explains the reload required after an uncertain save", async () => {
+  m.fetch.mockResolvedValueOnce(response(pendingApproval(false))); await render();
+  const ok = () => [...container.querySelectorAll("button")].find(button => button.textContent === "Dar OK")!;
+  expect(ok().disabled).toBe(false); expect(container.textContent).toContain("opcional para dar OK");
+  const reject = [...container.querySelectorAll("button")].find(button => button.textContent === "Observar / rechazar")!;
+  expect(reject.disabled).toBe(true);
+  m.fetch.mockRejectedValueOnce(new Error("Respuesta perdida")); await act(async () => ok().click());
+  expect(ok().disabled).toBe(true);
+  expect(container.textContent).toContain("Las acciones están deshabilitadas porque no se pudo confirmar el guardado");
+  m.fetch.mockResolvedValueOnce(response(pendingApproval(false)));
+  await act(async () => [...container.querySelectorAll("button")].find(button => button.textContent === "Recargar autorizaciones")!.click());
+  expect(ok().disabled).toBe(false);
+  expect(container.textContent).not.toContain("Las acciones están deshabilitadas");
+});
 it("identifies the exact revision and records pasted WhatsApp context with the named customer", async () => {
   await render(); expect(container.textContent).toContain("Renovación · Revisión 2");
   const button = () => container.querySelector<HTMLButtonElement>("form button:not([type])")!;
