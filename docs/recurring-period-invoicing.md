@@ -39,6 +39,13 @@ México. Si cambia el día antes de timbrar, se requiere regenerar la prefactura
 Las claves SAT se verifican contra el catálogo en preparación y timbrado. Cambios
 en los datos de origen retiran la posibilidad de emitir la revisión anterior.
 
+Cuando el periodo contiene una referencia fiscal auditada, la prefactura conserva
+el receptor mostrado en ese previo. Requiere igualmente la aprobación explícita
+del periodo y todas las validaciones de empresa, revisión y catálogo. No completa
+ni reemplaza la cuenta comercial. Si los datos fiscales capturados en esa cuenta
+contradicen la referencia revisada, la emisión se detiene para resolver la
+diferencia antes de preparar el documento.
+
 La emisión no acredita pago, no envía correo y no genera recibos adicionales.
 Las cancelaciones y sustituciones posteriores mantienen su revisión fiscal
 separada; esta entrega no solicita ninguna cancelación automática.

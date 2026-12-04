@@ -66,14 +66,27 @@ async function source(actor:RecurringActor,id:string,action:Extract<RecurringInv
    throw new RecurringError('Hay una operación en curso. Consulta su estado antes de repetir',409);
   const {base,draft}=await basis(tx,actor,id,action.start,action.preparationRevision);
   if(base.terms.documents?.invoice===false)throw new RecurringError('Habilita factura por periodo en las condiciones del acuerdo',422);
+  // basis() requires explicit approval of the fingerprinted period. Use the
+  // same audited receiver the operator reviewed in its PDF, without rewriting
+  // the commercial account or treating a reference alone as authorization.
+  const client=base.reference?.client??base.client;
+  if(base.reference)for(const key of ['rfc','regime','zip','use'] as const){
+   const current=base.client[key]?.trim().toUpperCase();
+   if(current&&current!==client[key]?.trim().toUpperCase())throw new RecurringError('Los datos fiscales de la cuenta difieren del receptor del previo. Revisa la referencia y valida nuevamente el periodo',409);
+  }
   const parsed=recurringInvoiceInputSchema.safeParse({currency:base.terms.currency,
    ...(action.exchangeRate?{exchangeRate:action.exchangeRate}:{}),
-   customerName:base.client.name,customerRegimen:base.client.regime,customerRfc:base.client.rfc?.trim().toUpperCase(),customerUseCfdi:base.client.use,customerZip:base.client.zip,
+   customerName:client.name,customerRegimen:client.regime,customerRfc:client.rfc?.trim().toUpperCase(),customerUseCfdi:client.use,customerZip:client.zip,
    emitterName:base.issuer.name,emitterRegimen:base.issuer.regime,emitterRfc:base.issuer.rfc?.trim().toUpperCase(),placeOfIssue:base.issuer.zip,
    paymentMethod:draft.paymentMethod,paymentForm:draft.paymentForm,
    notes:[draft.notes,`Acuerdo ${base.number}. Cobertura: ${base.start} a ${base.end} (fin exclusivo).`].filter(Boolean).join('\n\n'),
    items:draft.lines.map(l=>({sku:l.sku,description:l.description,quantity:Number(l.quantity),unitPrice:Number(l.unitPrice),satProductCode:l.claveProdServ,unitCode:l.claveUnidad,taxRate:Number(draft.vatRate)}))});
-  if(!parsed.success)throw new RecurringError('Completa los datos fiscales de la cuenta y del emisor, la moneda y las claves de cada partida antes de facturar',422);
+  if(!parsed.success){
+   const labels:Record<string,string>={customerName:'nombre fiscal del receptor',customerRfc:'RFC del receptor',customerRegimen:'régimen fiscal del receptor',customerUseCfdi:'uso CFDI',customerZip:'código postal del receptor',
+    emitterName:'nombre fiscal del emisor',emitterRegimen:'régimen fiscal del emisor',emitterRfc:'RFC del emisor',placeOfIssue:'código postal de expedición',currency:'moneda',items:'partidas y claves fiscales',paymentMethod:'método de pago',paymentForm:'forma de pago'};
+   const fields=[...new Set(parsed.error.issues.map(issue=>labels[String(issue.path[0])]??'datos de la factura'))];
+   throw new RecurringError(`Completa o corrige antes de facturar: ${fields.join(', ')}`,422);
+  }
   const input=parsed.data;
   if(input.paymentMethod==='PPD'&&!isPpdCaptureEnabled())throw new RecurringError('PPD aún no está habilitado',403);
   if(input.currency==='USD'&&!action.exchangeRate)throw new RecurringError('Captura el tipo de cambio de emisión para la factura USD',422);
