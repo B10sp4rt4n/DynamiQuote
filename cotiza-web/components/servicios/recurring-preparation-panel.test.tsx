@@ -14,6 +14,21 @@ const respond=(data:PreparationWorkspace)=>fetcher.mockResolvedValueOnce({ok:tru
 beforeEach(()=>{vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);vi.stubGlobal('fetch',fetcher);fetcher.mockReset();host=document.createElement('div');document.body.append(host);root=createRoot(host);});
 afterEach(async()=>{await act(async()=>root.unmount());host.remove();vi.unstubAllGlobals();});
 const mount=async()=>act(async()=>root.render(<RecurringPreparationPanel tenantId="synthetic" agreementId="agreement" revision={2} locked={false}/>));
+it('opens the month chosen in the calendar and offers manual preparation while automation remains optional',async()=>{
+ const data=workspace(),second={...data.periods[0],start:'2030-02-01',end:'2030-03-01',draft:null};data.periods.push(second);data.policy={enabled:false,vatRate:'0.16',paymentMethod:'PPD',paymentForm:'99'};
+ respond(data);await act(async()=>root.render(<RecurringPreparationPanel tenantId="synthetic" agreementId="agreement" revision={2} locked={false} initialPeriodStart="2030-02-01"/>));
+ expect((host.querySelector('[aria-label="Periodo a revisar"]') as HTMLSelectElement).value).toBe('2030-02-01');expect(host.querySelector('details')!.open).toBe(false);expect(fetcher).toHaveBeenCalledTimes(1);
+ const next=structuredClone(data);next.periods[1].draft={...draft(1,'manual'),start:'2030-02-01',end:'2030-03-01',paymentMethod:'PPD',paymentForm:'99'};
+ respond(next);await act(async()=>button('Preparar borrador de este mes').click());
+ expect(JSON.parse(fetcher.mock.calls[1][1].body)).toEqual({action:'takeover',start:'2030-02-01',expectedRevision:0});expect(next.policy?.enabled).toBe(false);
+ expect((host.querySelector('[aria-label="Método de este periodo"]') as HTMLSelectElement).value).toBe('PPD');expect(fetcher.mock.calls.some(([,init])=>init.body?.includes('stamp'))).toBe(false);
+});
+it('tells the agreement when period edits are pending so calendar navigation can preserve them',async()=>{
+ const pending=vi.fn();respond(workspace(draft(2,'manual')));await act(async()=>root.render(<RecurringPreparationPanel tenantId="synthetic" agreementId="agreement" revision={2} locked={false} onPendingChange={pending}/>));
+ expect(pending.mock.calls.at(-1)).toEqual([false]);
+ await act(async()=>{const quantity=host.querySelector<HTMLInputElement>('[aria-label="Cantidad del periodo 1"]')!;Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(quantity,'18');quantity.dispatchEvent(new Event('input',{bubbles:true}));});
+ expect(pending.mock.calls.at(-1)).toEqual([true]);expect(button('Validar este previo').disabled).toBe(true);
+});
 it('opens the prepared month automatically and requires takeover before editing without sending or issuing anything',async()=>{
  respond(workspace());await mount();
  expect(fetcher).toHaveBeenCalledTimes(1);expect(fetcher.mock.calls[0][1].method).toBeUndefined();
