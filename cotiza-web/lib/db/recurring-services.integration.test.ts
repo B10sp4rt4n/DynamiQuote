@@ -87,6 +87,7 @@ suite('Recurring pilot PostgreSQL and HTTP',()=>{
   // Scheduler batches must see only this test's opted-in agreements. Historical
   // fixtures remain readable, but must not consume the ten-agreement cron batch.
   await db.exec("UPDATE recurring_agreements SET status='paused' WHERE status='active'");
+  await db.exec("UPDATE clients SET rfc='BBB010101BBB'");
   m.transaction.mockImplementation(callback=>db.transaction(async tx=>{await tx.exec('SET LOCAL ROLE recurring_ci_runtime');return callback({
    $queryRaw:async(strings:TemplateStringsArray,...values:unknown[])=>{const result=await query(tx)(strings,...values);if(strings.join('').includes('FOR SHARE OF t,c,u'))await afterAuthorization?.();return result.rows;},
    $executeRaw:async(strings:TemplateStringsArray,...values:unknown[])=>{if(failAudit&&strings.join('').includes('INSERT INTO recurring_events'))throw Error('Synthetic audit failure');return (await query(tx)(strings,...values)).affectedRows??0;},
@@ -212,6 +213,27 @@ suite('Recurring pilot PostgreSQL and HTTP',()=>{
   const work=await actOnRecurringPreparation(actor,a.id,{action:'takeover',start:'2030-01-31',expectedRevision:4});
   expect(work.periods[0].draft).toMatchObject({status:'pending_review',revision:5});
   expect((await getRecurringInvoice(actor,a.id,'2030-01-31'))?.status).toBe('discarded');
+ });
+ it.each(['missing','conflicting'] as const)('uses the explicitly reviewed fiscal receiver while protecting current account data: %s',async scenario=>{
+  const a=await readyInvoice();
+  const reference={schemaVersion:1,termsRevision:1,issuerRfc:'AAA010101AAA',clientId:'synthetic-client',
+   client:{name:'Receptor fiscal revisado',rfc:'BBB010101BBB',regime:'601',zip:'01000',use:'G03'},
+   lines:[{lineId:'line-1',sku:'REF-LIC',description:'Servicio de referencia',claveProdServ:'81112501',claveUnidad:'E48',objetoImp:'02'}],
+   observationPrefix:'Servicio del periodo',source:{system:'Referencia auditada sintética',uuid:randomUUID(),folio:'SYN-1',previousClaveProdServ:'81111801',evidence:'Referencia documentada del receptor'}};
+  await db.query("INSERT INTO recurring_events(event_id,tenant_id,agreement_id,event_type,actor_id,payload) VALUES($1,$2,$3,'preview.fiscal_reference',$4,$5::jsonb)",[randomUUID(),tenantId,a.id,actor.actorId,JSON.stringify(reference)]);
+  await db.query('UPDATE clients SET rfc=$1,fiscal_regime=NULL,zip_code=NULL,cfdi_use=NULL WHERE client_id=$2',[scenario==='missing'?null:'XXX010101XXX','synthetic-client']);
+  await actOnRecurringPreparation(actor,a.id,{action:'reset',start:'2030-01-31',expectedRevision:4});
+  const input={action:'prepare',start:'2030-01-31',expectedRevision:0,preparationRevision:5};
+  await expect(actOnRecurringInvoice(actor,a.id,input)).rejects.toMatchObject({status:409});expect(f.create).not.toHaveBeenCalled();
+  await actOnRecurringPreparation(actor,a.id,{action:'approve',start:'2030-01-31',expectedRevision:5});
+  const reviewed={...input,preparationRevision:6};
+  if(scenario==='conflicting'){
+   await expect(actOnRecurringInvoice(actor,a.id,reviewed)).rejects.toMatchObject({status:409});expect(f.create).not.toHaveBeenCalled();
+  }else{
+   expect((await actOnRecurringInvoice(actor,a.id,reviewed)).invoice?.status).toBe('draft');
+   expect(f.create.mock.calls[0][0]).toMatchObject({customerName:reference.client.name,customerRfc:reference.client.rfc,customerRegimen:'601',customerZip:'01000',customerUseCfdi:'G03'});
+   expect((await db.query('SELECT rfc,fiscal_regime,zip_code,cfdi_use FROM clients WHERE client_id=$1',['synthetic-client'])).rows[0]).toEqual({rfc:null,fiscal_regime:null,zip_code:null,cfdi_use:null});
+  }
  });
  it('requires explicit confirmation and refuses a changed remote draft before reserving a stamp',async()=>{
   const a=await readyInvoice(),view=await prepareInvoice(a),v=view.invoice!;
