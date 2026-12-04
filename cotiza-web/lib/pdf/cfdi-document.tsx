@@ -97,9 +97,10 @@ type CfdiDocumentProps = {
   fiscalStatus?: string;
   commercialNotes?: string | null;
   preview?: boolean;
+  previewTitle?: string;
 };
 
-export function CfdiDocument({ cfdi, proposalNumber, qrDataUrl, fiscalStatus, commercialNotes, preview = false }: CfdiDocumentProps) {
+export function CfdiDocument({ cfdi, proposalNumber, qrDataUrl, fiscalStatus, commercialNotes, preview = false, previewTitle }: CfdiDocumentProps) {
   return (
     <Document title={`CFDI ${cfdi.folio ?? proposalNumber}`} author={cfdi.emisor.nombre} creator="Cotiza">
       <Page size="A4" style={styles.page}>
@@ -116,11 +117,11 @@ export function CfdiDocument({ cfdi, proposalNumber, qrDataUrl, fiscalStatus, co
             <Text style={styles.mutedLine}>CP de expedición: {cfdi.lugarExpedicion}</Text>
           </View>
           <View style={styles.headerMeta}>
-            <Text style={styles.documentTitle}>{preview ? 'FACTURA / EJEMPLO' : cfdi.tipoDeComprobante === 'P' ? 'COMPLEMENTO DE PAGO' : cfdi.tipoDeComprobante === 'I' ? 'FACTURA' : 'COMPROBANTE FISCAL'}</Text>
+            <Text style={styles.documentTitle}>{preview ? previewTitle??'FACTURA / EJEMPLO' : cfdi.tipoDeComprobante === 'P' ? 'COMPLEMENTO DE PAGO' : cfdi.tipoDeComprobante === 'I' ? 'FACTURA' : 'COMPROBANTE FISCAL'}</Text>
             {cfdi.serie ? <Text style={styles.mutedLine}>Serie: {cfdi.serie}</Text> : null}
             <Text style={styles.metaLabel}>{cfdi.folio ? 'Folio' : 'Referencia'}</Text>
             <Text style={[styles.folio, { fontSize: (cfdi.folio ?? proposalNumber).length > 22 ? 8.2 : (cfdi.folio ?? proposalNumber).length > 12 ? 12 : 21 }]} hyphenationCallback={noHyphenation}>{folioLines(cfdi.folio ?? proposalNumber)}</Text>
-            <Text style={styles.metaLabel}>Fecha de emisión</Text>
+            <Text style={styles.metaLabel}>{previewTitle?'Fecha del previo':'Fecha de emisión'}</Text>
             <Text style={styles.partyLine}>{formatCfdiDate(cfdi.fecha)}</Text>
           </View>
         </View>

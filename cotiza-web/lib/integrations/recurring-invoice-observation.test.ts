@@ -1,0 +1,13 @@
+import { beforeEach, expect, it, vi } from "vitest";
+vi.mock('server-only',()=>({}));
+const m=vi.hoisted(()=>({enabled:vi.fn(),cancellation:vi.fn(),tracking:vi.fn()}));
+vi.mock('./digestor-fiscal',()=>({isDigestorFiscalEnabledForTenant:m.enabled,getBillingCancellation:m.cancellation,getSatTracking:m.tracking}));
+import { readRecurringInvoiceObservation } from './recurring-invoice-observation';
+const uuid='11111111-2222-4333-8444-555555555555';
+beforeEach(()=>{vi.clearAllMocks();m.enabled.mockReturnValue(true);m.cancellation.mockResolvedValue({status:'not_requested',document_uuid:uuid});const answer={id:'answer',outcome:'answered',checked_at:new Date().toISOString(),response:{Estado:'Vigente'}};m.tracking.mockResolvedValue({document_uuid:uuid,last_answer:answer,latest_attempt:answer});});
+it('uses only saved read operations for a fresh matching fiscal observation',async()=>{expect((await readRecurringInvoiceObservation('sys','draft',uuid)).fiscalState).toBe('current');expect(m.tracking).toHaveBeenCalledWith('draft',uuid);});
+it('keeps pending cancellation ahead of a positive SAT answer',async()=>{m.cancellation.mockResolvedValue({status:'requested',document_uuid:uuid});expect((await readRecurringInvoiceObservation('sys','draft',uuid)).fiscalState).toBe('cancellation_pending');});
+it('preserves cancellation and its replacement reference',async()=>{m.cancellation.mockResolvedValue({status:'cancelled',document_uuid:uuid,replacement_uuid:'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'});expect(await readRecurringInvoiceObservation('sys','draft',uuid)).toMatchObject({fiscalState:'cancelled',replacementUuid:'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'});});
+it('does not infer current status from an unavailable service or another document',async()=>{m.tracking.mockRejectedValueOnce(Error('offline'));expect((await readRecurringInvoiceObservation('sys','draft',uuid)).fiscalState).toBe('unavailable');m.tracking.mockResolvedValueOnce({document_uuid:'another-document'});expect((await readRecurringInvoiceObservation('sys','draft',uuid)).fiscalState).toBe('unavailable');});
+it('does not use an older answer after a failed latest attempt',async()=>{const previous=await m.tracking();m.tracking.mockResolvedValue({...previous,latest_attempt:{id:'failed',outcome:'query_failed'}});expect((await readRecurringInvoiceObservation('sys','draft',uuid)).fiscalState).toBe('unverified');});
+it('keeps fiscal access disabled without making service requests',async()=>{m.enabled.mockReturnValue(false);expect((await readRecurringInvoiceObservation('sys','draft',uuid)).fiscalState).toBe('unavailable');expect(m.cancellation).not.toHaveBeenCalled();expect(m.tracking).not.toHaveBeenCalled();});

@@ -7,6 +7,7 @@ import { useState } from "react";
 type Area = "Inicio" | "Comercial" | "Fiscal" | "Inteligencia" | "Administración";
 type NavigationItem = { href: string; label: string; area: Area };
 type Props = {
+  recurringEnabled?: boolean;
   crmWorkspaceEnabled?: boolean;
   recordiaEnabled?: boolean;
   procurementEnabled?: boolean;
@@ -15,7 +16,7 @@ type Props = {
   suitePortalEnabled?: boolean;
 };
 
-export function DashboardNav({ crmWorkspaceEnabled = false, recordiaEnabled = false, procurementEnabled = false, fiscalEnabled = false, canAdminister = false, suitePortalEnabled = false }: Props) {
+export function DashboardNav({ recurringEnabled = false, crmWorkspaceEnabled = false, recordiaEnabled = false, procurementEnabled = false, fiscalEnabled = false, canAdminister = false, suitePortalEnabled = false }: Props) {
   const links: NavigationItem[] = [
     { href: "/inicio", label: "Inicio", area: "Inicio" },
     ...(suitePortalEnabled ? [{ href: "/portal", label: "Portal de la suite", area: "Inicio" as const }] : []),
@@ -25,6 +26,7 @@ export function DashboardNav({ crmWorkspaceEnabled = false, recordiaEnabled = fa
     { href: "/propuestas", label: "Propuestas", area: "Comercial" },
     { href: "/paquetes", label: "Paquetes", area: "Comercial" },
     { href: "/autorizaciones", label: "Autorizaciones", area: "Comercial" },
+    ...(recurringEnabled ? [{ href: "/servicios-recurrentes", label: "Suscripciones", area: "Comercial" as const }] : []),
     ...(crmWorkspaceEnabled ? [{ href: "/crm", label: "CRM · Piloto", area: "Comercial" as const }] : []),
     ...(procurementEnabled ? [{ href: "/compras", label: "Compras", area: "Comercial" as const }] : []),
     ...(fiscalEnabled ? [{ href: "/fiscal", label: "Documentos por propuesta", area: "Fiscal" as const }] : []),

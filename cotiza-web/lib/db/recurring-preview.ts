@@ -1,0 +1,34 @@
+import 'server-only';
+import { withRecurringScope, type RecurringActor } from './recurring-services';
+import { RecurringError, validDate, type RecurringTerms } from '@/lib/domain/recurring-services';
+
+export type RecurringPreview = {
+  number: string; start: string; end: string; terms: RecurringTerms;
+  issuer: {name:string;rfc:string|null;regime:string|null;zip:string|null};
+  client: {name:string;rfc:string|null;regime:string|null;zip:string|null;use:string|null};
+  recipient: {name:string;email:string}|null;
+};
+export async function getRecurringPreview(actor:RecurringActor,id:string,start:string):Promise<RecurringPreview> {
+  if(!validDate(start))throw new RecurringError('Selecciona un periodo registrado',422);
+  return withRecurringScope(actor,async tx=>{
+    const rows=await tx.$queryRaw<{number:string;start:Date;end:Date;terms:RecurringTerms;
+      issuer_name:string;issuer_rfc:string|null;issuer_regime:string|null;issuer_zip:string|null;
+      client_name:string;client_rfc:string|null;client_regime:string|null;client_zip:string|null;client_use:string|null;
+      contact_name:string|null;contact_email:string|null}[]>`
+      SELECT a.agreement_number AS number,p.coverage_start AS start,p.coverage_end AS end,v.snapshot AS terms,
+        coalesce(t.razon_social,t.name) AS issuer_name,t.rfc AS issuer_rfc,t.fiscal_regime AS issuer_regime,t.fiscal_zip_code AS issuer_zip,
+        c.company AS client_name,c.rfc AS client_rfc,c.fiscal_regime AS client_regime,c.zip_code AS client_zip,c.cfdi_use AS client_use,
+        CASE WHEN v.snapshot->'documents'->>'recipientContactId'='primary' THEN c.contact_name ELSE trim(concat_ws(' ',cc.first_name,cc.last_name)) END AS contact_name,
+        CASE WHEN v.snapshot->'documents'->>'recipientContactId'='primary' THEN c.contact_email ELSE cc.email END AS contact_email
+      FROM recurring_agreements a JOIN recurring_periods p ON p.tenant_id=a.tenant_id AND p.agreement_id=a.agreement_id
+      JOIN recurring_agreement_versions v ON v.tenant_id=p.tenant_id AND v.agreement_id=p.agreement_id AND v.terms_revision=p.terms_revision
+      JOIN tenants t ON t.tenant_id=a.tenant_id JOIN clients c ON c.tenant_id=a.tenant_id AND c.client_id=a.client_id
+      LEFT JOIN client_contacts cc ON cc.tenant_id=c.tenant_id AND cc.client_id=c.client_id AND cc.contact_id=v.snapshot->'documents'->>'recipientContactId'
+      WHERE a.tenant_id=${actor.tenantId} AND a.agreement_id=${id}::uuid AND p.coverage_start=${start}::date`;
+    const r=rows[0];if(!r)throw new RecurringError('Periodo no encontrado',404);
+    return {number:r.number,start:r.start.toISOString().slice(0,10),end:r.end.toISOString().slice(0,10),terms:r.terms,
+      issuer:{name:r.issuer_name,rfc:r.issuer_rfc,regime:r.issuer_regime,zip:r.issuer_zip},
+      client:{name:r.client_name,rfc:r.client_rfc,regime:r.client_regime,zip:r.client_zip,use:r.client_use},
+      recipient:r.contact_email?{name:r.contact_name??'',email:r.contact_email}:null};
+  });
+}

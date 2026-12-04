@@ -1,0 +1,359 @@
+/** Actual HTTP handlers and repository on disposable WASM or loopback CI PostgreSQL. */
+import {readFile} from 'node:fs/promises';
+import {randomUUID} from 'node:crypto';
+import {afterAll,afterEach,beforeAll,beforeEach,describe,expect,it,vi} from 'vitest';
+vi.mock('server-only',()=>({}));
+const m=vi.hoisted(()=>({transaction:vi.fn(),auth:vi.fn(),context:vi.fn(),capability:vi.fn(),observation:vi.fn()}));
+vi.mock('@/lib/db/prisma',()=>({prisma:{$transaction:m.transaction}}));
+vi.mock('@clerk/nextjs/server',()=>({auth:m.auth}));
+vi.mock('@/lib/auth/tenant-context',()=>({getCurrentTenantContext:m.context}));
+vi.mock('@/lib/db/tenant-capabilities',()=>({isTenantCapabilityEnabled:m.capability}));
+vi.mock('@/lib/integrations/recurring-invoice-observation',()=>({readRecurringInvoiceObservation:m.observation}));
+import {actOnRecurring,getRecurring,listRecurring} from './recurring-services';
+import {GET,POST} from '@/app/api/recurring-services/route';
+import {GET as billingGET,POST as billingPOST} from '@/app/api/recurring-services/[id]/billing/route';
+import {actOnRecurringBilling,getRecurringBilling} from './recurring-billing';
+import {getRecurringPreview} from './recurring-preview';
+import {INVOICE_XML,INVOICE_UUID} from '@/tests/fixtures/synthetic-invoice';
+import {RECURRING_TENANT_ID as tenantId,type RecurringTerms,type RecurringView} from '@/lib/domain/recurring-services';
+import {openRecurringPostgresTestDatabase,type RecurringTestDatabase as Database} from './recurring-postgres-test-db';
+// PGlite does not simulate multiple PostgreSQL backends. Concurrency locks need staging verification.
+const postgres=process.env.RECURRING_TEST_DATABASE_KIND==='isolated-ci';
+const suite=process.env.PGLITE_MODULE||postgres?describe:describe.skip;
+let fixtureSequence=0;
+const terms=():RecurringTerms=>({title:`Servicio sintético ${fixtureSequence}`,clientId:'synthetic-client',contractKind:'month_to_month',startsOn:'2030-01-31',endsOn:'2031-01-31',autoRenew:false,noticeDays:30,cadence:'monthly',basis:'advance',anchorDay:31,timezone:'America/Mexico_City',dueDays:10,currency:'MXN',effectiveFrom:'2030-01-31',acceptanceEvidence:'Contrato sintético',lines:[{lineId:'line-1',description:'Prueba',sku:null,quantity:'2',unitPrice:'125.2500'}]});
+suite('Recurring pilot PostgreSQL and HTTP',()=>{
+ let db:Database;let failAudit=false;let afterAuthorization:(()=>Promise<void>)|undefined;
+ const actor={tenantId,actorId:'synthetic-operator'};
+ const query=(database:Database)=>(strings:TemplateStringsArray,...values:unknown[])=>database.query(strings.reduce((sql,text,index)=>sql+(index?`$${index}`:'')+text,''),values.map(v=>v instanceof Date?v.toISOString():v));
+ beforeAll(async()=>{
+  if(postgres) db=await openRecurringPostgresTestDatabase();
+  else {const {PGlite}=await import(/* @vite-ignore */ process.env.PGLITE_MODULE!);db=new PGlite() as Database;}
+  await db.exec(`CREATE TABLE tenants(tenant_id text PRIMARY KEY,slug text,active boolean DEFAULT true);
+   CREATE TABLE app_users(user_id text PRIMARY KEY,tenant_id text,role text,active boolean DEFAULT true);
+   CREATE TABLE clients(client_id text PRIMARY KEY,tenant_id text,company text,active boolean DEFAULT true,contact_name text,contact_email text);
+   CREATE TABLE client_contacts(contact_id text PRIMARY KEY,client_id text,tenant_id text,first_name text,last_name text,email text);
+   CREATE TABLE tenant_capabilities(tenant_id text,capability_key text,enabled boolean,updated_by text,PRIMARY KEY(tenant_id,capability_key));
+   CREATE TABLE tenant_capability_events(event_id text,tenant_id text,capability_key text,previous_enabled boolean,enabled boolean,changed_by text);
+   INSERT INTO tenants VALUES('${tenantId}','sys',true),('other','other',true);
+   INSERT INTO app_users VALUES('synthetic-operator','${tenantId}','admin',true);
+   INSERT INTO clients VALUES('synthetic-client','${tenantId}','Cliente sintético',true,'Administradora principal','admin@example.test'),('foreign','other','Otro cliente',true,'Ajeno','foreign@example.test'),('same-tenant-other-client','${tenantId}','Segundo cliente',true,NULL,NULL);
+   INSERT INTO client_contacts VALUES('billing-contact','synthetic-client','${tenantId}','Ana','Prueba','billing@example.test'),('without-email','synthetic-client','${tenantId}','Sin','Correo',NULL),('foreign-contact','foreign','other','Otro','Tenant','other@example.test'),('other-client-contact','same-tenant-other-client','${tenantId}','Otro','Cliente','otherclient@example.test');`);
+  await db.exec(`ALTER TABLE tenants ADD rfc text;UPDATE tenants SET rfc='AAA010101AAA';
+   ALTER TABLE tenants ADD name text DEFAULT 'Emisor sintético';ALTER TABLE tenants ADD razon_social text;ALTER TABLE tenants ADD fiscal_regime text;ALTER TABLE tenants ADD fiscal_zip_code text;
+   ALTER TABLE clients ADD fiscal_regime text;ALTER TABLE clients ADD zip_code text;ALTER TABLE clients ADD cfdi_use text;
+   ALTER TABLE clients ADD rfc text;UPDATE clients SET rfc='BBB010101BBB';
+   CREATE TABLE quotes(quote_id text PRIMARY KEY,tenant_id text,client_id text);
+   CREATE TABLE formal_proposals(proposal_doc_id text PRIMARY KEY,tenant_id text,proposal_id text,quote_id text,created_at timestamp);
+   CREATE TABLE proposals(proposal_id text PRIMARY KEY,tenant_id text,origin text,invoice_status text,invoice_uuid text,invoice_draft_id text,invoice_xml_base64 text,invoice_stamped_at timestamp);`);
+  await db.exec(`CREATE TABLE opportunities(opportunity_id text PRIMARY KEY,tenant_id text,client_id text,stage text);
+   INSERT INTO opportunities VALUES('original-sale','${tenantId}','synthetic-client','won');`);
+  const migration=await readFile(new URL('../../prisma/manual/20261116_recurring_services_r1.sql',import.meta.url),'utf8');
+  await db.exec(migration);await db.exec(migration);
+  const billingMigration=await readFile(new URL('../../prisma/manual/20261129_recurring_invoice_links.sql',import.meta.url),'utf8');
+  await db.exec(billingMigration);await db.exec(billingMigration);
+  const runtimeMigration=await readFile(new URL('../../prisma/manual/20261203_recurring_runtime_role.sql',import.meta.url),'utf8');
+  await db.exec(runtimeMigration);await db.exec(runtimeMigration);
+  expect((await db.query('SELECT * FROM tenant_capability_events')).rows).toHaveLength(1);
+  expect((await db.query('SELECT enabled FROM tenant_capabilities')).rows[0].enabled).toBe(false);
+  await db.exec(`CREATE ROLE recurring_ci_runtime;
+   GRANT USAGE ON SCHEMA public TO recurring_ci_runtime;
+   GRANT SELECT ON tenants,tenant_capabilities,app_users,clients,client_contacts,proposals,quotes,formal_proposals TO recurring_ci_runtime;
+   GRANT UPDATE(tenant_id) ON tenants,tenant_capabilities TO recurring_ci_runtime;
+   GRANT UPDATE(user_id) ON app_users TO recurring_ci_runtime;
+   GRANT UPDATE(client_id) ON clients TO recurring_ci_runtime;
+   GRANT SELECT,INSERT ON recurring_counters,recurring_agreements,recurring_agreement_versions,recurring_periods,recurring_events TO recurring_ci_runtime;
+   GRANT UPDATE ON recurring_counters,recurring_agreements TO recurring_ci_runtime;`);
+  await db.exec('GRANT SELECT,INSERT ON recurring_invoice_links,recurring_invoice_observations TO recurring_ci_runtime;');
+ });
+ beforeEach(async()=>{
+  fixtureSequence++;afterAuthorization=undefined;
+  vi.stubEnv('COTIZA_RECURRING_ENABLED','true');vi.stubEnv('COTIZA_RECURRING_OPERATOR_IDS',actor.actorId);vi.stubEnv('COTIZA_RECURRING_APP_ORIGIN','https://pilot.example.test');vi.stubEnv('VERCEL_ENV','test');
+  m.auth.mockResolvedValue({userId:actor.actorId});m.context.mockResolvedValue({id:tenantId,slug:'sys',authMode:'clerk',userId:actor.actorId});m.capability.mockResolvedValue(true);failAudit=false;
+  m.observation.mockReset();m.observation.mockResolvedValue({fiscalState:'unverified',satCheckedAt:null,replacementUuid:null,detail:{synthetic:true}});
+  await db.exec(`RESET ROLE;UPDATE tenant_capabilities SET enabled=true;UPDATE app_users SET active=true,role='admin',tenant_id='${tenantId}';UPDATE clients SET active=true;`);
+  m.transaction.mockImplementation(callback=>db.transaction(async tx=>{await tx.exec('SET LOCAL ROLE recurring_ci_runtime');return callback({
+   $queryRaw:async(strings:TemplateStringsArray,...values:unknown[])=>{const result=await query(tx)(strings,...values);if(strings.join('').includes('FOR SHARE OF t,c,u'))await afterAuthorization?.();return result.rows;},
+   $executeRaw:async(strings:TemplateStringsArray,...values:unknown[])=>{if(failAudit&&strings.join('').includes('INSERT INTO recurring_events'))throw Error('Synthetic audit failure');return (await query(tx)(strings,...values)).affectedRows??0;},
+  });}));
+ });
+ afterEach(()=>{vi.unstubAllEnvs();vi.useRealTimers();});afterAll(async()=>db?.close());
+ const create=(t=terms(),requestId=randomUUID())=>actOnRecurring(actor,{action:'create',requestId,terms:t});
+ const state=(v:RecurringView,action:'activate'|'pause'|'end')=>actOnRecurring(actor,{action,id:v.id,expectedRevision:v.revision,evidence:'Evidencia sintética'});
+ const generate=(v:RecurringView,from='2030-01-31',count=3)=>actOnRecurring(actor,{action:'generate',id:v.id,expectedRevision:v.revision,from,count});
+ const request=(body:unknown,headers:Record<string,string>={})=>new Request('https://pilot.example.test/api/recurring-services',{method:'POST',headers:{origin:'https://pilot.example.test','x-tenant-context':tenantId,'content-type':'application/json',...headers},body:JSON.stringify(body)});
+ const invoice=async(options:{clientId?:string;owner?:string;subtotal?:string;currency?:string;xml?:string}={})=>{
+  const uuid=randomUUID(),proposalId=randomUUID(),quoteId=randomUUID();
+  const xml=(options.xml??INVOICE_XML).replaceAll(INVOICE_UUID,uuid).replace('SubTotal="100.00"','SubTotal="'+(options.subtotal??'250.50')+'"').replace('Moneda="MXN"','Moneda="'+(options.currency??'MXN')+'"');
+  await db.query('INSERT INTO quotes VALUES($1,$2,$3)',[quoteId,options.owner??tenantId,options.clientId??'synthetic-client']);
+  await db.query("INSERT INTO proposals VALUES($1,$2,$3,'stamped',$4,$5,$6,now())",[proposalId,options.owner??tenantId,quoteId,uuid,'draft-'+uuid,Buffer.from(xml).toString('base64')]);
+  return {uuid,proposalId};
+ };
+ const link=(a:RecurringView,source:{uuid:string;proposalId:string},start='2030-01-31',end='2030-02-28',replacesId:string|null=null)=>actOnRecurringBilling(actor,a.id,{action:'link',expectedRevision:a.revision,start,end,expectedUuid:source.uuid,proposalId:source.proposalId,replacesId,evidence:'Mensualidad confirmada en referencia sintética'});
+ it('blocks a privileged connection before reading or writing agreements',async()=>{
+  m.transaction.mockImplementationOnce(callback=>db.transaction(async tx=>{
+   await tx.exec('RESET ROLE');
+   return callback({$queryRaw:async(strings:TemplateStringsArray,...values:unknown[])=>(await query(tx)(strings,...values)).rows});
+  }));
+  await expect(create()).rejects.toMatchObject({status:503});
+ });
+ it('rejects an unrecognized runtime role configuration',async()=>{
+  vi.stubEnv('COTIZA_RECURRING_RUNTIME_ROLE','neondb_owner');
+  await expect(listRecurring(actor)).rejects.toMatchObject({status:503});
+ });
+ it('uses the configured restricted role only for the subscription transaction',async()=>{
+  vi.stubEnv('COTIZA_RECURRING_RUNTIME_ROLE','cotiza_recurring_runtime');
+  const before=(await db.query('SELECT current_user')).rows;
+  const a=await create();expect((await getRecurring(actor,a.id)).id).toBe(a.id);
+  expect((await db.query('SELECT current_user')).rows).toEqual(before);
+ });
+ it('previews the saved period revision without adding invoices, periods or events',async()=>{
+  const a=await state(await create({...terms(),documents:{invoice:true,collectionNotice:false,paymentReceipt:false,delivery:'assigned_contact',recipientContactId:'billing-contact'}}),'activate');
+  await generate(a,'2030-01-31',1);
+  const before=(await db.query('SELECT (SELECT count(*) FROM recurring_events) AS events,(SELECT count(*) FROM recurring_periods) AS periods,(SELECT count(*) FROM recurring_invoice_links) AS invoices')).rows;
+  const preview=await getRecurringPreview(actor,a.id,'2030-01-31');
+  expect(preview).toMatchObject({number:a.number,start:'2030-01-31',end:'2030-02-28',recipient:{email:'billing@example.test'},client:{name:'Cliente sintético'}});
+  await expect(getRecurringPreview(actor,a.id,'2030-02-28')).rejects.toMatchObject({status:404});
+  await expect(getRecurringPreview(actor,a.id,'2030-02-30')).rejects.toMatchObject({status:422});
+  await expect(getRecurringPreview({...actor,tenantId:'other'},a.id,'2030-01-31')).rejects.toMatchObject({status:404});
+  expect((await db.query('SELECT (SELECT count(*) FROM recurring_events) AS events,(SELECT count(*) FROM recurring_periods) AS periods,(SELECT count(*) FROM recurring_invoice_links) AS invoices')).rows).toEqual(before);
+ });
+ it('persists an approximate historical start separately from the first tracked month and preserves both in future revisions',async()=>{
+  const t:RecurringTerms={...terms(),startsOn:null,endsOn:null,anchorDay:1,trackingStartsOn:'2030-12-01',effectiveFrom:'2030-12-01',commercialOrigin:{kind:'existing_service',serviceReference:'BEFORE-2024',originalSaleReference:''},serviceHistory:{startedBefore:'2024-01-01',evidence:'Usuario declara servicio anterior a 2024'}};
+  const active=await state(await create(t),'activate');
+  expect(active.terms.startsOn).toBeNull();expect(active.renewalReview.state).toBe('open_ended');
+  const planned=await generate(active,'2030-12-01',1);expect(planned.periods.map(p=>p.start)).toEqual(['2030-12-01']);
+  await expect(generate(active,'2023-12-01',1)).rejects.toMatchObject({status:422});
+  const revised=await actOnRecurring(actor,{action:'revise',id:active.id,expectedRevision:active.revision,terms:{...t,effectiveFrom:'2031-01-01',lines:[{...t.lines[0],quantity:'3'}]}});
+  expect((await generate(revised,'2031-01-01',1)).periods).toHaveLength(2);
+  expect((await getRecurring(actor,active.id)).terms).toMatchObject({startsOn:null,trackingStartsOn:'2030-12-01',serviceHistory:t.serviceHistory});
+  await expect(actOnRecurring(actor,{action:'revise',id:revised.id,expectedRevision:revised.revision,terms:{...revised.terms,trackingStartsOn:'2030-11-01',effectiveFrom:'2031-02-01'}})).rejects.toMatchObject({status:409});
+  const versions=(await db.query('SELECT snapshot FROM recurring_agreement_versions WHERE agreement_id=$1 ORDER BY terms_revision',[active.id])).rows.map(r=>r.snapshot as RecurringTerms);
+  expect(versions.every(v=>v.startsOn===null&&v.serviceHistory?.startedBefore==='2024-01-01')).toBe(true);
+ });
+ it('keeps monthly continuity, price revisions and invoice history in one existing service without adding sales',async()=>{
+  const salesBefore=(await db.query('SELECT * FROM opportunities ORDER BY opportunity_id')).rows;
+  const origin={kind:'existing_service' as const,serviceReference:'SERVICIO-001',originalSaleReference:''};
+  const a=await state(await create({...terms(),commercialOrigin:origin}),'activate');
+  await generate(a,'2030-01-31',1);const source=await invoice();await link(a,source);
+  const revised=await actOnRecurring(actor,{action:'revise',id:a.id,expectedRevision:a.revision,terms:{...a.terms,effectiveFrom:'2030-02-28',lines:[{...a.terms.lines[0],quantity:'3'}]}});
+  await generate(revised,'2030-02-28',2);await generate(revised,'2030-02-28',2);
+  const current=await getRecurring(actor,a.id),billing=await getRecurringBilling(actor,a.id);
+  expect(current.number).toBe(a.number);expect(current.periods).toHaveLength(3);
+  expect(billing.periods.map(p=>p.subtotal)).toEqual(['250.50','375.75','375.75']);
+  expect(billing.periods[0].invoice?.uuid).toBe(source.uuid);
+  expect((await db.query('SELECT * FROM opportunities ORDER BY opportunity_id')).rows).toEqual(salesBefore);
+  expect((await db.query('SELECT snapshot FROM recurring_agreement_versions WHERE agreement_id=$1 ORDER BY terms_revision',[a.id])).rows.map(r=>(r.snapshot as RecurringTerms).commercialOrigin)).toEqual([origin,origin]);
+  expect((await db.query("SELECT payload FROM recurring_events WHERE agreement_id=$1 AND event_type='agreement.created'",[a.id])).rows[0].payload).toMatchObject({commercialOrigin:origin});
+ });
+ it('rejects a second agreement for the same client and stable reference even when its title and price differ',async()=>{
+  const original=await create({...terms(),commercialOrigin:{kind:'existing_service',serviceReference:' servicio   estable ',originalSaleReference:''}});
+  await expect(create({...terms(),title:'Otra descripción',lines:[{...terms().lines[0],unitPrice:'150'}],commercialOrigin:{kind:'accepted_sale',serviceReference:'SERVICIO ESTABLE',originalSaleReference:'Propuesta distinta'}})).rejects.toMatchObject({status:409});
+  const draft=await create({...terms(),title:'Borrador por clasificar'});
+  await expect(actOnRecurring(actor,{action:'revise',id:draft.id,expectedRevision:draft.revision,terms:{...draft.terms,commercialOrigin:original.terms.commercialOrigin}})).rejects.toMatchObject({status:409});
+  const other=await create({...terms(),clientId:'same-tenant-other-client',commercialOrigin:original.terms.commercialOrigin});expect(other.id).not.toBe(original.id);
+ });
+ it('requires the chosen origin details before activation and preserves them once active',async()=>{
+  const draft=await create({...terms(),commercialOrigin:{kind:'existing_service',serviceReference:'',originalSaleReference:''}});
+  await expect(state(draft,'activate')).rejects.toMatchObject({status:422});
+  const sale=await create({...terms(),commercialOrigin:{kind:'accepted_sale',serviceReference:'VENTA-001',originalSaleReference:''}});
+  await expect(state(sale,'activate')).rejects.toMatchObject({status:422});
+  const active=await state(await create({...terms(),commercialOrigin:{kind:'existing_service',serviceReference:'FIJO-001',originalSaleReference:''}}),'activate');
+  await expect(actOnRecurring(actor,{action:'revise',id:active.id,expectedRevision:active.revision,terms:{...active.terms,effectiveFrom:'2030-02-28',commercialOrigin:{...active.terms.commercialOrigin!,serviceReference:'CAMBIADO'}}})).rejects.toMatchObject({status:409});
+ });
+ it('links an existing invoice to its explicit period through HTTP without issuing documents or modifying the sale',async()=>{
+  const a=await generate(await state(await create(),'activate')),source=await invoice();
+  const before=(await db.query('SELECT * FROM proposals WHERE proposal_id=$1',[source.proposalId])).rows[0];
+  const response=await billingPOST(new Request(`https://pilot.example.test/api/recurring-services/${a.id}/billing`,{method:'POST',headers:{origin:'https://pilot.example.test','x-tenant-context':tenantId},body:JSON.stringify({action:'link',expectedRevision:a.revision,start:'2030-01-31',end:'2030-02-28',expectedUuid:source.uuid,proposalId:source.proposalId,replacesId:null,evidence:'Factura del periodo de enero'})}),{params:Promise.resolve({id:a.id})});
+  expect(response.status).toBe(200);const data=await response.json();expect(data).toMatchObject({totalPeriods:3,totalLinked:1,nextUnlinkedStart:'2030-02-28'});
+  expect(data.periods[0].invoice).toMatchObject({uuid:source.uuid,subtotal:'250.50',fiscalState:'unverified'});
+  expect((await db.query('SELECT * FROM proposals WHERE proposal_id=$1',[source.proposalId])).rows[0]).toEqual(before);expect(m.observation).not.toHaveBeenCalled();
+ });
+ it('recovers the same invoice link on retry and prevents reuse in a second month or agreement',async()=>{
+  const a=await generate(await state(await create(),'activate')),source=await invoice(),first=await link(a,source);
+  expect((await link(a,source)).periods[0].invoice?.id).toBe(first.periods[0].invoice?.id);
+  await expect(link(a,source,'2030-02-28','2030-03-31')).rejects.toMatchObject({status:409});
+  const other=await generate(await state(await create({...terms(),title:'Otro contrato'}),'activate'));await expect(link(other,source)).rejects.toMatchObject({status:409});
+ });
+ it('rejects another client, tenant, mismatched UUID, currency, subtotal and malformed invoice',async()=>{
+  const a=await generate(await state(await create(),'activate'));
+  for(const options of [{clientId:'same-tenant-other-client'},{clientId:'foreign',owner:'other'},{subtotal:'100.00'},{currency:'USD'},{xml:'<invalid/>'},{xml:INVOICE_XML.replace('AAA010101AAA','CCC010101CCC')}])await expect(link(a,await invoice(options))).rejects.toThrow();
+  const source=await invoice();await expect(link(a,{...source,uuid:randomUUID()})).rejects.toMatchObject({status:422});
+ });
+ it('requires confirmed cancellation before a replacement and retains both invoice links',async()=>{
+  const a=await generate(await state(await create(),'activate')),source=await invoice(),first=await link(a,source),replacement=await invoice();
+  const oldId=first.periods[0].invoice!.id;
+  await expect(link(a,replacement,'2030-01-31','2030-02-28',oldId)).rejects.toMatchObject({status:409});
+  m.observation.mockResolvedValue({fiscalState:'cancelled',satCheckedAt:new Date().toISOString(),replacementUuid:replacement.uuid,detail:{synthetic:true}});
+  await actOnRecurringBilling(actor,a.id,{action:'refresh',linkId:oldId,expectedRevision:a.revision});
+  await expect(link(a,await invoice(),'2030-01-31','2030-02-28',oldId)).rejects.toMatchObject({status:422});
+  const result=await link(a,replacement,'2030-01-31','2030-02-28',oldId);expect(result.totalLinked).toBe(1);expect(result.periods[0].invoice).toMatchObject({uuid:replacement.uuid,replacesId:oldId,historyCount:2});expect(result.periods[0].priorInvoices?.[0].uuid).toBe(source.uuid);
+  expect((await db.query('SELECT * FROM recurring_invoice_links WHERE agreement_id=$1',[a.id])).rows).toHaveLength(2);
+  await expect(db.query('UPDATE recurring_invoice_links SET evidence=$1 WHERE link_id=$2',['Reescritura',oldId])).rejects.toThrow('append-only');
+ });
+ it('rolls back a link if its event cannot be recorded and refuses stale revisions or unregistered coverage',async()=>{
+  const a=await generate(await state(await create(),'activate')),source=await invoice();
+  failAudit=true;await expect(link(a,source)).rejects.toThrow();failAudit=false;expect((await getRecurringBilling(actor,a.id)).totalLinked).toBe(0);
+  await expect(link({...a,revision:1},source)).rejects.toMatchObject({status:409});await expect(link(a,source,'2029-12-31','2030-01-31')).rejects.toMatchObject({status:422});
+ });
+ it('protects billing reads at the HTTP identity and tenant boundaries',async()=>{
+  const a=await create();const url=`https://pilot.example.test/api/recurring-services/${a.id}/billing`;
+  expect((await billingGET(new Request(url,{headers:{'x-tenant-context':'other'}}),{params:Promise.resolve({id:a.id})})).status).toBe(409);
+  m.auth.mockResolvedValue({userId:null});expect((await billingGET(new Request(url),{params:Promise.resolve({id:a.id})})).status).toBe(401);
+ });
+ it('rejects unsupported modalities through HTTP without recording an agreement',async()=>{
+  const before=(await db.query('SELECT count(*) AS total FROM recurring_agreements')).rows[0].total;
+  const response=await POST(request({action:'create',requestId:randomUUID(),terms:{...terms(),contractKind:'fixed_term',cadence:'monthly'}}));
+  expect(response.status).toBe(422);
+  expect((await db.query('SELECT count(*) AS total FROM recurring_agreements')).rows[0].total).toBe(before);
+ });
+ it('persists invoice-only preferences and the assigned administrator without making receipts a requirement',async()=>{
+  const t={...terms(),commercialNotes:'Cambios de precio con aviso previo',documents:{invoice:true,collectionNotice:false,paymentReceipt:false,delivery:'assigned_contact' as const,recipientContactId:'billing-contact'}};
+  const response=await POST(request({action:'create',requestId:randomUUID(),terms:t}));
+  expect(response.status).toBe(200);const a=(await response.json()).agreement;
+  const active=await state(a,'activate');expect(active.missing).toEqual([]);
+  const planned=await generate(active);expect(planned.periods).toHaveLength(3);
+  expect((await getRecurring(actor,a.id)).terms).toEqual(t);
+  expect((await db.query('SELECT snapshot FROM recurring_agreement_versions WHERE agreement_id=$1',[a.id])).rows[0].snapshot).toEqual(t);
+  expect(planned.periods.every(p=>p.state==='planned')).toBe(true);
+ });
+ it('returns only contacts of the active client in the authorized company and rejects foreign assignments',async()=>{
+  const url='https://pilot.example.test/api/recurring-services?contactsFor=';
+  const response=await GET(new Request(url+'synthetic-client',{headers:{'x-tenant-context':tenantId}}));
+  expect(response.status).toBe(200);expect((await response.json()).contacts.map((c:{id:string})=>c.id).sort()).toEqual(['billing-contact','primary']);
+  expect((await GET(new Request(url+'foreign',{headers:{'x-tenant-context':tenantId}}))).status).toBe(422);
+  for(const recipientContactId of ['foreign-contact','other-client-contact','without-email']) {
+   await expect(create({...terms(),documents:{invoice:true,collectionNotice:false,paymentReceipt:false,delivery:'assigned_contact',recipientContactId}})).rejects.toMatchObject({status:422});
+  }
+ });
+ it('allows a draft before assigning its administrator and revalidates the saved contact on activation',async()=>{
+  const documents={invoice:true,collectionNotice:false,paymentReceipt:false,delivery:'assigned_contact' as const,recipientContactId:null as string|null};
+  const incomplete=await create({...terms(),documents});expect(incomplete.missing).toContain('Administrador destinatario');
+  await expect(state(incomplete,'activate')).rejects.toMatchObject({status:422});
+  const a=await create({...terms(),title:'Destinatario por revalidar',documents:{...documents,recipientContactId:'billing-contact'}});
+  await db.query("UPDATE client_contacts SET email=NULL WHERE contact_id='billing-contact'");
+  try {await expect(state(a,'activate')).rejects.toMatchObject({status:422});}
+  finally {await db.query("UPDATE client_contacts SET email='billing@example.test' WHERE contact_id='billing-contact'");}
+ });
+ it('registers the annual period once without implicitly renewing or billing',async()=>{
+  const a=await state(await create({...terms(),contractKind:'fixed_term',cadence:'annual'}),'activate');
+  const b=await generate(a,a.terms.startsOn!,12);
+  expect(b.periods).toHaveLength(1);expect(b.periods[0]).toMatchObject({start:'2030-01-31',end:'2031-01-31',state:'planned'});
+  expect((await generate(a,a.terms.startsOn!,12)).periods).toEqual(b.periods);
+  await expect(generate(a,a.terms.endsOn!,1)).rejects.toMatchObject({status:422});
+ });
+ it('creates once on retry and rejects changed payload for the same key',async()=>{const key=randomUUID(),a=await create(terms(),key);expect((await create(terms(),key)).id).toBe(a.id);await expect(create({...terms(),title:'Contenido distinto'},key)).rejects.toMatchObject({status:409});expect(a.number).toMatch(/^SR-\d{10}$/);});
+ it('rejects identical initial terms under a different intake key',async()=>{const a=await create();await expect(create()).rejects.toMatchObject({status:409});expect((await listRecurring(actor)).agreements.filter(v=>v.id===a.id)).toHaveLength(1);});
+ it('resumes annual planning today without extending or duplicating its original coverage',async()=>{
+  vi.useFakeTimers({toFake:['Date']});vi.setSystemTime(new Date('2030-06-15T18:00:00Z'));
+  let a=await state(await create({...terms(),contractKind:'fixed_term',cadence:'annual'}),'activate');
+  a=await generate(a,a.terms.startsOn!,12);a=await state(a,'pause');
+  await expect(actOnRecurring(actor,{action:'resume',id:a.id,expectedRevision:a.revision,resumeOn:'2030-06-16',evidence:'Sin programación implícita'})).rejects.toMatchObject({status:409});
+  const response=await POST(request({action:'resume',id:a.id,expectedRevision:a.revision,resumeOn:'2030-06-15',evidence:'Reanudar planeación anual'}));
+  expect(response.status).toBe(200);a=(await response.json()).agreement;
+  const resumed=await generate(a,a.terms.startsOn!,12);
+  expect(resumed.status).toBe('active');expect(resumed.terms.endsOn).toBe('2031-01-31');
+  expect(resumed.periods).toHaveLength(1);expect(resumed.periods[0]).toMatchObject({start:'2030-01-31',end:'2031-01-31',state:'planned'});
+  const events=(await db.query("SELECT payload FROM recurring_events WHERE agreement_id=$1 AND event_type='agreement.resume'",[a.id])).rows;
+  expect(events[0].payload).toMatchObject({resumeOn:'2030-06-15',planningOnly:true});
+ });
+ it('keeps incomplete drafts and refuses activation or a foreign client',async()=>{const a=await create({...terms(),clientId:null,lines:[]});await expect(state(a,'activate')).rejects.toMatchObject({status:422});await expect(create({...terms(),clientId:'foreign'})).rejects.toMatchObject({status:422});});
+ it('plans canonical periods exactly once and preserves revision on retry',async()=>{const a=await state(await create(),'activate'),b=await generate(a);expect(b.periods.map(p=>p.end)).toEqual(['2030-02-28','2030-03-31','2030-04-30']);expect((await generate(a)).periods).toEqual(b.periods);expect(b.revision).toBe(a.revision);expect((await listRecurring(actor)).agreements.find(v=>v.id===a.id)?.periods).toEqual(b.periods);});
+ it('enforces optimistic revisions and explicit pause/resume floor',async()=>{const a=await state(await create(),'activate');await expect(state({...a,revision:1},'pause')).rejects.toMatchObject({status:409});const p=await state(a,'pause');await expect(generate(p)).rejects.toMatchObject({status:409});const resumed=await actOnRecurring(actor,{action:'resume',id:p.id,expectedRevision:p.revision,resumeOn:'2030-03-31',evidence:'Reanudación acordada'});await expect(generate(resumed)).rejects.toMatchObject({status:409});expect((await generate(resumed,'2030-03-31',1)).periods).toHaveLength(1);});
+ it('appends future terms without rewriting existing periods',async()=>{let a=await state(await create(),'activate');a=await generate(a,'2030-01-31',1);const changed={...a.terms,effectiveFrom:'2030-03-31',dueDays:20,lines:[{...a.terms.lines[0],unitPrice:'200'}]};a=await actOnRecurring(actor,{action:'revise',id:a.id,expectedRevision:a.revision,terms:changed});const b=await generate(a,'2030-02-28',2);expect(b.periods.map(p=>p.termsRevision)).toEqual([1,1,2]);expect(b.periods[2].dueOn).toBe('2030-04-20');expect(b.periods[0].dueOn).toBe('2030-02-10');});
+ it('rejects schedule changes and revisions into already planned coverage',async()=>{let a=await state(await create(),'activate');a=await generate(a);await expect(actOnRecurring(actor,{action:'revise',id:a.id,expectedRevision:a.revision,terms:{...a.terms,anchorDay:15,effectiveFrom:'2030-05-31'}})).rejects.toMatchObject({status:409});await expect(actOnRecurring(actor,{action:'revise',id:a.id,expectedRevision:a.revision,terms:{...a.terms,effectiveFrom:'2030-02-28'}})).rejects.toMatchObject({status:409});});
+ it('rejects a terms revision beyond the contract end',async()=>{const a=await state(await create(),'activate');await expect(actOnRecurring(actor,{action:'revise',id:a.id,expectedRevision:a.revision,terms:{...a.terms,effectiveFrom:a.terms.endsOn}})).rejects.toMatchObject({status:422});});
+ it('rolls back revisions and versions if the event cannot be appended',async()=>{const a=await create();failAudit=true;await expect(actOnRecurring(actor,{action:'revise',id:a.id,expectedRevision:a.revision,terms:{...a.terms,title:'No debe guardarse'}})).rejects.toThrow();failAudit=false;expect((await getRecurring(actor,a.id)).terms.title).toBe(a.terms.title);expect((await db.query('SELECT * FROM recurring_agreement_versions WHERE agreement_id=$1',[a.id])).rows).toHaveLength(1);});
+ it('closes the agreement and prevents further changes',async()=>{const a=await state(await create(),'end');await expect(state(a,'activate')).rejects.toMatchObject({status:409});await expect(generate(a)).rejects.toMatchObject({status:409});expect((await getRecurring(actor,a.id)).status).toBe('ended');});
+ it('derives renewal review on authorized reads without recording events or changing status',async()=>{
+  const a=await state(await create(),'activate');
+  const before=(await db.query('SELECT count(*) AS total FROM recurring_events')).rows[0].total;
+  const loaded=await getRecurring(actor,a.id);
+  expect(loaded.renewalReview).toMatchObject({timezone:'America/Mexico_City',endsOn:'2031-01-31',lastCoveredOn:'2031-01-30',noticeOn:'2031-01-01'});
+  const response=await GET(new Request('https://pilot.example.test/api/recurring-services',{headers:{'x-tenant-context':tenantId}}));
+  expect(response.status).toBe(200);
+  expect((await response.json()).agreements.find((v:RecurringView)=>v.id===a.id).renewalReview).toEqual(loaded.renewalReview);
+  expect((await db.query('SELECT count(*) AS total FROM recurring_events')).rows[0].total).toBe(before);
+  expect(loaded.status).toBe('active');
+ });
+ it.each(['disabled','revoked','inactive','role','foreign-tenant','not-allowlisted'])('revalidates access: %s',async reason=>{if(reason==='disabled')vi.stubEnv('COTIZA_RECURRING_ENABLED','false');if(reason==='revoked')await db.exec('UPDATE tenant_capabilities SET enabled=false');if(reason==='inactive')await db.exec('UPDATE app_users SET active=false');if(reason==='role')await db.exec("UPDATE app_users SET role='seller'");if(reason==='not-allowlisted')vi.stubEnv('COTIZA_RECURRING_OPERATOR_IDS','someone-else');await expect(listRecurring({...actor,tenantId:reason==='foreign-tenant'?'other':tenantId})).rejects.toMatchObject({status:404});});
+ it('rejects mutations at the HTTP authentication, tenant and origin boundaries',async()=>{const body={action:'create',requestId:randomUUID(),terms:terms()};expect((await POST(request(body,{origin:'https://evil.example.test'}))).status).toBe(403);expect((await POST(request(body,{'x-tenant-context':'other'}))).status).toBe(409);m.context.mockResolvedValue({id:tenantId,slug:'sys',authMode:'bootstrap',userId:actor.actorId});expect((await POST(request(body))).status).toBe(404);m.auth.mockResolvedValue({userId:null});expect((await POST(request(body))).status).toBe(401);});
+ it('passes real HTTP validation, persistence and request recovery',async()=>{const key=randomUUID();const response=await POST(request({action:'create',requestId:key,terms:terms()}));expect(response.status).toBe(200);const {agreement}=await response.json();const recovered=await GET(new Request(`https://pilot.example.test/api/recurring-services?requestId=${key}`,{headers:{'x-tenant-context':tenantId}}));expect((await recovered.json()).agreement.id).toBe(agreement.id);expect((await POST(request({action:'create',requestId:key,terms:{...terms(),unexpected:1}}))).status).toBe(422);});
+ it('enforces SQL overlap, append-only history and client tenant foreign key',async()=>{const a=await generate(await state(await create(),'activate'),'2030-01-31',1);await expect(db.query('UPDATE recurring_agreement_versions SET snapshot=snapshot WHERE agreement_id=$1',[a.id])).rejects.toThrow('append-only');await expect(db.exec('TRUNCATE recurring_events')).rejects.toThrow('append-only');await expect(db.query('UPDATE recurring_agreements SET client_id=$1 WHERE agreement_id=$2',['foreign',a.id])).rejects.toThrow();await expect(db.query(`INSERT INTO recurring_periods(tenant_id,agreement_id,coverage_start,coverage_end,prepare_on,due_on,terms_revision,created_by) VALUES($1,$2,'2030-02-01','2030-03-01','2030-02-01','2030-02-01',1,'test')`,[tenantId,a.id])).rejects.toThrow('overlap');});
+ it('hides all recurring rows without the explicit tenant SQL scope for a non-superuser',async()=>{await create();await db.exec('CREATE ROLE recurring_test_reader;GRANT SELECT ON recurring_agreements TO recurring_test_reader;SET ROLE recurring_test_reader;');try{expect((await db.query('SELECT * FROM recurring_agreements')).rows).toHaveLength(0);await db.query("SELECT set_config('app.recurring_tenant_id',$1,false)",[tenantId]);expect((await db.query('SELECT * FROM recurring_agreements')).rows.length).toBeGreaterThan(0);await db.query("SELECT set_config('app.recurring_tenant_id','other',false)");expect((await db.query('SELECT * FROM recurring_agreements')).rows).toHaveLength(0);}finally{await db.exec("RESET ROLE;SELECT set_config('app.recurring_tenant_id','',false)");}});
+ describe.skipIf(!postgres)('independent PostgreSQL backends and restricted runtime role',()=>{
+  it('serializes concurrent intake of the same service with different request keys and prices',async()=>{
+   const commercialOrigin={kind:'existing_service' as const,serviceReference:'CONCURRENT-SERVICE',originalSaleReference:''};
+   const results=await Promise.allSettled([create({...terms(),commercialOrigin}),create({...terms(),title:'Otra alta simultánea',commercialOrigin,lines:[{...terms().lines[0],unitPrice:'150'}]})]);
+   expect(results.filter(r=>r.status==='fulfilled')).toHaveLength(1);expect(results.filter(r=>r.status==='rejected')).toHaveLength(1);
+  });
+  it('serializes competing invoices for one period and enforces invoice-link RLS',async()=>{
+   const a=await generate(await state(await create(),'activate')),one=await invoice(),two=await invoice();
+   const results=await Promise.allSettled([link(a,one),link(a,two)]);expect(results.filter(r=>r.status==='fulfilled')).toHaveLength(1);
+   await db.transaction(async tx=>{
+    expect((await tx.query('SELECT * FROM recurring_invoice_links')).rows).toHaveLength(0);
+    await tx.query("SELECT set_config('app.recurring_tenant_id','other',true)");expect((await tx.query('SELECT * FROM recurring_invoice_links')).rows).toHaveLength(0);
+    await tx.query("SELECT set_config('app.recurring_tenant_id',$1,true)",[tenantId]);expect((await tx.query('SELECT * FROM recurring_invoice_links WHERE agreement_id=$1',[a.id])).rows).toHaveLength(1);
+   });
+  });
+  it('uses independent server connections for simultaneous transactions',async()=>{
+   const both=Promise.withResolvers<void>();let entered=0;
+   const run=()=>db.transaction(async tx=>{const id=(await tx.query('SELECT pg_backend_pid() AS id')).rows[0].id;if(++entered===2)both.resolve();await both.promise;return id;});
+   const ids=await Promise.all([run(),run()]);expect(new Set(ids).size).toBe(2);
+  });
+  it('serializes simultaneous creates for the same key and rejects competing content',async()=>{
+   const key=randomUUID();const [a,b]=await Promise.all([create(terms(),key),create(terms(),key)]);
+   expect(a.id).toBe(b.id);expect(a.number).toBe(b.number);
+   expect((await db.query('SELECT * FROM recurring_agreements WHERE request_id=$1',[key])).rows).toHaveLength(1);
+   const otherKey=randomUUID();const outcomes=await Promise.allSettled([create({...terms(),title:'Contienda A'},otherKey),create({...terms(),title:'Contienda B'},otherKey)]);
+   expect(outcomes.filter(r=>r.status==='fulfilled')).toHaveLength(1);
+   expect(outcomes.find(r=>r.status==='rejected')).toMatchObject({reason:{status:409}});
+  });
+  it('rejects simultaneous identical initial terms with different intake keys',async()=>{
+   const outcomes=await Promise.allSettled([create(),create()]);
+   expect(outcomes.filter(r=>r.status==='fulfilled')).toHaveLength(1);
+   expect(outcomes.find(r=>r.status==='rejected')).toMatchObject({reason:{status:409}});
+  });
+  it('plans a concurrent range once and rejects a competing stale revision',async()=>{
+   const a=await state(await create(),'activate');const [b,c]=await Promise.all([generate(a),generate(a)]);
+   expect(b.periods).toEqual(c.periods);expect(c.periods).toHaveLength(3);
+   expect((await db.query("SELECT * FROM recurring_events WHERE agreement_id=$1 AND event_type='periods.planned'",[a.id])).rows).toHaveLength(1);
+   const changes=await Promise.allSettled([state(a,'pause'),state(a,'end')]);
+   expect(changes.filter(r=>r.status==='fulfilled')).toHaveLength(1);
+   expect(changes.find(r=>r.status==='rejected')).toMatchObject({reason:{status:409}});
+  });
+  it('waits for an already authorized transaction before revocation then denies new operations',async()=>{
+   const reached=Promise.withResolvers<void>(),release=Promise.withResolvers<void>();
+   afterAuthorization=async()=>{reached.resolve();await release.promise;};
+   const inFlight=listRecurring(actor);await reached.promise;
+   let revoked=false;
+   const revocation=db.adminQuery!('UPDATE tenant_capabilities SET enabled=false WHERE tenant_id=$1',[tenantId]).then(()=>{revoked=true;});
+   try {
+    let blocked=false;const deadline=Date.now()+2000;
+    while(Date.now()<deadline&&!blocked){
+     const rows=(await db.query("SELECT pid FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE 'UPDATE tenant_capabilities SET enabled=false%' ")).rows;
+     blocked=rows.length>0;if(!blocked)await new Promise(resolve=>setTimeout(resolve,10));
+    }
+    expect(blocked).toBe(true);expect(revoked).toBe(false);
+   }finally{release.resolve();afterAuthorization=undefined;await Promise.all([inFlight,revocation]);}
+   await expect(listRecurring(actor)).rejects.toMatchObject({status:404});
+  });
+  it('enforces RLS and least privilege without leaking scope to the next transaction',async()=>{
+   const a=await create();
+   await db.transaction(async tx=>{
+    const role=(await tx.query('SELECT rolname,rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user')).rows[0];
+    expect(role).toMatchObject({rolname:'recurring_ci_runtime',rolsuper:false,rolbypassrls:false});
+    expect((await tx.query('SELECT * FROM recurring_agreements')).rows).toHaveLength(0);
+    await tx.query("SELECT set_config('app.recurring_tenant_id',$1,true)",[tenantId]);
+    expect((await tx.query('SELECT * FROM recurring_agreements WHERE agreement_id=$1',[a.id])).rows).toHaveLength(1);
+    await tx.query("SELECT set_config('app.recurring_tenant_id','other',true)");
+    expect((await tx.query('SELECT * FROM recurring_agreements')).rows).toHaveLength(0);
+   });
+   await db.transaction(async tx=>expect([null,'']).toContain((await tx.query("SELECT current_setting('app.recurring_tenant_id',true) AS scope")).rows[0].scope));
+   await expect(db.transaction(tx=>tx.exec('ALTER TABLE recurring_events DISABLE TRIGGER ALL'))).rejects.toThrow();
+   await expect(db.transaction(tx=>tx.exec('TRUNCATE recurring_events'))).rejects.toThrow();
+   await expect(db.transaction(tx=>tx.exec("UPDATE app_users SET role='superadmin'"))).rejects.toThrow();
+  });
+ });
+});
+

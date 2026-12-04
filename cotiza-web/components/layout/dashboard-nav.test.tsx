@@ -55,3 +55,16 @@ it("keeps fiscal configuration within Fiscal when the connection is enabled", as
   expect(container.querySelector('[aria-current="location"]')?.textContent).toBe("Fiscal");
   expect(container.querySelector('[aria-current="page"]')?.textContent).toBe("Documentos por propuesta");
 });
+
+it("keeps subscriptions gated within Comercial without changing other capabilities", async () => {
+  expect(container.querySelector('a[href="/servicios-recurrentes"]')).toBeNull();
+  state.path = "/servicios-recurrentes";
+  await act(async () => root.render(<DashboardNav recurringEnabled procurementEnabled canAdminister fiscalEnabled suitePortalEnabled />));
+  expect(container.querySelector('[aria-current="location"]')?.textContent).toBe("Comercial");
+  expect(container.querySelector('[aria-current="page"]')?.textContent).toBe("Suscripciones");
+  expect(container.querySelector('a[href="/compras"]')?.textContent).toBe("Compras");
+  const areas = [...container.querySelectorAll('nav[aria-label="Áreas de CDC Suite"] a')].map(a => a.textContent);
+  expect(areas).toEqual(["Inicio", "Comercial", "Fiscal", "Inteligencia", "Administración"]);
+  await act(async () => root.render(<DashboardNav />));
+  expect(container.querySelector('a[href="/servicios-recurrentes"]')).toBeNull();
+});
