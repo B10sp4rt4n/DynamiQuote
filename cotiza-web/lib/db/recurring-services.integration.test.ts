@@ -563,6 +563,19 @@ suite('Recurring pilot PostgreSQL and HTTP',()=>{
   expect((await db.query('SELECT snapshot FROM recurring_agreement_versions WHERE agreement_id=$1',[a.id])).rows[0].snapshot).toEqual(t);
   expect(planned.periods.every(p=>p.state==='planned')).toBe(true);
  });
+ it('searches active accounts by name or RFC without exposing another tenant or changing agreements',async()=>{
+  await db.exec("UPDATE clients SET rfc='PAA190121DQ2' WHERE client_id='synthetic-client';UPDATE clients SET active=false WHERE client_id='same-tenant-other-client'");
+  const url='https://pilot.example.test/api/recurring-services?';
+  const read=async(query:string,selectedClientId='synthetic-client')=>GET(new Request(url+new URLSearchParams({clientsOnly:query,selectedClientId}),{headers:{'x-tenant-context':tenantId}}));
+  const before=(await db.query('SELECT count(*) FROM recurring_events')).rows;
+  const byRfc=await read('paa190121');expect(byRfc.status).toBe(200);expect(byRfc.headers.get('cache-control')).toBe('no-store');
+  expect((await byRfc.json()).clients).toEqual([{id:'synthetic-client',name:'Cliente sintético',rfc:'PAA190121DQ2'}]);
+  const empty=await (await read('Otro cliente','foreign')).json();expect(empty.clients).toEqual([]);expect(empty.selectedClient).toBeNull();
+  const noMatch=await (await read('Segundo')).json();expect(noMatch.clients).toEqual([]);expect(noMatch.selectedClient.id).toBe('synthetic-client');
+  expect((await read('x'.repeat(151))).status).toBe(422);
+  expect((await db.query('SELECT count(*) FROM recurring_events')).rows).toEqual(before);
+  m.context.mockResolvedValue({id:'other',slug:'other',authMode:'clerk',userId:actor.actorId});expect((await read('')).status).toBe(404);
+ });
  it('returns only contacts of the active client in the authorized company and rejects foreign assignments',async()=>{
   const url='https://pilot.example.test/api/recurring-services?contactsFor=';
   const response=await GET(new Request(url+'synthetic-client',{headers:{'x-tenant-context':tenantId}}));

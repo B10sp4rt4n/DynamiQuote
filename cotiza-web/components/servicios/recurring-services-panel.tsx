@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { boundary, defaultRecurringDocumentPolicy, hasRecurringDocuments, PRICE_CHANGE_COMMERCIAL_NOTE, recurringOriginLabels, subscriptionMode, todayInZone, type RecurringAction, type RecurringBillingContact, type RecurringDocumentPolicy, type RecurringTerms, type RecurringView, type RecurringWorkspace } from "@/lib/domain/recurring-services";
 import { RecurringRenewalNotice } from "./recurring-renewal-notice";
 import { RecurringBillingPanel } from "./recurring-billing-panel";
+import { RecurringClientPicker } from "./recurring-client-picker";
 
 const button="min-h-11 rounded-lg border border-zinc-400 px-4 py-2 text-sm font-semibold disabled:opacity-50";
 const input="mt-1 min-h-11 w-full rounded-lg border border-zinc-400 bg-white px-3 py-2 text-zinc-950 disabled:bg-zinc-100";
@@ -25,7 +26,7 @@ function agreementLocation(id?:string,billing=false) {
 export function RecurringServicesPanel({tenantId,initialWorkspace,initialAgreement}:{tenantId:string;initialWorkspace?:RecurringWorkspace;initialAgreement?:RecurringView}) {
   const [workspace,setWorkspace]=useState<RecurringWorkspace|null>(initialWorkspace??null),[selected,setSelected]=useState<RecurringView|null>(initialAgreement??null);
   const [terms,setTerms]=useState<RecurringTerms>(()=>initialAgreement?.terms??emptyTerms()),[busy,setBusy]=useState(false),[error,setError]=useState<string|null>(null);
-  const [uncertain,setUncertain]=useState(false),[notice,setNotice]=useState<string|null>(null),[clientSearch,setClientSearch]=useState('');
+  const [uncertain,setUncertain]=useState(false),[notice,setNotice]=useState<string|null>(null);
   const [evidence,setEvidence]=useState(''),[from,setFrom]=useState(()=>nextPeriodStart(initialAgreement)),[count,setCount]=useState(initialAgreement?.terms.cadence==='annual'?1:3);
   const [billingContacts,setBillingContacts]=useState<{clientId:string;items:RecurringBillingContact[];error:string|null}|null>(null);
   const [detailOpen,setDetailOpen]=useState(initialAgreement?1:0);
@@ -101,6 +102,7 @@ export function RecurringServicesPanel({tenantId,initialWorkspace,initialAgreeme
     setTerms(t=>({...t,documents:{...defaultRecurringDocumentPolicy(),...t.documents,[key]:value}}));
   }
   function changeClient(clientId: string | null) {
+    if(clientId===terms.clientId)return;
     setBillingContacts(null);
     setTerms(t=>{
       const next={...t,clientId,...(t.documents?{documents:{...t.documents,recipientContactId:null}}:{})};
@@ -135,7 +137,7 @@ export function RecurringServicesPanel({tenantId,initialWorkspace,initialAgreeme
       <p className="mt-2 text-sm text-zinc-700">Avisos sobre la vigencia del contrato y su preaviso. Revisa por separado la cobertura de licencias, la facturación y los pagos.</p>
       <ul className="mt-3 grid gap-3 sm:grid-cols-2">{workspace?.agreements.map(a=><li key={a.id} className="min-w-0 rounded-lg border border-zinc-300 p-3"><p className="font-semibold break-words">{a.number} · {a.terms.title}</p>{a.terms.commercialOrigin?<p className="mt-1 break-words text-sm font-semibold text-indigo-950">{recurringOriginLabels[a.terms.commercialOrigin.kind]} · {a.terms.commercialOrigin.serviceReference||'Referencia pendiente'}</p>:null}<p className="text-sm">{status[a.status]} · {a.terms.contractKind?contractLabels[a.terms.contractKind]:'Plazo contractual pendiente'} · {a.terms.cadence?cadenceLabels[a.terms.cadence]:'Frecuencia pendiente'} · {a.terms.currency??'Moneda pendiente'} · {a.missing.length} datos por completar</p><RecurringRenewalNotice review={a.renewalReview}/><button className={`${button} mt-2`} disabled={busy||uncertain} onClick={()=>select(a)}>Abrir acuerdo</button><button className={`${button} ml-2 mt-2 bg-blue-900 text-white`} disabled={busy||uncertain} onClick={()=>select(a,true)}>Facturar periodos</button></li>)}</ul>
       {workspace?.agreements.length===0?<p className="mt-3">Aún no hay acuerdos. Puedes comenzar con un borrador y completar sus condiciones.</p>:null}
-      {workspace?.hasMore?<button className={`${button} mt-3`} disabled={busy} onClick={()=>void load(clientSearch,workspace.agreements.at(-1)?.number)}>Ver más acuerdos</button>:null}
+      {workspace?.hasMore?<button className={`${button} mt-3`} disabled={busy} onClick={()=>void load('',workspace.agreements.at(-1)?.number)}>Ver más acuerdos</button>:null}
     </section>
     <section aria-label="Detalle del acuerdo" className="rounded-xl border border-zinc-300 bg-white p-4">
       <h2 id="detalle-acuerdo" ref={editorHeading} tabIndex={-1} className="scroll-mt-4 rounded text-xl font-semibold focus:outline-2 focus:outline-offset-4 focus:outline-indigo-600">{selected?`${selected.number} · ${status[selected.status]} · ${selected.terms.title}`:'Alta de acuerdo'}</h2>
@@ -166,9 +168,7 @@ export function RecurringServicesPanel({tenantId,initialWorkspace,initialAgreeme
         <fieldset disabled={locked} className="grid gap-4 sm:grid-cols-2">
           <legend className="mb-3 font-semibold">Cliente y contratación</legend>
           <label>Nombre del servicio<input required minLength={3} maxLength={150} className={input} value={terms.title} onChange={e=>field('title',e.target.value)}/></label>
-          <label>Buscar cliente<input className={input} value={clientSearch} onChange={e=>setClientSearch(e.target.value)}/><button type="button" className={`${button} mt-1`} onClick={()=>void load(clientSearch)}>Buscar en mi empresa</button></label>
-          <label>Cliente<select aria-label="Cliente" className={input} value={terms.clientId??''} onChange={e=>changeClient(e.target.value||null)}><option value="">Pendiente de seleccionar</option>{terms.clientId&&!workspace?.clients.some(c=>c.id===terms.clientId)?<option value={terms.clientId}>Cliente del acuerdo · {terms.clientId}</option>:null}{workspace?.clients.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
-          <p className="self-end text-sm">{workspace?.clientsTruncated?'Se muestran 50 clientes; afina la búsqueda. ':''}<Link className="inline-flex min-h-11 items-center text-blue-800 underline" href="/configuracion/clientes">Dar de alta o revisar clientes</Link></p>
+          <RecurringClientPicker key={`${tenantId}:${selected?.id??'new'}:${detailOpen}`} tenantId={tenantId} clients={workspace?.clients??[]} clientsTruncated={workspace?.clientsTruncated??false} value={terms.clientId} disabled={locked||(!!selected&&selected.status!=='draft')} onChange={changeClient}/>
           <label>Plazo contractual<select aria-label="Plazo contractual" className={input} value={terms.contractKind??''} disabled={!!selected&&selected.status!=='draft'} onChange={e=>field('contractKind',(e.target.value||null) as RecurringTerms['contractKind'])}><option value="">Pendiente de seleccionar</option><option value="month_to_month">Mes a mes, sin plazo mínimo</option><option value="fixed_term">Plazo fijo</option></select></label>
           <p className="self-end text-sm text-zinc-700">El plazo contratado y la frecuencia de facturación se registran por separado. Facturar cada mes no establece un plazo mínimo ni una renovación automática.</p>
           <label>Renovación pactada<select aria-label="Renovación pactada" className={input} value={terms.autoRenew===null?'':String(terms.autoRenew)} onChange={e=>field('autoRenew',e.target.value===''?null:e.target.value==='true')}><option value="">Pendiente</option><option value="false">Sin renovación automática</option><option value="true">Renovación automática pactada</option></select></label>

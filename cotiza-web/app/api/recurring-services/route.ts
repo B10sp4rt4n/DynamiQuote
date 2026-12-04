@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { authorizeRecurring } from "@/lib/recurring-access";
-import { actOnRecurring,listRecurring,findRecurringRequest,listRecurringBillingContacts } from "@/lib/db/recurring-services";
+import { actOnRecurring,listRecurring,findRecurringRequest,listRecurringBillingContacts,searchRecurringClients } from "@/lib/db/recurring-services";
 import { RecurringError,recurringActionSchema } from "@/lib/domain/recurring-services";
 
 export const dynamic='force-dynamic';
@@ -12,6 +12,12 @@ function failure(error:unknown) {
 export async function GET(request:Request) {
   try {
     const actor=await authorizeRecurring(request),url=new URL(request.url);
+    const clientsOnly=url.searchParams.get('clientsOnly');
+    if(clientsOnly!==null) {
+      const selected=url.searchParams.get('selectedClientId');
+      if(clientsOnly.length>150 || (selected!==null&&(!selected.trim()||selected.length>200)))return NextResponse.json({error:'Búsqueda de cuenta inválida'},{status:422});
+      return NextResponse.json(await searchRecurringClients(actor,clientsOnly,selected??undefined),{headers:{'Cache-Control':'no-store'}});
+    }
     const contactsFor=url.searchParams.get('contactsFor');
     if(contactsFor!==null) {
       if(!contactsFor.trim() || contactsFor.length>200)return NextResponse.json({error:'Cliente inválido'},{status:422});
