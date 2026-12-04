@@ -35,12 +35,21 @@ try {
   const page=await browser.newPage({viewport:{width,height:1000},timezoneId:'America/Mexico_City'}),errors=[],writes=[];
   await page.clock.setFixedTime(new Date('2030-06-15T18:00:00Z'));
   page.on('pageerror',error=>errors.push(error.message));let agreement=null,drop=false,sequence=0,billingLinked=false;const billingWrites=[];let prepared=null,preparationPolicy=null,policyRevision=0,monthlyInvoice=null;const preparationWrites=[],invoiceWrites=[];
-  const invoiceUuid='cccccccc-dddd-4eee-8fff-000000000000';
+  const invoiceUuid='cccccccc-dddd-4eee-8fff-000000000000';let emailReceipt=null;const emailWrites=[];
+  const emailView=()=>({recipient:{contactId:'billing-contact',name:'Administradora sintética',email:'admin@example.test'},confirmationKey:(emailReceipt?'b':'a').repeat(64),blockedReason:null,
+   invoice:{uuid:invoiceUuid,number:'QA-119',currency:'MXN',total:435.87},delivery:emailReceipt});
   const billingData=()=>({periods:[{start:'2030-01-31',end:'2030-02-28',prepareOn:'2030-01-31',termsRevision:1,subtotal:prepared?.lines[0].quantity==='3'?'375.75':'250.50',currency:'MXN',invoice:billingLinked?{id:'bbbbbbbb-cccc-4ddd-8eee-000000000000',uuid:invoiceUuid,proposalId:'synthetic-proposal',number:'A-1',issuedAt:'2030-03-02T10:00:00',subtotal:prepared?.lines[0].quantity==='3'?'375.75':'250.50',currency:'MXN',linkedAt:'2030-03-03T10:00:00Z',replacesId:null,fiscalState:'unverified',checkedAt:null,satCheckedAt:null,replacementUuid:null,historyCount:1}:null}],totalPeriods:1,totalLinked:billingLinked?1:0,nextUnlinkedStart:billingLinked?null:'2030-01-31',candidates:[{proposalId:'synthetic-proposal',uuid:invoiceUuid,number:'A-1',issuedAt:'2030-03-02T10:00:00',subtotal:prepared?.lines[0].quantity==='3'?'375.75':'250.50',currency:'MXN'}],candidatesTruncated:false});
   await page.route('**/*',async route=>{
    const req=route.request(),url=new URL(req.url());assert.equal(url.origin,origin);
    if(!url.pathname.startsWith('/api/'))return route.continue();
    assert.equal(req.headers()['x-tenant-context'],'synthetic-tenant');
+   if(url.pathname.endsWith('/invoice/delivery')){
+    if(req.method()==='POST'){
+     const body=req.postDataJSON();assert.deepEqual(body,{start:'2030-01-31',confirmationKey:'a'.repeat(64),confirm:true});emailWrites.push(body);
+     emailReceipt={revision:2,status:'sent',providerId:'synthetic-email',updatedAt:'2030-01-31T18:00:00Z',updatedBy:'synthetic-operator',recipient:emailView().recipient};
+    }
+    return route.fulfill({json:emailView()});
+   }
    if(url.pathname.endsWith('/invoice')) {
     if(req.method()==='POST'){
      const body=req.postDataJSON();invoiceWrites.push(body);assert.equal(body.start,'2030-01-31');
@@ -124,7 +133,16 @@ try {
   assert.equal(await page.getByRole('link',{name:'Ver prefactura PDF',exact:true}).getAttribute('href'),`/api/recurring-services/${agreement.id}/invoice?start=2030-01-31&document=pdf`);
   assert.equal(await page.getByRole('button',{name:'Tomar control y volver a editar',exact:true}).isDisabled(),true);
   await capture('monthly-prefactura');
+  assert.equal(await page.getByRole('button',{name:'Enviar factura al contacto',exact:true}).isDisabled(),true);
   await page.getByRole('button',{name:'Retirar prefactura para editar el periodo',exact:true}).click();await page.getByText('Prefactura retirada para editar el periodo',{exact:true}).waitFor();
+  // Display an already-stamped synthetic state; this fixture never submits a stamp or live email.
+  const withdrawn=monthlyInvoice;monthlyInvoice={...monthlyInvoice,status:'stamped',draftId:'synthetic-saved-stamp',uuid:invoiceUuid,totals:{subtotal:375.75,taxes:60.12,total:435.87}};
+  await page.getByRole('button',{name:'Actualizar estado de factura',exact:true}).click();await page.getByRole('link',{name:'Ver factura PDF',exact:true}).waitFor();
+  await page.getByRole('button',{name:'Enviar factura al contacto',exact:true}).click();await page.getByText('Administradora sintética · admin@example.test',{exact:false}).waitFor();
+  assert.equal(emailWrites.length,0);await capture('invoice-delivery-review');
+  await page.getByRole('button',{name:'Confirmar envío',exact:true}).click();await page.getByText('Envío aceptado por el proveedor de correo',{exact:true}).waitFor();
+  assert.equal(emailWrites.length,1);await capture('invoice-delivery-accepted');
+  monthlyInvoice=withdrawn;await page.getByRole('button',{name:'Actualizar estado de factura',exact:true}).click();await page.getByText('Prefactura retirada para editar el periodo',{exact:true}).waitFor();
   await page.getByRole('button',{name:'Ver facturación por periodo',exact:true}).click();await page.getByRole('button',{name:'Elegir factura para 31/01/2030',exact:true}).click();
   await page.getByLabel('Factura existente del cliente',{exact:true}).selectOption('synthetic-proposal');await page.getByLabel('Evidencia del periodo que cubre la factura',{exact:true}).fill('Mensualidad sintética de enero');
   await page.getByRole('button',{name:'Guardar vínculo de factura',exact:true}).click();await page.getByText('Factura vinculada · vigencia por verificar',{exact:true}).waitFor();await capture('invoice-linked');
