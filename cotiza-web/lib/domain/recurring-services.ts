@@ -104,7 +104,7 @@ export function missingTerms(t: RecurringTerms): string[] {
     ["Fecha del antecedente histórico", !t.serviceHistory || !!t.serviceHistory.startedBefore],
     ["Evidencia del antecedente histórico", !t.serviceHistory || t.serviceHistory.evidence.length >= 3],
     ["Fin del contrato fijo", t.contractKind !== "fixed_term" || !!t.endsOn],
-    ["Renovación pactada", t.autoRenew !== null], ["Preaviso", t.noticeDays !== null],
+    ["Renovación pactada", t.autoRenew !== null],
     ["Periodicidad", !!t.cadence], ["Adelantado o vencido", !!t.basis], ["Día ancla", t.anchorDay !== null],
     ["Días de pago", t.dueDays !== null], ["Moneda", !!t.currency],
     ["Aceptación / contrato", t.acceptanceEvidence.length >= 3], ["Fecha efectiva", !!t.effectiveFrom],

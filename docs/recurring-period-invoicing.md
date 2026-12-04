@@ -57,6 +57,8 @@ respuesta perdida y componentes React. La comprobación de escritorio y móvil
 usa respuestas sintéticas, sin acceso al PAC ni documentos reales.
 # Formato de los documentos
 
+El preaviso contractual es opcional. Se conserva vacío como `noticeDays: null` cuando no hay un plazo registrado y su ausencia no impide activar ni planear el acuerdo. No se convierte automáticamente en cero ni genera una fecha de aviso; los plazos existentes y las alertas de vigencia del contrato conservan su comportamiento.
+
 ## Envío de la factura al contacto registrado
 
 «Enviar factura al contacto» se habilita para la factura timbrada del periodo. Consulta el administrador asignado en las condiciones guardadas del acuerdo y su correo vigente en la cuenta; muestra nombre, dirección, factura y adjuntos antes de «Confirmar envío». Adjunta el mismo PDF descargable y el XML timbrado. El navegador no puede proporcionar una dirección alternativa. La preparación automática y el timbrado no disparan correo.
