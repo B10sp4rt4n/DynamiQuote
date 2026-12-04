@@ -135,8 +135,8 @@ export function CfdiDocument({ cfdi, proposalNumber, qrDataUrl, fiscalStatus, co
         </View>
         <View style={styles.conditions} wrap={false}>
           <View style={styles.currency}><Text style={styles.partyTitle}>Moneda</Text><Text style={styles.partyLine}>{cfdi.moneda}</Text></View>
-          <View style={styles.condition}><Text style={styles.partyTitle}>Método de pago</Text><Text style={styles.partyLine}>{codeLabel(cfdi.metodoPago, methods)}</Text></View>
-          <View style={styles.condition}><Text style={styles.partyTitle}>Forma de pago</Text><Text style={styles.partyLine}>{codeLabel(cfdi.formaPago, forms)}</Text></View>
+          <View style={styles.condition}><Text style={styles.partyTitle}>Método de pago</Text><Text style={styles.partyLine}>{preview && !cfdi.metodoPago ? 'Por validar' : codeLabel(cfdi.metodoPago, methods)}</Text></View>
+          <View style={styles.condition}><Text style={styles.partyTitle}>Forma de pago</Text><Text style={styles.partyLine}>{preview && !cfdi.formaPago ? 'Por validar' : codeLabel(cfdi.formaPago, forms)}</Text></View>
         </View>
 
         {cfdi.tipoCambio ? <Text style={styles.partyLine}>Tipo de cambio de emisión: {cfdi.tipoCambio} MXN por {cfdi.moneda}</Text> : null}
@@ -192,7 +192,7 @@ export function CfdiDocument({ cfdi, proposalNumber, qrDataUrl, fiscalStatus, co
         </> : <Text style={{ marginTop: 8, fontSize: 8 }}>Total del CFDI de pago: 0. El importe recibido se detalla en el complemento.</Text>}
 
         {commercialNotes ? <View style={styles.notesBox} wrap={false}>
-          <Text style={styles.partyTitle}>Condiciones de pago y observaciones</Text>
+          <Text style={styles.partyTitle}>{previewTitle ? 'Observaciones' : 'Condiciones de pago y observaciones'}</Text>
           <Text style={styles.partyLine} hyphenationCallback={noHyphenation}>{commercialNotes}</Text>
         </View> : null}
 

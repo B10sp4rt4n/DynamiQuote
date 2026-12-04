@@ -118,6 +118,32 @@ suite('Recurring pilot PostgreSQL and HTTP',()=>{
   await expect(getRecurringPreview({...actor,tenantId:'other'},a.id,'2030-01-31')).rejects.toMatchObject({status:404});
   expect((await db.query('SELECT (SELECT count(*) FROM recurring_events) AS events,(SELECT count(*) FROM recurring_periods) AS periods,(SELECT count(*) FROM recurring_invoice_links) AS invoices')).rows).toEqual(before);
  });
+ it('reads an audited fiscal reference without rewriting the saved terms or reusing it for a future revision',async()=>{
+  let a=await state(await create(),'activate');await generate(a,'2030-01-31',1);
+  const reference={schemaVersion:1,termsRevision:1,issuerRfc:'AAA010101AAA',clientId:'synthetic-client',
+   client:{name:'Receptor histórico',rfc:'BBB010101BBB',regime:'601',zip:'01000',use:'G03'},
+   lines:[{lineId:'line-1',sku:'TEST-LIC',description:'Licencia mensual',claveProdServ:'81112501',claveUnidad:'E48',objetoImp:'02'}],
+   observationPrefix:'Servicio de prueba',source:{system:'CFDI sintético',uuid:randomUUID(),folio:'TEST-1',previousClaveProdServ:'81111801',evidence:'Corrección de referencia autorizada'}};
+  await db.query("INSERT INTO recurring_events(event_id,tenant_id,agreement_id,event_type,actor_id,payload) VALUES($1,$2,$3,'preview.fiscal_reference',$4,$5::jsonb)",[randomUUID(),tenantId,a.id,actor.actorId,JSON.stringify(reference)]);
+  const before=(await db.query('SELECT count(*) AS n FROM recurring_events')).rows;
+  const preview=await getRecurringPreview(actor,a.id,'2030-01-31');
+  expect(preview.reference).toEqual(reference);expect(preview.terms).toEqual(a.terms);
+  expect((await db.query('SELECT snapshot FROM recurring_agreement_versions WHERE agreement_id=$1',[a.id])).rows[0].snapshot).toEqual(a.terms);
+  expect((await db.query('SELECT count(*) AS n FROM recurring_events')).rows).toEqual(before);
+  a=await actOnRecurring(actor,{action:'revise',id:a.id,expectedRevision:a.revision,terms:{...a.terms,effectiveFrom:'2030-03-31',lines:[{...a.terms.lines[0],unitPrice:'200'}]}});
+  await generate(a,'2030-03-31',1);
+  expect((await getRecurringPreview(actor,a.id,'2030-03-31')).reference).toBeUndefined();
+  expect((await getRecurringPreview(actor,a.id,'2030-01-31')).reference).toEqual(reference);
+ });
+ it.each(['client','issuer','lines','malformed'])('rejects a mismatched preview reference: %s',async mismatch=>{
+  const a=await state(await create(),'activate');await generate(a,'2030-01-31',1);
+  const reference={schemaVersion:1,termsRevision:1,issuerRfc:mismatch==='issuer'?'CCC010101CCC':'AAA010101AAA',clientId:mismatch==='client'?'foreign':'synthetic-client',
+   client:{name:'Receptor sintético',rfc:'BBB010101BBB',regime:'601',zip:'01000',use:'G03'},
+   lines:[{lineId:mismatch==='lines'?'wrong-line':'line-1',sku:'TEST-LIC',description:'Licencia mensual',claveProdServ:mismatch==='malformed'?'unknown':'81112501',claveUnidad:'E48',objetoImp:'02'}],
+   observationPrefix:'Servicio de prueba',source:{system:'CFDI sintético',uuid:randomUUID(),folio:'TEST-1',previousClaveProdServ:'81111801',evidence:'Referencia de prueba'}};
+  await db.query("INSERT INTO recurring_events(event_id,tenant_id,agreement_id,event_type,actor_id,payload) VALUES($1,$2,$3,'preview.fiscal_reference',$4,$5::jsonb)",[randomUUID(),tenantId,a.id,actor.actorId,JSON.stringify(reference)]);
+  await expect(getRecurringPreview(actor,a.id,'2030-01-31')).rejects.toMatchObject({status:422});
+ });
  it('persists an approximate historical start separately from the first tracked month and preserves both in future revisions',async()=>{
   const t:RecurringTerms={...terms(),startsOn:null,endsOn:null,anchorDay:1,trackingStartsOn:'2030-12-01',effectiveFrom:'2030-12-01',commercialOrigin:{kind:'existing_service',serviceReference:'BEFORE-2024',originalSaleReference:''},serviceHistory:{startedBefore:'2024-01-01',evidence:'Usuario declara servicio anterior a 2024'}};
   const active=await state(await create(t),'activate');
