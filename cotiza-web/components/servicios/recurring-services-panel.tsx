@@ -247,7 +247,7 @@ export function RecurringServicesPanel({tenantId,initialWorkspace,initialAgreeme
           <label className="block">Condiciones y observaciones opcionales<textarea className={input} rows={3} maxLength={4000} value={terms.commercialNotes??''} onChange={e=>field('commercialNotes',e.target.value)}/></label>
           <button type="button" className={button} disabled={(terms.commercialNotes?.length??0)+PRICE_CHANGE_COMMERCIAL_NOTE.length+2>4000||terms.commercialNotes?.includes(PRICE_CHANGE_COMMERCIAL_NOTE)} onClick={()=>field('commercialNotes',[terms.commercialNotes,PRICE_CHANGE_COMMERCIAL_NOTE].filter(Boolean).join('\n\n'))}>Agregar aviso sobre cambios de precio</button>
         </fieldset>
-        <label className="block">Referencia de aceptación o contratación<textarea className={input} rows={3} maxLength={2000} value={terms.acceptanceEvidence} disabled={locked||periodPending} onChange={e=>field('acceptanceEvidence',e.target.value)}/></label>
+        <label className="block">Referencia de aceptación o contratación<textarea aria-label="Referencia de aceptación o contratación" className={input} rows={3} maxLength={2000} value={terms.acceptanceEvidence} disabled={locked||periodPending} onChange={e=>field('acceptanceEvidence',e.target.value)}/></label>
         <button disabled={locked||periodPending||!workspace} className={`${button} bg-zinc-900 text-white`}>{selected?.status==='active'||selected?.status==='paused'?'Guardar revisión futura':'Guardar borrador'}</button>
       </form>
       {selected?.missing.length?<p className="mt-3 text-sm text-amber-950">Para activar falta: {selected.missing.join(', ')}.</p>:null}
