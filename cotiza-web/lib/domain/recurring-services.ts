@@ -121,7 +121,7 @@ export function assertActivatable(t: RecurringTerms) {
   const missing = missingTerms(t);
   if (missing.length) throw new RecurringError(`Completa: ${missing.join(", ")}`, 422);
   const start = recurringCalendarStart(t)!;
-  if (t.effectiveFrom !== start) throw new RecurringError("La primera revisión debe empezar con el contrato o el inicio explícito de seguimiento", 422);
+  if (t.effectiveFrom! > start) throw new RecurringError("Las condiciones deben estar vigentes al iniciar el contrato o su seguimiento", 422);
   if (!t.startsOn && (!t.serviceHistory?.startedBefore || t.serviceHistory.startedBefore > start)) throw new RecurringError("El antecedente debe acreditar que el servicio ya existía al comenzar el seguimiento",422);
   if (dayOf(start) !== Math.min(t.anchorDay!, monthDays(start))) {
     throw new RecurringError("El inicio debe coincidir con el día ancla; los periodos parciales requieren revisión", 422);
@@ -209,7 +209,8 @@ const revision=z.number().int().positive();
 export const recurringActionSchema=z.discriminatedUnion("action",[
   z.object({action:z.literal("create"),requestId:z.string().uuid(),terms:recurringTermsSchema}).strict(),
   z.object({action:z.literal("revise"),id:z.string().uuid(),expectedRevision:revision,terms:recurringTermsSchema}).strict(),
-  z.object({action:z.enum(["activate","pause","end"]),id:z.string().uuid(),expectedRevision:revision,evidence:z.string().trim().min(3).max(2000)}).strict(),
+  z.object({action:z.literal("activate"),id:z.string().uuid(),expectedRevision:revision,terms:recurringTermsSchema.optional(),evidence:z.string().trim().min(3).max(2000).optional()}).strict(),
+  z.object({action:z.enum(["pause","end"]),id:z.string().uuid(),expectedRevision:revision,evidence:z.string().trim().min(3).max(2000)}).strict(),
   z.object({action:z.literal("resume"),id:z.string().uuid(),expectedRevision:revision,resumeOn:date,evidence:z.string().trim().min(3).max(2000)}).strict(),
   z.object({action:z.literal("generate"),id:z.string().uuid(),expectedRevision:revision,from:date,count:z.number().int().min(1).max(24)}).strict(),
 ]);

@@ -16,7 +16,7 @@ describe('Recurring contract calendar',()=>{
  });
  it.each([{startsOn:'2030-02-30'},{timezone:'Bad/Zone'},{lines:[{...syntheticTerms().lines[0],quantity:'0'}]},{lines:[{...syntheticTerms().lines[0],unitPrice:'1e5'}]},{lines:[{...syntheticTerms().lines[0],unitPrice:12}]}])('rejects invalid dates, zones and decimal representations %j',patch=>{expect(recurringTermsSchema.safeParse({...syntheticTerms(),...patch}).success).toBe(false);});
  it('rejects duplicate line identities, unsupported fields and invalid boundaries',()=>{const t=syntheticTerms();expect(recurringTermsSchema.safeParse({...t,lines:[...t.lines,...t.lines]}).success).toBe(false);expect(recurringTermsSchema.safeParse({...t,fiscalStatus:'paid'}).success).toBe(false);expect(()=>planPeriods(t,'2030-02-01',1)).toThrow();expect(()=>planPeriods(t,t.startsOn!,25)).toThrow();});
- it('requires initial effective date and original anchor at activation',()=>{expect(()=>assertActivatable({...syntheticTerms(),effectiveFrom:'2030-02-28'})).toThrow('primera revisión');expect(()=>assertActivatable({...syntheticTerms(),anchorDay:15})).toThrow('día ancla');});
+ it('requires initial effective date and original anchor at activation',()=>{expect(()=>assertActivatable({...syntheticTerms(),effectiveFrom:'2030-02-28'})).toThrow('deben estar vigentes');expect(()=>assertActivatable({...syntheticTerms(),anchorDay:15})).toThrow('día ancla');});
 });
 
 describe('Subscription pilot modalities',()=>{
@@ -28,7 +28,7 @@ describe('Subscription pilot modalities',()=>{
   expect(()=>planPeriods(t,'2026-11-01',1)).toThrow('límite de periodo');
   expect(reviewRecurringRenewal(t,'active',new Date('2026-11-15T18:00:00Z')).state).toBe('open_ended');
   expect(t).toEqual(before);
-  expect(()=>assertActivatable({...t,effectiveFrom:'2024-01-01'})).toThrow('primera revisión');
+  expect(()=>assertActivatable({...t,effectiveFrom:'2024-01-01'})).not.toThrow();
   expect(()=>assertActivatable({...t,trackingStartsOn:'2023-01-01',effectiveFrom:'2023-01-01'})).toThrow('ya existía');
  });
  it('keeps historical intake explicit and refuses contradictory dates or an annual incorporation cutoff',()=>{

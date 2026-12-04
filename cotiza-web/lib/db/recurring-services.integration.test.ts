@@ -622,6 +622,25 @@ suite('Recurring pilot PostgreSQL and HTTP',()=>{
  it('appends future terms without rewriting existing periods',async()=>{let a=await state(await create(),'activate');a=await generate(a,'2030-01-31',1);const changed={...a.terms,effectiveFrom:'2030-03-31',dueDays:20,lines:[{...a.terms.lines[0],unitPrice:'200'}]};a=await actOnRecurring(actor,{action:'revise',id:a.id,expectedRevision:a.revision,terms:changed});const b=await generate(a,'2030-02-28',2);expect(b.periods.map(p=>p.termsRevision)).toEqual([1,1,2]);expect(b.periods[2].dueOn).toBe('2030-04-20');expect(b.periods[0].dueOn).toBe('2030-02-10');});
  it('rejects schedule changes and revisions into already planned coverage',async()=>{let a=await state(await create(),'activate');a=await generate(a);await expect(actOnRecurring(actor,{action:'revise',id:a.id,expectedRevision:a.revision,terms:{...a.terms,anchorDay:15,effectiveFrom:'2030-05-31'}})).rejects.toMatchObject({status:409});await expect(actOnRecurring(actor,{action:'revise',id:a.id,expectedRevision:a.revision,terms:{...a.terms,effectiveFrom:'2030-02-28'}})).rejects.toMatchObject({status:409});});
  it('rejects a terms revision beyond the contract end',async()=>{const a=await state(await create(),'activate');await expect(actOnRecurring(actor,{action:'revise',id:a.id,expectedRevision:a.revision,terms:{...a.terms,effectiveFrom:a.terms.endsOn}})).rejects.toMatchObject({status:422});});
+ it('saves and activates a draft atomically using its existing acceptance reference',async()=>{
+  const a=await create({...terms(),basis:null,dueDays:null});
+  const next={...a.terms,basis:'advance' as const,dueDays:1,endsOn:null,effectiveFrom:'2029-01-01'};
+  const response=await POST(request({action:'activate',id:a.id,expectedRevision:a.revision,terms:next}));
+  expect(response.status).toBe(200);const active=(await response.json()).agreement;
+  expect(active.status).toBe('active');expect(active.terms).toEqual(next);expect(active.revision).toBe(a.revision+1);expect(active.periods).toEqual([]);
+  const versions=(await db.query('SELECT snapshot FROM recurring_agreement_versions WHERE agreement_id=$1 ORDER BY terms_revision',[a.id])).rows;
+  expect(versions.map(v=>v.snapshot)).toEqual([a.terms,next]);
+  const audit=(await db.query("SELECT payload FROM recurring_events WHERE agreement_id=$1 AND event_type='agreement.activate'",[a.id])).rows;
+  expect(audit[0].payload).toMatchObject({evidence:a.terms.acceptanceEvidence});
+ });
+ it('keeps draft edits and activation together when validation or audit fails',async()=>{
+  const a=await create(),changed={...a.terms,title:'Cambio al activar'};
+  expect((await POST(request({action:'activate',id:a.id,expectedRevision:a.revision,terms:{...changed,effectiveFrom:'2030-02-28'}}))).status).toBe(422);
+  expect((await getRecurring(actor,a.id)).terms).toEqual(a.terms);
+  failAudit=true;expect((await POST(request({action:'activate',id:a.id,expectedRevision:a.revision,terms:changed}))).status).toBe(503);failAudit=false;
+  expect(await getRecurring(actor,a.id)).toMatchObject({status:'draft',revision:a.revision,terms:a.terms});
+  expect((await db.query('SELECT * FROM recurring_agreement_versions WHERE agreement_id=$1',[a.id])).rows).toHaveLength(1);
+ });
  it('rolls back revisions and versions if the event cannot be appended',async()=>{const a=await create();failAudit=true;await expect(actOnRecurring(actor,{action:'revise',id:a.id,expectedRevision:a.revision,terms:{...a.terms,title:'No debe guardarse'}})).rejects.toThrow();failAudit=false;expect((await getRecurring(actor,a.id)).terms.title).toBe(a.terms.title);expect((await db.query('SELECT * FROM recurring_agreement_versions WHERE agreement_id=$1',[a.id])).rows).toHaveLength(1);});
  it('closes the agreement and prevents further changes',async()=>{const a=await state(await create(),'end');await expect(state(a,'activate')).rejects.toMatchObject({status:409});await expect(generate(a)).rejects.toMatchObject({status:409});expect((await getRecurring(actor,a.id)).status).toBe('ended');});
  it('derives renewal review on authorized reads without recording events or changing status',async()=>{
