@@ -84,11 +84,22 @@ it('clears the prior customer service identity and historical assertions when a 
  const view=agreement();view.status='draft';view.terms={...view.terms,commercialOrigin:{kind:'existing_service',serviceReference:'SERVICE-A',originalSaleReference:'SALE-A'},trackingStartsOn:'2030-01-31',serviceHistory:{startedBefore:'2024-01-01',evidence:'Antecedente del cliente original'}};
  await act(async()=>root.render(<RecurringServicesPanel tenantId="synthetic" initialWorkspace={{...workspace(),agreements:[view],clients:[...workspace().clients,{id:'other-client',name:'Segundo cliente'}]}}/>));
  await act(async()=>button('Abrir acuerdo').click());
- await act(async()=>{const select=host.querySelector('select[aria-label="Cliente"]') as HTMLSelectElement;select.value='other-client';select.dispatchEvent(new Event('change',{bubbles:true}));});
+ await act(async()=>button('▾').click());await act(async()=>[...host.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(option=>option.textContent==='Segundo cliente')!.click());
  expect(input('Referencia estable del servicio').value).toBe('');expect(input('Inicio del seguimiento en Cotiza').value).toBe('');expect(input('Servicio iniciado antes de').value).toBe('');
  expect(view.terms.serviceHistory?.evidence).toBe('Antecedente del cliente original');expect(fetcher).not.toHaveBeenCalled();
 });
 it('uses server-loaded data and prevents planning over unsaved terms',async()=>{await open();expect(fetcher).not.toHaveBeenCalled();expect(button('Registrar y continuar a factura').disabled).toBe(false);await change('Nombre del servicio','Revisión sin guardar');expect(button('Registrar y continuar a factura').disabled).toBe(true);expect(host.textContent).toContain('Guarda los cambios');expect(input('Precio unitario').value).toBe('125.2500');});
+it('focuses the account picker from the guide and saves the chosen account identifier',async()=>{
+ const view=agreement();view.status='draft';view.terms={...view.terms,clientId:null};
+ await act(async()=>root.render(<RecurringServicesPanel tenantId="synthetic" initialWorkspace={{...workspace(),agreements:[view],clients:[...workspace().clients,{id:'other-client',name:'Segundo cliente'}]}}/>));
+ await act(async()=>button('Abrir acuerdo').click());await act(async()=>button('Cliente').click());
+ const account=host.querySelector<HTMLInputElement>('[role="combobox"]')!;expect(document.activeElement).toBe(account);
+ await act(async()=>[...host.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(option=>option.textContent==='Segundo cliente')!.click());
+ expect(account.value).toBe('Segundo cliente');expect(host.querySelector('[role="listbox"]')).toBeNull();expect(fetcher).not.toHaveBeenCalled();
+ fetcher.mockResolvedValueOnce({ok:true,json:async()=>({agreement:{...view,revision:3,terms:{...view.terms,clientId:'other-client'}}})});
+ await act(async()=>button('Guardar borrador').click());expect(JSON.parse(fetcher.mock.calls[0][1].body).terms.clientId).toBe('other-client');
+ expect(host.querySelector<HTMLInputElement>('[role="combobox"]')?.value).toBe('Segundo cliente');expect(host.querySelector('[role="listbox"]')).toBeNull();
+});
 it('keeps receipts and notices optional for legacy agreements without changing their saved terms',async()=>{
  await open();
  expect([...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].map(c=>c.checked)).toEqual([false,false,false]);
@@ -98,7 +109,7 @@ it('keeps receipts and notices optional for legacy agreements without changing t
 it('saves invoice-only delivery to the explicitly assigned client administrator with commercial notes',async()=>{
  await act(async()=>root.render(<RecurringServicesPanel tenantId="synthetic" initialWorkspace={workspace()}/>));
  await change('Nombre del servicio','Mensual sólo factura');
- await act(async()=>{const client=host.querySelector('select[aria-label="Cliente"]') as HTMLSelectElement;client.value='synthetic-client';client.dispatchEvent(new Event('change',{bubbles:true}));});
+ await act(async()=>button('▾').click());await act(async()=>[...host.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(option=>option.textContent==='Cliente sintético')!.click());
  fetcher.mockResolvedValueOnce({ok:true,json:async()=>({contacts:[{id:'billing-contact',name:'Administradora del cliente',email:'admin@example.test'}]})});
  await act(async()=>button('Usar sólo factura para el administrador').click());
  expect([...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].map(c=>c.checked)).toEqual([true,false,false]);
