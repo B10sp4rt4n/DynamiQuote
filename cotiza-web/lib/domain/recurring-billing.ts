@@ -30,7 +30,7 @@ function cents(value: bigint, scale: number): bigint {
   return (value + divisor / BigInt(2)) / divisor;
 }
 function formatted(value: bigint) { return `${value / BigInt(100)}.${String(value % BigInt(100)).padStart(2, "0")}`; }
-export function recurringPeriodSubtotal(terms: RecurringTerms): string {
+export function recurringPeriodSubtotal(terms: Pick<RecurringTerms,'lines'>): string {
   if (!terms.lines.length || terms.lines.some(l => l.quantity === null || l.unitPrice === null)) throw new RecurringError("El periodo no tiene precios completos", 422);
   return formatted(cents(terms.lines.reduce((sum, l) => sum + decimal(l.quantity!, 4) * decimal(l.unitPrice!, 4), BigInt(0)), 8));
 }

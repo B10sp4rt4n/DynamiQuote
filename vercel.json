@@ -3,5 +3,6 @@
   "devCommand": "cd cotiza-web && npm run dev",
   "installCommand": "npm ci --no-audit --no-fund",
   "outputDirectory": "cotiza-web/.next",
-  "framework": "nextjs"
+  "framework": "nextjs",
+  "crons": [{"path":"/api/cron/recurring-preparation","schedule":"0 13 * * *"}]
 }

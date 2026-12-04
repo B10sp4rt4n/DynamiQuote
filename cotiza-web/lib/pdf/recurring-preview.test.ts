@@ -41,3 +41,14 @@ it('keeps a zero rate explicit and uses decimal rounding for the period subtotal
  const tiny={...data,terms:{...data.terms,lines:[{...data.terms.lines[0],quantity:'3',unitPrice:'0.015'}]}};
  expect(recurringPreviewDocument(tiny,'0.16').cfdi).toMatchObject({subTotal:.05,totalImpuestosTrasladados:.01,total:.06});
 });
+
+it('prints the saved monthly adjustments and saved VAT without changing the agreement or leaking audit notes',()=>{
+ const before=JSON.stringify(data.terms);
+ const adjusted:RecurringPreview={...data,preparation:{schemaVersion:1,start:data.start,end:data.end,termsRevision:1,revision:3,mode:'manual',status:'pending_review',vatRate:'0.16',paymentMethod:'PUE',paymentForm:'03',
+  lines:[{lineId:'a',sku:'NP EXACTO 01',description:'Licencias ajustadas',quantity:'5',unitPrice:'200',claveProdServ:'81112501',claveUnidad:'E48',unidad:'Servicio',objetoImp:'02'}],notes:'Servicio diciembre 2030.',sourceFingerprint:'a'.repeat(64),updatedAt:'2030-12-03T18:00:00Z',updatedBy:'synthetic',approvedAt:null,approvedBy:null}};
+ const props=recurringPreviewDocument(adjusted,'0');
+ expect(props.cfdi).toMatchObject({subTotal:1000,totalImpuestosTrasladados:160,total:1160,metodoPago:'PUE',formaPago:'03'});
+ expect(props.cfdi.conceptos[0]).toMatchObject({noIdentificacion:'NP EXACTO 01',cantidad:5,valorUnitario:200});
+ expect(props.commercialNotes).toBe('Servicio diciembre 2030.');
+ expect(JSON.stringify(data.terms)).toBe(before);expect(props.cfdi.timbre.uuid).toBe('');
+});

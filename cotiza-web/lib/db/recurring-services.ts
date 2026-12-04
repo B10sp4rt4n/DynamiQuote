@@ -45,6 +45,23 @@ async function scoped<T>(actor: RecurringActor, operation: (tx: Tx) => Promise<T
   },{maxWait:5000,timeout:15000});
 }
 export { scoped as withRecurringScope };
+/** Cron may only prepare opted-in commercial drafts. It cannot authorize a fiscal act or delivery. */
+export async function withRecurringPreparationScope<T>(operation:(tx:Tx)=>Promise<T>):Promise<T> {
+  if(process.env.COTIZA_RECURRING_ENABLED!=='true'||process.env.COTIZA_RECURRING_AUTO_PREPARE_ENABLED!=='true'
+    ||process.env.COTIZA_RECURRING_RUNTIME_ROLE!=='cotiza_recurring_runtime')throw new RecurringError('Preparación automática no disponible',404);
+  return prisma.$transaction(async tx=>{
+    await tx.$executeRaw`SET LOCAL ROLE cotiza_recurring_runtime`;
+    const roles=await tx.$queryRaw<{rolsuper:boolean;rolbypassrls:boolean;rls:boolean}[]>`
+      SELECT rolsuper,rolbypassrls,current_setting('row_security')='on' AS rls FROM pg_roles WHERE rolname=current_user`;
+    if(!roles[0]||roles[0].rolsuper||roles[0].rolbypassrls||!roles[0].rls)throw new RecurringError('Rol de preparación no aislado',503);
+    const allowed=await tx.$queryRaw<{tenant_id:string}[]>`SELECT t.tenant_id FROM tenants t
+      JOIN tenant_capabilities c ON c.tenant_id=t.tenant_id WHERE t.tenant_id=${RECURRING_TENANT_ID}
+      AND t.slug=${RECURRING_TENANT_SLUG} AND t.active=true AND c.capability_key=${RECURRING_CAPABILITY} AND c.enabled=true FOR SHARE OF t,c`;
+    if(!allowed.length)throw new RecurringError('Preparación automática no disponible',404);
+    await tx.$queryRaw`SELECT set_config('app.recurring_tenant_id',${RECURRING_TENANT_ID},true)`;
+    return operation(tx);
+  },{maxWait:5000,timeout:15000});
+}
 async function event(tx: Tx, actor: RecurringActor, id: string, type: string, payload: unknown) {
   await tx.$executeRaw`INSERT INTO recurring_events(event_id,tenant_id,agreement_id,event_type,actor_id,payload)
     VALUES(${randomUUID()}::uuid,${actor.tenantId},${id}::uuid,${type},${actor.actorId},${JSON.stringify(payload)}::jsonb)`;
