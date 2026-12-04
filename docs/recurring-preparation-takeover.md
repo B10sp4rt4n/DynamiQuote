@@ -4,6 +4,7 @@ La preparación crea un borrador comercial mensual pendiente de revisión. No cr
 
 - Cada acuerdo activo puede habilitar la preparación automática y definir su IVA, método y forma de pago habituales. Los datos de pago sin confirmar permanecen pendientes.
 - Al habilitarla se preparan los periodos que ya corresponden. El cron diario de producción recupera los siguientes periodos y prepara cada uno una sola vez.
+- La conciliación de facturas compara los importes con el borrador ajustado del mes, conservando los importes contractuales del resto de periodos.
 - Cada borrador recupera los números de parte y clasificación del antecedente fiscal revisado. La tabla impresa mantiene las diez columnas y la clave propia separada de Clave ProdServ.
 - «Tomar control» permite ajustar las partidas, cantidades, precios, datos de pago y observación únicamente de ese periodo. Los cambios permanentes utilizan la revisión futura existente del acuerdo.
 - Una preparación automática nunca reemplaza un borrador existente, incluyendo ajustes o revisiones del operador. Los intentos repetidos son idempotentes.

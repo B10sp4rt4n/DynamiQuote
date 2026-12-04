@@ -169,6 +169,9 @@ suite('Recurring pilot PostgreSQL and HTTP',()=>{
   expect((await getRecurring(actor,a.id)).terms).toEqual(a.terms);
   const preview=await getRecurringPreview(actor,a.id,'2030-01-31');expect(preview.preparation!.lines[0].sku).toBe('NP UNO');
   expect((await db.query('SELECT * FROM recurring_invoice_links WHERE agreement_id=$1',[a.id])).rows).toHaveLength(0);
+  expect((await getRecurringBilling(actor,a.id)).periods[0].subtotal).toBe('1127.25');
+  await link(a,await invoice({subtotal:'1127.25'}));
+  expect((await getRecurringBilling(actor,a.id)).periods[0].invoice!.subtotal).toBe('1127.25');
  });
  it('allows manual takeover of an unprepared future period without requiring an automatic draft first',async()=>{
   const a=await generate(await state(await create(),'activate'),'2030-01-31',1);
