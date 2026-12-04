@@ -62,7 +62,7 @@ export async function listAuthorizationWorklist(tenantId: string, inputActor: Wi
         const value = record(decisions[string(rule.id)]), kind = decision(value.decision);
         if (!kind || !string(value.recordedAt)) continue;
         raw.push({ proposalId: event.proposal_id, id: `${string(snapshot.acceptedAt)}:${string(rule.id)}:${string(value.actorId)}:${kind}:${string(value.recordedAt)}`, actorId: string(value.actorId), label: string(rule.label),
-          decision: kind, recordedAt: string(value.recordedAt), reason: string(value.evidence) || "Sin motivo registrado", current: false });
+          decision: kind, recordedAt: string(value.recordedAt), reason: string(value.evidence) || (kind === "approved" ? "Sin comentarios" : "Sin motivo registrado"), current: false });
       }
     }
   }

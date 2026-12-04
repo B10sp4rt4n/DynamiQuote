@@ -43,39 +43,43 @@ function pendingApproval(evidenceRequired: boolean): WinView {
       acceptedAt: "2026-11-27T18:00:00Z", acceptedBy: "seller", acceptanceEvidence: "Cliente confirmó", decisions: {}, consolidatedAt: null, cancelledAt: null },
     requirements: [{ ...rule, approverRoles: [], decision: null, canDecide: true, canWaive: false, waitingFor: [] }] };
 }
-it("accepts OK as the required confirmation and sends it with the approval of the current revision", async () => {
-  const pending = pendingApproval(true);
+it.each([
+  { legacyEvidenceRequired: true, comment: "" }, { legacyEvidenceRequired: false, comment: "" },
+  { legacyEvidenceRequired: true, comment: "Referencia opcional" },
+])("authorizes the current revision with optional comments ($legacyEvidenceRequired, '$comment')", async ({ legacyEvidenceRequired, comment }) => {
+  const pending = pendingApproval(legacyEvidenceRequired);
   m.fetch.mockResolvedValueOnce(response(pending)); await render();
-  const ok = () => [...container.querySelectorAll("button")].find(button => button.textContent === "Dar OK")!;
-  const notes = field("Confirmación o motivo");
-  expect(ok().disabled).toBe(true); expect(container.textContent).toContain("escribe OK para aprobar");
+  const ok = () => [...container.querySelectorAll("button")].find(button => button.textContent === "Autorizo")!;
+  const notes = field("Comentarios");
+  expect(ok().disabled).toBe(false); expect(container.textContent).toContain("opcionales para autorizar");
   const hint = document.getElementById(ok().getAttribute("aria-describedby")!)!;
-  expect(hint.textContent).toContain("Para habilitar «Dar OK»");
+  expect(hint.textContent).toContain("Al pulsar «Autorizo», tu autorización queda registrada con tu usuario, fecha y versión de la propuesta");
+  expect(hint.textContent).toContain("Los comentarios son opcionales");
   expect(notes.getAttribute("aria-describedby")).toBe(hint.id);
-  await fill(notes, "  "); expect(ok().disabled).toBe(true);
-  await fill(notes, "O "); expect(ok().disabled).toBe(true);
-  await fill(notes, "OK"); expect(ok().disabled).toBe(false);
-  expect(hint.textContent).toContain("Confirmación lista");
   expect([...container.querySelectorAll("button")].find(button => button.textContent === "Observar / rechazar")!.disabled).toBe(true);
-  m.fetch.mockResolvedValueOnce(response({ ...pending, case: { ...pending.case!, revision: 2 } }));
+  await fill(notes, comment); expect(ok().disabled).toBe(false);
+  const decision = { decision: "approved" as const, actorId: "approver", actorRole: "owner", recordedAt: "2026-12-04T18:00:00Z", evidence: comment };
+  m.fetch.mockResolvedValueOnce(response({ ...pending, case: { ...pending.case!, revision: 2, decisions: { owner_approval: decision } },
+    requirements: [{ ...pending.requirements[0], decision }] }));
   await act(async () => ok().click());
-  expect(JSON.parse(m.fetch.mock.calls[1][1].body)).toEqual({ action: "decide", expectedRevision: 1, ruleId: "owner_approval", decision: "approved", evidence: "OK" });
+  expect(JSON.parse(m.fetch.mock.calls[1][1].body)).toEqual({ action: "decide", expectedRevision: 1, ruleId: "owner_approval", decision: "approved", evidence: comment });
+  expect(container.textContent).toContain("Autorizada"); expect(container.textContent).toContain(comment || "Sin comentarios");
 });
 it("still requires a reason to reject or authorize an exception", async () => {
   const pending = pendingApproval(true); pending.requirements[0]!.canWaive = true;
   m.fetch.mockResolvedValueOnce(response(pending)); await render();
   const button = (label: string) => [...container.querySelectorAll("button")].find(item => item.textContent === label)!;
-  const notes = field("Confirmación o motivo");
+  const notes = field("Comentarios");
   await fill(notes, "OK");
-  expect(button("Dar OK").disabled).toBe(false); expect(button("Observar / rechazar").disabled).toBe(true); expect(button("Autorizar excepción").disabled).toBe(true);
+  expect(button("Autorizo").disabled).toBe(false); expect(button("Observar / rechazar").disabled).toBe(true); expect(button("Autorizar excepción").disabled).toBe(true);
   await fill(notes, "Falta OC");
   expect(button("Observar / rechazar").disabled).toBe(false); expect(button("Autorizar excepción").disabled).toBe(true);
   await fill(notes, "Excepción justificada"); expect(button("Autorizar excepción").disabled).toBe(false);
 });
-it("keeps Dar OK available when evidence is optional and explains the reload required after an uncertain save", async () => {
+it("explains why Autorizo is disabled after an uncertain save and restores it after reloading", async () => {
   m.fetch.mockResolvedValueOnce(response(pendingApproval(false))); await render();
-  const ok = () => [...container.querySelectorAll("button")].find(button => button.textContent === "Dar OK")!;
-  expect(ok().disabled).toBe(false); expect(container.textContent).toContain("opcional para dar OK");
+  const ok = () => [...container.querySelectorAll("button")].find(button => button.textContent === "Autorizo")!;
+  expect(ok().disabled).toBe(false); expect(container.textContent).toContain("opcionales para autorizar");
   const reject = [...container.querySelectorAll("button")].find(button => button.textContent === "Observar / rechazar")!;
   expect(reject.disabled).toBe(true);
   m.fetch.mockRejectedValueOnce(new Error("Respuesta perdida")); await act(async () => ok().click());

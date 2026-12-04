@@ -30,7 +30,7 @@ Los cierres históricos permanecen como están, sin reclasificación ni backfill
 ## Uso
 
 - Configuración → Reglas de ganada: owner/superadmin configura hasta 20 requisitos.
-- Cada requisito define responsables por rol o persona, evidencia, separación del
+- Cada requisito define responsables por rol o persona, separación del
   vendedor, dependencias y excepciones permitidas. Cualquiera de los responsables
   asignados puede dar ese OK; para exigir dos personas se crean dos requisitos.
 - El umbral opcional usa el importe antes de IVA del nodo integrado. No se
@@ -68,7 +68,14 @@ Los cierres históricos permanecen como están, sin reclasificación ni backfill
   Una transición a revisión interna o una aceptación/decisión que habilita otro
   requisito programa el aviso después de confirmar la operación comercial.
   Consultar la campana no envía correos ni realiza un envío retroactivo.
-- Con requisitos, cada OK queda registrado con actor, rol, hora y evidencia.
+- La persona responsable pulsa «Autorizo»; los comentarios son opcionales.
+  Una nota junto al botón explica que se registran su usuario, fecha y versión
+  de la propuesta, y que los rechazos y las excepciones requieren un motivo.
+  La configuración histórica `evidenceRequired` se conserva en las políticas
+  anteriores, pero ya no obliga a escribir un comentario para autorizar.
+- Con requisitos, cada autorización queda registrada con actor, rol, hora,
+  huella de la propuesta y comentario cuando se proporcione.
+  El rechazo exige un motivo de al menos 3 caracteres y la excepción, 10.
   Observar/rechazar bloquea la consolidación sin marcar perdida la operación.
   Cambiar una decisión invalida los OK dependientes, de forma transitiva.
 - El vendedor o un administrador consolida explícitamente cuando todos están OK.
