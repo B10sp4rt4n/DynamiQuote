@@ -43,21 +43,34 @@ function pendingApproval(evidenceRequired: boolean): WinView {
       acceptedAt: "2026-11-27T18:00:00Z", acceptedBy: "seller", acceptanceEvidence: "Cliente confirmó", decisions: {}, consolidatedAt: null, cancelledAt: null },
     requirements: [{ ...rule, approverRoles: [], decision: null, canDecide: true, canWaive: false, waitingFor: [] }] };
 }
-it("explains why Dar OK is disabled and enables the actual approval after the required evidence is entered", async () => {
+it("accepts OK as the required confirmation and sends it with the approval of the current revision", async () => {
   const pending = pendingApproval(true);
   m.fetch.mockResolvedValueOnce(response(pending)); await render();
   const ok = () => [...container.querySelectorAll("button")].find(button => button.textContent === "Dar OK")!;
-  const notes = field("Evidencia o motivo");
-  expect(ok().disabled).toBe(true); expect(container.textContent).toContain("obligatorio para dar OK");
+  const notes = field("Confirmación o motivo");
+  expect(ok().disabled).toBe(true); expect(container.textContent).toContain("escribe OK para aprobar");
   const hint = document.getElementById(ok().getAttribute("aria-describedby")!)!;
   expect(hint.textContent).toContain("Para habilitar «Dar OK»");
   expect(notes.getAttribute("aria-describedby")).toBe(hint.id);
-  await fill(notes, "OK "); expect(ok().disabled).toBe(true);
-  await fill(notes, "OC revisada"); expect(ok().disabled).toBe(false);
-  expect(hint.textContent).toContain("La evidencia cumple");
+  await fill(notes, "  "); expect(ok().disabled).toBe(true);
+  await fill(notes, "O "); expect(ok().disabled).toBe(true);
+  await fill(notes, "OK"); expect(ok().disabled).toBe(false);
+  expect(hint.textContent).toContain("Confirmación lista");
+  expect([...container.querySelectorAll("button")].find(button => button.textContent === "Observar / rechazar")!.disabled).toBe(true);
   m.fetch.mockResolvedValueOnce(response({ ...pending, case: { ...pending.case!, revision: 2 } }));
   await act(async () => ok().click());
-  expect(JSON.parse(m.fetch.mock.calls[1][1].body)).toEqual({ action: "decide", expectedRevision: 1, ruleId: "owner_approval", decision: "approved", evidence: "OC revisada" });
+  expect(JSON.parse(m.fetch.mock.calls[1][1].body)).toEqual({ action: "decide", expectedRevision: 1, ruleId: "owner_approval", decision: "approved", evidence: "OK" });
+});
+it("still requires a reason to reject or authorize an exception", async () => {
+  const pending = pendingApproval(true); pending.requirements[0]!.canWaive = true;
+  m.fetch.mockResolvedValueOnce(response(pending)); await render();
+  const button = (label: string) => [...container.querySelectorAll("button")].find(item => item.textContent === label)!;
+  const notes = field("Confirmación o motivo");
+  await fill(notes, "OK");
+  expect(button("Dar OK").disabled).toBe(false); expect(button("Observar / rechazar").disabled).toBe(true); expect(button("Autorizar excepción").disabled).toBe(true);
+  await fill(notes, "Falta OC");
+  expect(button("Observar / rechazar").disabled).toBe(false); expect(button("Autorizar excepción").disabled).toBe(true);
+  await fill(notes, "Excepción justificada"); expect(button("Autorizar excepción").disabled).toBe(false);
 });
 it("keeps Dar OK available when evidence is optional and explains the reload required after an uncertain save", async () => {
   m.fetch.mockResolvedValueOnce(response(pendingApproval(false))); await render();

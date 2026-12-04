@@ -110,7 +110,7 @@ try {
             customerEvidenceRequired:true, customerConfirmation:{channel:body.confirmation.channel,confirmedBy:body.confirmation.confirmedBy,contact:body.confirmation.contact,...(uploaded?{email:emailPreview.email,attachment:{id:'00000000-0000-4000-8000-000000000001',filename:uploaded.name,mimeType:'message/rfc822',sha256:emailPreview.email.sha256}}:{})},
             decisions:{},consolidatedAt:pending?null:'2026-11-27T18:00:00Z',cancelledAt:null}};
       } else if (body.action === 'decide') {
-        assert.equal(body.expectedRevision,1); assert.equal(body.evidence,'Anticipo confirmado');
+        assert.equal(body.expectedRevision,1); assert.equal(body.evidence,'OK');
         view.case.revision++; view.case.decisions.finance={decision:'approved',actorId:'finance',actorRole:'admin',recordedAt:'2026-11-13T17:00:00Z',evidence:body.evidence};
         view.requirements[0].decision=view.case.decisions.finance;view.canConsolidate=true;
       } else { assert.equal(body.action,'consolidate'); assert.equal(body.expectedRevision,2); view.state='consolidated';view.canConsolidate=false;view.canCancel=false;view.case.consolidatedAt='2026-11-13T17:01:00Z';view.case.revision++;view.requirements[0].canDecide=false; }
@@ -169,11 +169,15 @@ try {
     const pending=()=>({tenantId:'synthetic-a',proposalId:'synthetic-proposal',policy:{rules:[rule],revision:1},case:{revision:1,policyRevision:1,rules:[rule],fingerprint:'synthetic',acceptedOn:'2026-11-13',acceptedAt:'2026-11-13T16:00:00Z',acceptedBy:'seller',acceptanceEvidence:'Orden de compra del cliente',decisions:{},consolidatedAt:null,cancelledAt:null},state:'pending',canRecordAcceptance:false,canConsolidate:false,canCancel:true,people:{seller:'Vendedor sintético',finance:'Responsable de Finanzas'},requirements:[{...rule,decision:null,canDecide:true,canWaive:false,waitingFor:[]}]});
     view=pending();await page.evaluate(()=>window.showWin());await page.getByRole('status').filter({hasText:'pendiente de consolidación'}).waitFor();
     assert.equal(await page.getByRole('button',{name:'Consolidar ganada',exact:true}).count(),0);await capture('pending');
-    await page.getByLabel('Evidencia o motivo: Finanzas: anticipo').fill('Anticipo confirmado');await page.getByRole('button',{name:'Dar OK',exact:true}).click();
+    assert.equal(await page.getByRole('button',{name:'Dar OK',exact:true}).isDisabled(),true);
+    await page.getByLabel('Confirmación o motivo: Finanzas: anticipo').fill('OK');
+    assert.equal(await page.getByRole('button',{name:'Dar OK',exact:true}).isEnabled(),true);
+    assert.equal(await page.getByRole('button',{name:'Observar / rechazar',exact:true}).isDisabled(),true);
+    await page.getByRole('button',{name:'Dar OK',exact:true}).click();
     await page.getByRole('button',{name:'Consolidar ganada',exact:true}).waitFor();await capture('ready');
     await page.getByRole('button',{name:'Consolidar ganada',exact:true}).click();await page.getByRole('status').filter({hasText:'Ganada consolidada'}).waitFor();await capture('consolidated');
     view=pending();await page.getByRole('button',{name:'Recargar autorizaciones'}).click();await page.getByRole('status').filter({hasText:'pendiente de consolidación'}).waitFor();
-    await page.getByLabel('Evidencia o motivo: Finanzas: anticipo').fill('Anticipo confirmado');drop=true;await page.getByRole('button',{name:'Dar OK',exact:true}).click();
+    await page.getByLabel('Confirmación o motivo: Finanzas: anticipo').fill('OK');drop=true;await page.getByRole('button',{name:'Dar OK',exact:true}).click();
     await page.getByRole('alert').waitFor();assert.equal(await page.getByRole('button',{name:'Dar OK',exact:true}).isDisabled(),true);await capture('uncertain');
     await page.evaluate(()=>window.showBell());await page.getByRole('button',{name:/Notificaciones: 1/}).waitFor();
     await page.getByRole('button',{name:/Notificaciones: 1/}).click();await page.getByText('Tu autorización interna está pendiente',{exact:true}).waitFor();await capture('approval-notification');

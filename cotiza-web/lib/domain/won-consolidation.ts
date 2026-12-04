@@ -70,6 +70,11 @@ export const winActionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.enum(["consolidate", "cancel"]), expectedRevision: z.number().int().positive() }).strict(),
 ]);
 export type WinAction = z.infer<typeof winActionSchema>;
+export function minimumDecisionEvidenceLength(decision: WinDecision["decision"], evidenceRequired: boolean) {
+  if (decision === "waived") return 10;
+  if (decision === "rejected") return 3;
+  return evidenceRequired ? 2 : 0;
+}
 export function isSatisfied(decision?: WinDecision | null) { return decision?.decision === "approved" || decision?.decision === "waived"; }
 export function mayApprove(rule: WinRule, actor: WinActor, sellerId: string | null) {
   return (rule.allowSelfApproval || (sellerId !== null && sellerId !== actor.userId))

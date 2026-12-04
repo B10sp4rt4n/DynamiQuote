@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { mexicoCalendarDate } from "@/lib/domain/commercial-close-date";
-import { isSatisfied, type WinAction, type WinView } from "@/lib/domain/won-consolidation";
+import { isSatisfied, minimumDecisionEvidenceLength, type WinAction, type WinView } from "@/lib/domain/won-consolidation";
 import { CUSTOMER_CONFIRMATION_CHANNELS, type CustomerConfirmationInput } from "@/lib/domain/customer-confirmation";
 import { customerEmailPreviewSchema, type CustomerEmailPreview } from "@/lib/domain/customer-email";
 import { CustomerEmailSummary } from "./customer-email-summary";
@@ -238,21 +238,21 @@ export function WinConsolidationPanel({ proposalId, tenantId }: { proposalId: st
         {rule.waitingFor.length ? <p className="mt-1 text-amber-900">Esperando: {rule.waitingFor.map(id => view.requirements.find(r => r.id === id)?.label ?? id).join(", ")}</p> : null}
         {rule.decision ? <p className="mt-2 whitespace-pre-wrap text-zinc-700">{view.people?.[rule.decision.actorId] ?? "Responsable registrado"} · {date(rule.decision.recordedAt)} · {rule.decision.evidence || "Sin evidencia requerida"}</p> : null}
         {(rule.canDecide || rule.canWaive) && !rule.waitingFor.length ? <div className="mt-3 space-y-2">
-          <label className="block font-medium">Evidencia o motivo: {rule.label}{rule.canDecide ? rule.evidenceRequired ? " · obligatorio para dar OK" : " · opcional para dar OK" : " · obligatorio para autorizar excepción"}
+          <label className="block font-medium">Confirmación o motivo: {rule.label}{rule.canDecide ? rule.evidenceRequired ? " · escribe OK para aprobar" : " · opcional para dar OK" : " · obligatorio para autorizar excepción"}
             <textarea maxLength={2000} disabled={disabled} value={decisionNotes[rule.id] ?? ""} onChange={e => setDecisionNotes({ ...decisionNotes, [rule.id]: e.target.value })}
               aria-describedby={`${decisionHelpId}-${rule.id}`}
-              placeholder="Describe qué revisaste o indica una referencia documental."
+              placeholder={rule.canDecide ? "OK para aprobar. Para rechazar o autorizar una excepción, explica el motivo." : "Explica el motivo de la excepción."}
               className="mt-1 w-full rounded-lg border border-zinc-400 bg-white p-2 text-zinc-900 placeholder:text-zinc-600" /></label>
           <p id={`${decisionHelpId}-${rule.id}`} aria-live="polite" className="text-sm font-medium text-zinc-800">
             {rule.canDecide ? rule.evidenceRequired
-              ? (decisionNotes[rule.id] ?? "").trim().length < 3
-                ? "Para habilitar «Dar OK», escribe una evidencia o referencia de al menos 3 caracteres."
-                : "La evidencia cumple el mínimo de 3 caracteres."
+              ? (decisionNotes[rule.id] ?? "").trim().length < minimumDecisionEvidenceLength("approved", rule.evidenceRequired)
+                ? "Para habilitar «Dar OK», escribe OK o una confirmación breve."
+                : "Confirmación lista para dar OK."
               : "Puedes dar OK sin escribir una nota. Para observar o rechazar, escribe un motivo de al menos 3 caracteres."
               : "Para autorizar una excepción, escribe un motivo de al menos 10 caracteres."}
           </p>
           <div className="flex flex-wrap gap-2">{(["approved", "rejected", "waived"] as const).filter(d => d === "waived" ? rule.canWaive : rule.canDecide).map(decision => <button type="button" key={decision}
-            disabled={disabled || ((rule.evidenceRequired || decision !== "approved") && (decisionNotes[rule.id] ?? "").trim().length < (decision === "waived" ? 10 : 3))}
+            disabled={disabled || (decisionNotes[rule.id] ?? "").trim().length < minimumDecisionEvidenceLength(decision, rule.evidenceRequired)}
             aria-describedby={`${decisionHelpId}-${rule.id}`}
             onClick={() => void submit({ action: "decide", expectedRevision: view.case!.revision, ruleId: rule.id, decision, evidence: decisionNotes[rule.id] ?? "" })}
             className="min-h-11 rounded-lg border border-zinc-400 px-3 py-2 font-medium text-zinc-900 disabled:opacity-50">{decision === "approved" ? "Dar OK" : decision === "rejected" ? "Observar / rechazar" : "Autorizar excepción"}</button>)}</div>

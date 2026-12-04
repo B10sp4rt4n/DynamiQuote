@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import { hasAnotherBusinessWin } from "./commercial-win-guard";
-import { applicableRules, isSatisfied, mayApprove, winPolicySchema, type WinAction, type WinActor, type WinCase, type WinPolicyVersion, type WinView } from "@/lib/domain/won-consolidation";
+import { applicableRules, isSatisfied, mayApprove, minimumDecisionEvidenceLength, winPolicySchema, type WinAction, type WinActor, type WinCase, type WinPolicyVersion, type WinView } from "@/lib/domain/won-consolidation";
 import { closeDateInstant, earliestCommercialStart, isValidCloseDate, mexicoCalendarDate } from "@/lib/domain/commercial-close-date";
 import { procurementEligibility, validateProcurementBasis, type ProcurementAction, type ProcurementBasis, type ProcurementView } from "@/lib/domain/procurement-draft";
 import { invalidateProcurementInTransaction, prepareProcurementInTransaction, procurementClosureKey, procurementTablesReady, readProcurementDrafts, updateProcurementInTransaction } from "./procurement-store";
@@ -304,7 +304,7 @@ export async function actOnWin(tenantId: string, proposalId: string, inputActor:
           const rule = view.requirements.find(r => r.id === input.ruleId);
           if (!rule || !(input.decision === "waived" ? rule.canWaive : rule.canDecide)) throw new WinError("No eres responsable autorizado de este requisito", 403);
           if (rule.waitingFor.length) throw new WinError("Completa primero las autorizaciones previas");
-          if ((rule.evidenceRequired || input.decision !== "approved") && input.evidence.length < (input.decision === "waived" ? 10 : 3)) throw new WinError("Registra la evidencia o el motivo de la decisión", 422);
+          if (input.evidence.trim().length < minimumDecisionEvidenceLength(input.decision, rule.evidenceRequired)) throw new WinError("Registra la evidencia o el motivo de la decisión", 422);
           const decisions = { ...current.decisions, [rule.id]: { decision: input.decision, actorId: actor.userId, actorRole: actor.userRole, evidence: input.evidence, recordedAt: now.toISOString() } };
           // A revised prerequisite invalidates every downstream decision transitively.
           const invalid = new Set([rule.id]);
