@@ -24,7 +24,7 @@ it('takes an incomplete saved agreement to its missing field rather than an unus
  expect(button('Registrar y continuar a factura')).toBeUndefined();expect(host.querySelector('#facturacion-periodos')).toBeNull();
  await act(async()=>button('Cuándo se factura: al inicio o al terminar el mes').click());
  expect(document.activeElement).toBe(host.querySelector('[aria-label="Momento del cobro"]'));
- await change('Motivo y evidencia de esta decisión','Confirmado');expect(button('Activar con evidencia').disabled).toBe(true);expect(fetcher).not.toHaveBeenCalled();
+ await change('Nota para el historial','Confirmado');expect(button('Activar acuerdo').disabled).toBe(true);expect(fetcher).not.toHaveBeenCalled();
 });
 it('explains inconsistent saved dates before activation instead of waiting for a server rejection',async()=>{
  const view=agreement();view.status='draft';view.terms={...view.terms,effectiveFrom:'2030-02-28'};
@@ -173,7 +173,7 @@ it('resumes annual planning with today in the agreement zone and explains unchan
  expect(input('Fecha de reanudación anual').value).toBe('2030-06-15');
  expect(input('Fecha de reanudación anual').readOnly).toBe(true);
  expect(host.textContent).toContain('no extiende el contrato');
- await change('Motivo y evidencia de esta decisión','Reanudación anual acordada');
+ await change('Nota para el historial','Reanudación anual acordada');
  fetcher.mockResolvedValueOnce({ok:true,json:async()=>({agreement:{...view,status:'active',revision:3}})});
  await act(async()=>button('Reanudar vigencia anual').click());
  expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({action:'resume',resumeOn:'2030-06-15',expectedRevision:2});
