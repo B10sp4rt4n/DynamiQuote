@@ -4,6 +4,10 @@ import {randomUUID} from 'node:crypto';
 import {afterAll,afterEach,beforeAll,beforeEach,describe,expect,it,vi} from 'vitest';
 vi.mock('server-only',()=>({}));
 const m=vi.hoisted(()=>({transaction:vi.fn(),auth:vi.fn(),context:vi.fn(),capability:vi.fn(),observation:vi.fn()}));
+const f=vi.hoisted(()=>({enabled:vi.fn(),create:vi.fn(),get:vi.fn(),stamp:vi.fn(),result:vi.fn(),validate:vi.fn(),pdf:vi.fn()}));
+vi.mock('@/lib/integrations/digestor-fiscal',()=>({isDigestorFiscalEnabledForTenant:f.enabled,createBillingDraft:f.create,getBillingDraft:f.get,
+ stampBillingDraft:f.stamp,getBillingDraftStampResult:f.result,validateSatClassifications:f.validate,fetchBillingDraftPdf:f.pdf}));
+vi.mock('@/lib/integrations/proposal-payments',()=>({isPpdCaptureEnabled:()=>true}));
 vi.mock('@/lib/db/prisma',()=>({prisma:{$transaction:m.transaction}}));
 vi.mock('@clerk/nextjs/server',()=>({auth:m.auth}));
 vi.mock('@/lib/auth/tenant-context',()=>({getCurrentTenantContext:m.context}));
@@ -15,6 +19,8 @@ import {GET as billingGET,POST as billingPOST} from '@/app/api/recurring-service
 import {actOnRecurringBilling,getRecurringBilling} from './recurring-billing';
 import {getRecurringPreview} from './recurring-preview';
 import {actOnRecurringPreparation,getRecurringPreparation,prepareRecurringAutomatically} from './recurring-preparation';
+import {actOnRecurringInvoice,getRecurringInvoice} from '@/lib/integrations/recurring-invoices';
+import {GET as invoiceGET,POST as invoicePOST} from '@/app/api/recurring-services/[id]/invoice/route';
 import {GET as preparationGET,POST as preparationPOST} from '@/app/api/recurring-services/[id]/preparation/route';
 import {INVOICE_XML,INVOICE_UUID} from '@/tests/fixtures/synthetic-invoice';
 import {RECURRING_TENANT_ID as tenantId,type RecurringTerms,type RecurringView} from '@/lib/domain/recurring-services';
@@ -73,7 +79,11 @@ suite('Recurring pilot PostgreSQL and HTTP',()=>{
   vi.stubEnv('COTIZA_RECURRING_ENABLED','true');vi.stubEnv('COTIZA_RECURRING_OPERATOR_IDS',actor.actorId);vi.stubEnv('COTIZA_RECURRING_APP_ORIGIN','https://pilot.example.test');vi.stubEnv('VERCEL_ENV','test');
   m.auth.mockResolvedValue({userId:actor.actorId});m.context.mockResolvedValue({id:tenantId,slug:'sys',authMode:'clerk',userId:actor.actorId});m.capability.mockResolvedValue(true);failAudit=false;
   m.observation.mockReset();m.observation.mockResolvedValue({fiscalState:'unverified',satCheckedAt:null,replacementUuid:null,detail:{synthetic:true}});
-  await db.exec(`RESET ROLE;UPDATE tenant_capabilities SET enabled=true;UPDATE app_users SET active=true,role='admin',tenant_id='${tenantId}';UPDATE clients SET active=true;`);
+  Object.values(f).forEach(mock=>mock.mockReset());f.enabled.mockReturnValue(true);
+  f.validate.mockImplementation(async(items)=>({valid:true,catalog:{sourceSha256:'b'.repeat(64)},items:items.map((item:{itemNumber:number;satProductCode:string;unitCode:string})=>({itemNumber:item.itemNumber,valid:true,product:{valid:true,code:item.satProductCode},unit:{valid:true,code:item.unitCode}}))}));
+  f.create.mockImplementation(async input=>{const result={id:'draft-'+randomUUID(),missingFields:[],readyToStamp:true,status:'draft',stampStatus:'pending',subtotal:250.5,taxes:40.08,total:290.58,
+   items:input.items.map((l:{sku:string;description:string;quantity:number;unitPrice:number})=>({...l}))};f.get.mockResolvedValue(result);return result;});
+  await db.exec(`RESET ROLE;UPDATE tenant_capabilities SET enabled=true;UPDATE app_users SET active=true,role='admin',tenant_id='${tenantId}';UPDATE clients SET active=true;UPDATE clients SET company='Cliente sintético' WHERE client_id='synthetic-client';UPDATE tenants SET fiscal_regime=NULL,fiscal_zip_code=NULL;UPDATE clients SET fiscal_regime=NULL,zip_code=NULL,cfdi_use=NULL;`);
   m.transaction.mockImplementation(callback=>db.transaction(async tx=>{await tx.exec('SET LOCAL ROLE recurring_ci_runtime');return callback({
    $queryRaw:async(strings:TemplateStringsArray,...values:unknown[])=>{const result=await query(tx)(strings,...values);if(strings.join('').includes('FOR SHARE OF t,c,u'))await afterAuthorization?.();return result.rows;},
    $executeRaw:async(strings:TemplateStringsArray,...values:unknown[])=>{if(failAudit&&strings.join('').includes('INSERT INTO recurring_events'))throw Error('Synthetic audit failure');return (await query(tx)(strings,...values)).affectedRows??0;},
@@ -146,13 +156,117 @@ suite('Recurring pilot PostgreSQL and HTTP',()=>{
   await db.query("INSERT INTO recurring_events(event_id,tenant_id,agreement_id,event_type,actor_id,payload) VALUES($1,$2,$3,'preview.fiscal_reference',$4,$5::jsonb)",[randomUUID(),tenantId,a.id,actor.actorId,JSON.stringify(reference)]);
   await expect(getRecurringPreview(actor,a.id,'2030-01-31')).rejects.toMatchObject({status:422});
  });
- const enablePreparation=async()=>{
+ const enablePreparation=async(overrides:Partial<RecurringTerms>={})=>{
   vi.useFakeTimers({toFake:['Date']});vi.setSystemTime(new Date('2030-01-31T18:00:00Z'));
   vi.stubEnv('COTIZA_RECURRING_AUTO_PREPARE_ENABLED','true');vi.stubEnv('COTIZA_RECURRING_RUNTIME_ROLE','cotiza_recurring_runtime');
-  const a=await state(await create(),'activate');
+  const a=await state(await create({...terms(),...overrides}),'activate');
   const work=await actOnRecurringPreparation(actor,a.id,{action:'policy',expectedAgreementRevision:a.revision,expectedPolicyRevision:0,policy:{enabled:true,vatRate:'0.16',paymentMethod:'PUE',paymentForm:'03'}});
   return {a,work};
  };
+ const readyInvoice=async(currency:'MXN'|'USD'='MXN')=>{
+  fixtureSequence++;
+  await db.exec("UPDATE tenants SET fiscal_regime='601',fiscal_zip_code='01000';UPDATE clients SET fiscal_regime='601',zip_code='01000',cfdi_use='G03';");
+  const {a}=await enablePreparation({currency});
+  const taken=await actOnRecurringPreparation(actor,a.id,{action:'takeover',start:'2030-01-31',expectedRevision:1});
+  const lines=taken.periods[0].draft!.lines.map(l=>({...l,sku:'NP EXACTO 01',claveProdServ:'81112501',claveUnidad:'E48'}));
+  await actOnRecurringPreparation(actor,a.id,{action:'save',start:'2030-01-31',expectedRevision:2,lines,vatRate:'0.16',notes:'Servicio enero 2030. Observación conservada.'});
+  await actOnRecurringPreparation(actor,a.id,{action:'approve',start:'2030-01-31',expectedRevision:3});
+  return a;
+ };
+ const prepareInvoice=(a:RecurringView)=>actOnRecurringInvoice(actor,a.id,{action:'prepare',start:'2030-01-31',expectedRevision:0,preparationRevision:4});
+ const fiscalXml=(uuid=randomUUID(),rfc='BBB010101BBB')=>({uuid,xmlBase64:Buffer.from(INVOICE_XML.replaceAll(INVOICE_UUID,uuid).replace('SubTotal="100.00"','SubTotal="250.50"').replace('Rfc="BBB010101BBB"',`Rfc="${rfc}"`)).toString('base64')});
+ it('connects a validated period to its exact fiscal draft without creating another proposal or sale',async()=>{
+  const a=await readyInvoice();
+  const before=(await db.query('SELECT (SELECT count(*) FROM proposals) AS proposals,(SELECT count(*) FROM opportunities) AS sales')).rows;
+  const result=await prepareInvoice(a);
+  expect(result.invoice).toMatchObject({status:'draft',revision:2,totals:{subtotal:250.5,taxes:40.08,total:290.58}});
+  expect(f.create).toHaveBeenCalledTimes(1);expect(f.stamp).not.toHaveBeenCalled();
+  expect(f.create.mock.calls[0][0]).toMatchObject({currency:'MXN',customerRfc:'BBB010101BBB',emitterRfc:'AAA010101AAA',paymentMethod:'PUE',paymentForm:'03',
+   items:[{sku:'NP EXACTO 01',quantity:2,unitPrice:125.25,taxRate:0.16}]});
+  expect(f.create.mock.calls[0][0].notes).toContain('Servicio enero 2030. Observación conservada.');
+  expect((await db.query('SELECT (SELECT count(*) FROM proposals) AS proposals,(SELECT count(*) FROM opportunities) AS sales')).rows).toEqual(before);
+  await expect(prepareInvoice(a)).rejects.toMatchObject({status:409});expect(f.create).toHaveBeenCalledTimes(1);
+  expect((await getRecurringPreparation(actor,a.id)).periods[0].invoicePrepared).toBe(true);
+ });
+ it('blocks unreviewed, stale and cross-tenant issuance before contacting the fiscal service',async()=>{
+  const {a}=await enablePreparation();await expect(prepareInvoice(a)).rejects.toMatchObject({status:409});
+  const ready=await readyInvoice();
+  await expect(actOnRecurringInvoice({...actor,tenantId:'other'},ready.id,{action:'prepare',start:'2030-01-31',expectedRevision:0,preparationRevision:4})).rejects.toMatchObject({status:404});
+  await db.query("UPDATE clients SET company='Nombre actualizado' WHERE client_id='synthetic-client'");
+  await expect(prepareInvoice(ready)).rejects.toMatchObject({status:409});expect(f.create).not.toHaveBeenCalled();
+ });
+ it('revalidates fiscal identity and catalogue before creating a draft',async()=>{
+  const a=await readyInvoice();f.validate.mockResolvedValueOnce({valid:false,error:'Clave no vigente'});
+  await expect(prepareInvoice(a)).rejects.toMatchObject({status:422});expect(f.create).not.toHaveBeenCalled();
+  await db.query("UPDATE clients SET cfdi_use=NULL WHERE client_id='synthetic-client'");
+  await expect(prepareInvoice(a)).rejects.toMatchObject({status:409});expect(f.create).not.toHaveBeenCalled();
+ });
+ it('keeps a prepared fiscal revision immutable until the operator explicitly withdraws the unissued draft',async()=>{
+  const a=await readyInvoice(),view=await prepareInvoice(a);
+  await expect(actOnRecurringPreparation(actor,a.id,{action:'takeover',start:'2030-01-31',expectedRevision:4})).rejects.toMatchObject({status:409});
+  const other=await invoice();await expect(link(a,other)).rejects.toMatchObject({status:409});
+  await actOnRecurringInvoice(actor,a.id,{action:'reopen',start:'2030-01-31',expectedRevision:view.invoice!.revision});
+  const work=await actOnRecurringPreparation(actor,a.id,{action:'takeover',start:'2030-01-31',expectedRevision:4});
+  expect(work.periods[0].draft).toMatchObject({status:'pending_review',revision:5});
+  expect((await getRecurringInvoice(actor,a.id,'2030-01-31'))?.status).toBe('discarded');
+ });
+ it('requires explicit confirmation and refuses a changed remote draft before reserving a stamp',async()=>{
+  const a=await readyInvoice(),view=await prepareInvoice(a),v=view.invoice!;
+  await expect(actOnRecurringInvoice(actor,a.id,{action:'stamp',start:v.start,expectedRevision:v.revision,expectedDraftId:v.draftId})).rejects.toThrow();
+  f.get.mockResolvedValueOnce({...await f.get(),items:[]});
+  await expect(actOnRecurringInvoice(actor,a.id,{action:'stamp',start:v.start,expectedRevision:v.revision,expectedDraftId:v.draftId,confirm:true})).rejects.toMatchObject({status:409});
+  expect(f.stamp).not.toHaveBeenCalled();
+ });
+ it('persists an uncertain stamp reservation and recovers the same XML into the period without a second stamp',async()=>{
+  const a=await readyInvoice(),v=(await prepareInvoice(a)).invoice!;
+  f.stamp.mockRejectedValueOnce(new TypeError('Lost response'));
+  const action={action:'stamp',start:v.start,expectedRevision:v.revision,expectedDraftId:v.draftId,confirm:true};
+  await expect(actOnRecurringInvoice(actor,a.id,action)).rejects.toMatchObject({status:502});
+  await expect(actOnRecurringInvoice(actor,a.id,action)).rejects.toMatchObject({status:409});
+  await expect(actOnRecurringInvoice(actor,a.id,{action:'reopen',start:v.start,expectedRevision:v.revision+1})).rejects.toMatchObject({status:409});
+  expect((await getRecurringInvoice(actor,a.id,v.start))?.status).toBe('stamping');
+  const stamped=fiscalXml();f.result.mockResolvedValue({stampStatus:'stamped',...stamped});
+  const recovered=await actOnRecurringInvoice(actor,a.id,{action:'reconcile',start:v.start,expectedDraftId:v.draftId});
+  expect(recovered.invoice).toMatchObject({status:'stamped',uuid:stamped.uuid});expect(f.stamp).toHaveBeenCalledTimes(1);
+  const billing=await getRecurringBilling(actor,a.id);expect(billing.totalLinked).toBe(1);expect(billing.periods[0].invoice).toMatchObject({uuid:stamped.uuid,subtotal:'250.50'});
+  expect(billing.periods[0].invoice!.proposalId).toBe(`recurring:${a.id}:2030-01-31`);
+  await expect(prepareInvoice(a)).rejects.toMatchObject({status:409});
+ });
+ it('records an explicitly successful stamp and keeps unrelated months and agreement terms intact',async()=>{
+  const a=await readyInvoice(),v=(await prepareInvoice(a)).invoice!,stamped=fiscalXml();
+  f.stamp.mockResolvedValue({ok:true,draft:{stampStatus:'stamped'},...stamped});
+  const result=await actOnRecurringInvoice(actor,a.id,{action:'stamp',start:v.start,expectedRevision:v.revision,expectedDraftId:v.draftId,confirm:true});
+  expect(result.invoice?.status).toBe('stamped');expect((await getRecurring(actor,a.id)).terms).toEqual(a.terms);
+  await prepareRecurringAutomatically(new Date('2030-03-01T18:00:00Z'));
+  const later=await getRecurringPreparation(actor,a.id);expect(later.periods[1].invoiceLinked).toBe(false);expect(later.periods[1].draft!.lines[0].sku).toBeNull();
+ });
+ it('keeps fiscal protection when an XML belongs to another receptor',async()=>{
+  const a=await readyInvoice(),v=(await prepareInvoice(a)).invoice!,stamped=fiscalXml(randomUUID(),'XXX010101XXX');
+  f.stamp.mockResolvedValue({ok:true,draft:{stampStatus:'stamped'},...stamped});
+  await expect(actOnRecurringInvoice(actor,a.id,{action:'stamp',start:v.start,expectedRevision:v.revision,expectedDraftId:v.draftId,confirm:true})).rejects.toMatchObject({status:502});
+  expect((await getRecurringInvoice(actor,a.id,v.start))?.status).toBe('stamping');expect((await getRecurringBilling(actor,a.id)).totalLinked).toBe(0);
+ });
+ it('requires the emission exchange rate for USD and rejects stamping after the issue date changes',async()=>{
+  const a=await readyInvoice('USD');await expect(prepareInvoice(a)).rejects.toMatchObject({status:422});
+  const v=(await actOnRecurringInvoice(actor,a.id,{action:'prepare',start:'2030-01-31',expectedRevision:0,preparationRevision:4,exchangeRate:'20.1234'})).invoice!;
+  expect(f.create.mock.calls[0][0]).toMatchObject({currency:'USD',exchangeRate:'20.1234'});
+  vi.setSystemTime(new Date('2030-02-01T18:00:00Z'));
+  await expect(actOnRecurringInvoice(actor,a.id,{action:'stamp',start:v.start,expectedRevision:v.revision,expectedDraftId:v.draftId,confirm:true})).rejects.toMatchObject({status:409});
+  expect(f.stamp).not.toHaveBeenCalled();
+ });
+ it('protects native invoice HTTP mutations and serves the persisted draft PDF without requiring a fabricated proposal',async()=>{
+  const a=await readyInvoice(),ctx={params:Promise.resolve({id:a.id})},body={action:'prepare',start:'2030-01-31',expectedRevision:0,preparationRevision:4};
+  expect((await invoicePOST(request(body,{origin:'https://evil.example.test'}),ctx)).status).toBe(403);
+  expect((await invoicePOST(request(body,{'x-tenant-context':'other'}),ctx)).status).toBe(409);
+  expect((await invoicePOST(request({...body,send:true}),ctx)).status).toBe(422);expect(f.create).not.toHaveBeenCalled();
+  const response=await invoicePOST(request(body),ctx);expect(response.status).toBe(200);expect((await response.json()).invoice.status).toBe('draft');
+  const url=`https://pilot.example.test/api/recurring-services/${a.id}/invoice?start=2030-01-31`;
+  const read=await invoiceGET(new Request(url,{headers:{'x-tenant-context':tenantId}}),ctx);expect(read.status).toBe(200);expect((await read.json()).invoice.xmlBase64).toBeUndefined();
+  f.pdf.mockResolvedValue(Buffer.from('%PDF-synthetic'));
+  const pdf=await invoiceGET(new Request(url+'&document=pdf'),ctx);expect(pdf.status).toBe(200);expect(pdf.headers.get('content-type')).toBe('application/pdf');expect(pdf.headers.get('cache-control')).toBe('no-store');
+  expect((await invoiceGET(new Request(url+'&document=xml'),ctx)).status).toBe(404);
+  m.auth.mockResolvedValue({userId:null});expect((await invoiceGET(new Request(url+'&document=pdf'),ctx)).status).toBe(401);
+ });
  it('automatically prepares one due draft and preserves a manual takeover across retries and the next month',async()=>{
   const {a,work}=await enablePreparation();
   expect(work.periods).toHaveLength(1);expect(work.periods[0].draft).toMatchObject({revision:1,mode:'automatic',status:'pending_review'});
@@ -385,6 +499,19 @@ suite('Recurring pilot PostgreSQL and HTTP',()=>{
  it('enforces SQL overlap, append-only history and client tenant foreign key',async()=>{const a=await generate(await state(await create(),'activate'),'2030-01-31',1);await expect(db.query('UPDATE recurring_agreement_versions SET snapshot=snapshot WHERE agreement_id=$1',[a.id])).rejects.toThrow('append-only');await expect(db.exec('TRUNCATE recurring_events')).rejects.toThrow('append-only');await expect(db.query('UPDATE recurring_agreements SET client_id=$1 WHERE agreement_id=$2',['foreign',a.id])).rejects.toThrow();await expect(db.query(`INSERT INTO recurring_periods(tenant_id,agreement_id,coverage_start,coverage_end,prepare_on,due_on,terms_revision,created_by) VALUES($1,$2,'2030-02-01','2030-03-01','2030-02-01','2030-02-01',1,'test')`,[tenantId,a.id])).rejects.toThrow('overlap');});
  it('hides all recurring rows without the explicit tenant SQL scope for a non-superuser',async()=>{await create();await db.exec('CREATE ROLE recurring_test_reader;GRANT SELECT ON recurring_agreements TO recurring_test_reader;SET ROLE recurring_test_reader;');try{expect((await db.query('SELECT * FROM recurring_agreements')).rows).toHaveLength(0);await db.query("SELECT set_config('app.recurring_tenant_id',$1,false)",[tenantId]);expect((await db.query('SELECT * FROM recurring_agreements')).rows.length).toBeGreaterThan(0);await db.query("SELECT set_config('app.recurring_tenant_id','other',false)");expect((await db.query('SELECT * FROM recurring_agreements')).rows).toHaveLength(0);}finally{await db.exec("RESET ROLE;SELECT set_config('app.recurring_tenant_id','',false)");}});
  describe.skipIf(!postgres)('independent PostgreSQL backends and restricted runtime role',()=>{
+  it('serializes competing fiscal preparations without replacing the winning draft',async()=>{
+   const a=await readyInvoice();const results=await Promise.allSettled([prepareInvoice(a),prepareInvoice(a)]);
+   expect(results.filter(r=>r.status==='fulfilled')).toHaveLength(1);expect(f.create).toHaveBeenCalledTimes(1);
+   expect((await getRecurringInvoice(actor,a.id,'2030-01-31'))?.status).toBe('draft');
+  });
+  it('submits only one stamp when the same reviewed monthly invoice is confirmed twice',async()=>{
+   const a=await readyInvoice(),v=(await prepareInvoice(a)).invoice!,stamped=fiscalXml();
+   f.stamp.mockResolvedValue({ok:true,draft:{stampStatus:'stamped'},...stamped});
+   const action={action:'stamp',start:v.start,expectedRevision:v.revision,expectedDraftId:v.draftId,confirm:true};
+   const results=await Promise.allSettled([actOnRecurringInvoice(actor,a.id,action),actOnRecurringInvoice(actor,a.id,action)]);
+   expect(results.filter(r=>r.status==='fulfilled')).toHaveLength(1);expect(f.stamp).toHaveBeenCalledTimes(1);
+   expect((await getRecurringBilling(actor,a.id)).totalLinked).toBe(1);
+  });
   it('serializes simultaneous automatic preparation without duplicate periods or rewritten drafts',async()=>{
    const {a}=await enablePreparation();
    await Promise.all([prepareRecurringAutomatically(new Date('2030-03-01T18:00:00Z')),prepareRecurringAutomatically(new Date('2030-03-01T18:00:00Z'))]);

@@ -3,6 +3,7 @@ import React,{act} from 'react';
 import {createRoot,type Root} from 'react-dom/client';
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {RecurringPreparationPanel} from './recurring-preparation-panel';
+vi.mock('./recurring-invoice-panel',()=>({RecurringInvoicePanel:()=>null}));
 import type {PreparationWorkspace,PreparedPeriod} from '@/lib/domain/recurring-preparation';
 let root:Root,host:HTMLDivElement;const fetcher=vi.fn();
 const draft=(revision=1,mode:PreparedPeriod['mode']='automatic',status:PreparedPeriod['status']='pending_review'):PreparedPeriod=>({schemaVersion:1,start:'2030-01-01',end:'2030-02-01',termsRevision:1,revision,mode,status,vatRate:'0.16',paymentMethod:'PUE',paymentForm:'03',

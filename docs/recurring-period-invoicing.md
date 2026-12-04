@@ -1,0 +1,50 @@
+# Facturar un periodo de Suscripciones
+
+El botón **Facturar periodos** de cada acuerdo abre la preparación mensual.
+Seleccionar el mes, guardar sus ajustes y validar el previo habilita **Generar
+prefactura**. La prefactura se crea en la misma integración de Digestor Fiscal
+usada por Cotiza, con las partidas, números de parte, IVA, método, forma de pago
+y observaciones de esa revisión del periodo. **Timbrar factura** requiere una
+confirmación separada. El PDF y el XML quedan accesibles en el periodo.
+
+La emisión nativa no crea propuestas, cotizaciones ni oportunidades adicionales.
+Su identidad documental es `recurring:<agreementId>:<coverageStart>`. Al recibir
+un XML comprobado se agrega un vínculo en `recurring_invoice_links`; la pantalla
+reconoce ese origen y abre su documento en Suscripciones. La conciliación de
+facturas históricas provenientes de propuestas conserva su ruta existente.
+
+Se reutilizan las tablas, el rol restringido, RLS, sesión, capacidad y operadores
+autorizados del módulo. No se requieren migraciones ni credenciales nuevas. La
+habilitación fiscal existente sigue siendo obligatoria para cada mutación.
+Las lecturas de documentos comprueban sesión y empresa sin exigir el encabezado
+personalizado que un enlace no puede enviar. Las escrituras siempre verifican
+origen y contexto de empresa.
+
+Cada transición se conserva como `period.invoice` en el historial inmutable.
+El bloqueo del acuerdo serializa la preparación, edición, vinculación histórica
+y reserva del timbrado. Una factura en timbrado pendiente nunca libera la
+reserva por errores de red: **Consultar resultado del timbrado** consulta el
+resultado guardado en Digestor sin pedir otro timbre. La validación de XML y su
+vínculo al mes se guardan en una sola transacción. Un error en esa transacción
+permite recuperar el mismo resultado.
+
+Una prefactura sin timbrado se puede retirar explícitamente para volver a editar
+el periodo. Esa acción conserva la historia y retira su referencia local; no
+cancela CFDI ni cambia documentos emitidos. Una preparación interrumpida puede
+reintentarse después de dos minutos. Puede quedar un borrador remoto sin vínculo;
+sólo el borrador comprometido localmente puede enviarse a timbrar desde Cotiza.
+
+Para USD se captura el tipo de cambio de emisión y se conserva la fecha de
+México. Si cambia el día antes de timbrar, se requiere regenerar la prefactura.
+Las claves SAT se verifican contra el catálogo en preparación y timbrado. Cambios
+en los datos de origen retiran la posibilidad de emitir la revisión anterior.
+
+La emisión no acredita pago, no envía correo y no genera recibos adicionales.
+Las cancelaciones y sustituciones posteriores mantienen su revisión fiscal
+separada; esta entrega no solicita ninguna cancelación automática.
+
+Validación: repositorio y HTTP sobre PostgreSQL aislado/PGlite, dos solicitudes
+concurrentes de preparación y timbrado sobre PostgreSQL real, controles de acceso,
+conservación de importes/notas, aislamiento entre meses, recuperación tras una
+respuesta perdida y componentes React. La comprobación de escritorio y móvil
+usa respuestas sintéticas, sin acceso al PAC ni documentos reales.

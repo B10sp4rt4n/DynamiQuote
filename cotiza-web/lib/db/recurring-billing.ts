@@ -1,5 +1,6 @@
 import "server-only";
 import {readPreparedPeriod} from './recurring-preview';
+import {readRecurringInvoice} from './recurring-invoice-records';
 import {preparedPeriodSchema} from '@/lib/domain/recurring-preparation';
 import { createHash, randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
@@ -107,6 +108,8 @@ export async function actOnRecurringBilling(actor: RecurringActor, id: string, i
       if(prior[0].agreement_id===id&&day(prior[0].coverage_start)===action.start&&day(prior[0].coverage_end)===action.end&&prior[0].proposal_id===action.proposalId)return workspace(tx,actor,id);
       throw new RecurringError("Esta factura ya está vinculada a otro periodo o acuerdo");
     }
+    const nativeInvoice=await readRecurringInvoice(tx,actor.tenantId,id,action.start);
+    if(nativeInvoice&&!['prepare_failed','discarded','stamped'].includes(nativeInvoice.status))throw new RecurringError('Este periodo tiene una emisión propia en curso. Consulta su facturación antes de vincular otro documento',409);
     const old=await tx.$queryRaw<{link_id:string;fiscal_state:string|null;replacement_uuid:string|null}[]>`SELECT l.link_id,o.fiscal_state,o.replacement_uuid FROM recurring_invoice_links l
       LEFT JOIN LATERAL(SELECT fiscal_state,replacement_uuid FROM recurring_invoice_observations WHERE tenant_id=l.tenant_id AND link_id=l.link_id ORDER BY observed_at DESC,observation_id DESC LIMIT 1) o ON true
       WHERE l.tenant_id=${actor.tenantId} AND l.agreement_id=${id}::uuid AND l.coverage_start=${action.start}::date AND l.coverage_end=${action.end}::date

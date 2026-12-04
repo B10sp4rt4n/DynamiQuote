@@ -25,7 +25,7 @@ export const preparedPeriodSchema=z.object({
 }).strict();
 export type PreparedPeriod=z.infer<typeof preparedPeriodSchema>;
 export type PreparationLine=z.infer<typeof preparationLineSchema>;
-export type PreparationPeriodView={start:string;end:string;prepareOn:string;termsRevision:number;invoiceLinked:boolean;
+export type PreparationPeriodView={start:string;end:string;prepareOn:string;termsRevision:number;invoiceLinked:boolean;invoicePrepared?:boolean;
  draft:PreparedPeriod|null;sourceChanged:boolean;subtotal:string;currency:string|null};
 export type PreparationWorkspace={policy:PreparationPolicy|null;policyRevision:number;periods:PreparationPeriodView[];schedulerEnabled:boolean};
 export const preparationActionSchema=z.discriminatedUnion('action',[
