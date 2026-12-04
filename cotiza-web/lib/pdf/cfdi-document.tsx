@@ -102,7 +102,7 @@ type CfdiDocumentProps = {
 
 export function CfdiDocument({ cfdi, proposalNumber, qrDataUrl, fiscalStatus, commercialNotes, preview = false, previewTitle }: CfdiDocumentProps) {
   return (
-    <Document title={`CFDI ${cfdi.folio ?? proposalNumber}`} author={cfdi.emisor.nombre} creator="Cotiza">
+    <Document title={`${preview ? 'Previo' : 'CFDI'} ${cfdi.folio ?? proposalNumber}`} author={cfdi.emisor.nombre} creator="Cotiza">
       <Page size="A4" style={styles.page}>
         <View style={styles.runningHeader} fixed><Text style={styles.runningText}>{preview ? 'EJEMPLO VISUAL / SIN TIMBRAR / SIN VALIDEZ FISCAL' : `CFDI 4.0 / TIPO ${cfdi.tipoDeComprobante} / REPRESENTACIÓN IMPRESA`}</Text><Text style={styles.runningText}>{cfdi.emisor.rfc}</Text></View>
         {fiscalStatus && !['not_requested', 'not_sent'].includes(fiscalStatus) ? <Text style={{ color: '#9f1239', marginBottom: 8, fontSize: 10 }}>
@@ -196,10 +196,10 @@ export function CfdiDocument({ cfdi, proposalNumber, qrDataUrl, fiscalStatus, co
           <Text style={styles.partyLine} hyphenationCallback={noHyphenation}>{commercialNotes}</Text>
         </View> : null}
 
-        {preview ? <View style={styles.notesBox} wrap={false}>
+        {preview ? (previewTitle ? null : <View style={styles.notesBox} wrap={false}>
           <Text style={styles.partyTitle}>Vista de ejemplo - No es una factura emitida</Text>
           <Text style={styles.mutedLine}>El folio fiscal, el código QR y los sellos se incorporan después del timbrado.</Text>
-        </View> : <View style={styles.fiscalBox}>
+        </View>) : <View style={styles.fiscalBox}>
           <View style={styles.footer} wrap={false}>
             <View style={styles.qrWrap}>
               {/* eslint-disable-next-line jsx-a11y/alt-text -- Imagen PDF, sin atributo alt de HTML. */}

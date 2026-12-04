@@ -20,5 +20,5 @@ export function recurringPreviewDocument(data:RecurringPreview,vatRate:'0'|'0.16
     `Servicio ${data.terms.contractKind==='month_to_month'?'mes a mes':'a plazo fijo'}. Preaviso: ${data.terms.noticeDays} días.`,
     data.recipient?`Destinatario previsto: ${data.recipient.name} · ${data.recipient.email}.`:'Destinatario pendiente.',
     data.terms.commercialNotes??'', 'Pendiente de revisión y validación. Sin timbrar y sin enviar.'].filter(Boolean).join('\n');
-  return {cfdi,proposalNumber:`${data.number} / ${data.start.slice(0,7)}`,qrDataUrl:'',commercialNotes:notes,preview:true,previewTitle:'PREVIO / POR VALIDAR'};
+  return {cfdi,proposalNumber:data.number,qrDataUrl:'',commercialNotes:notes,preview:true,previewTitle:'PREVIO / POR VALIDAR'};
 }

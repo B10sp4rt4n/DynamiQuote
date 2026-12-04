@@ -13,7 +13,8 @@ it('renders amounts, coverage, recipient and the approval hold without inventing
  const props=recurringPreviewDocument(data,'0.16',new Date('2030-12-03T18:00:00Z'));
  expect(props.cfdi).toMatchObject({subTotal:250.5,totalImpuestosTrasladados:40.08,total:290.58,timbre:{uuid:''},metodoPago:null});
  const buffer=await renderToBuffer(CfdiDocument(props));
- const {text}=await extractText(new Uint8Array(buffer),{mergePages:true});
+ const {text,totalPages}=await extractText(new Uint8Array(buffer),{mergePages:true});
+ expect(totalPages).toBe(1);
  const result=String(text);
  for(const value of ['PREVIO / POR VALIDAR','2030-12-31','admin@example.test','Preaviso: 2','Sin timbrar y sin enviar','Pendiente de completar','$290.58'])expect(result).toContain(value);
  expect(result).not.toContain('Folio fiscal (UUID)');
