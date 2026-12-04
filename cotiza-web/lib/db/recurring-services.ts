@@ -5,7 +5,7 @@ import { prisma } from "@/lib/db/prisma";
 import { RECURRING_CAPABILITY, RECURRING_TENANT_ID, RECURRING_TENANT_SLUG,
   RecurringError, assertSubscriptionPilot, assertActivatable, isBoundary, missingTerms, planPeriods,
   recurringActionSchema, recurringCalendarStart, resumeGenerationFloor, reviewRecurringRenewal, todayInZone, type RecurringAction, type RecurringStatus,
-  type RecurringBillingContact, type RecurringTerms, type RecurringView, type RecurringWorkspace } from "@/lib/domain/recurring-services";
+  type RecurringBillingContact, type RecurringClient, type RecurringClientSearch, type RecurringTerms, type RecurringView, type RecurringWorkspace } from "@/lib/domain/recurring-services";
 
 export type RecurringActor = { tenantId: string; actorId: string };
 type Tx = Prisma.TransactionClient;
@@ -124,15 +124,28 @@ async function view(tx: Tx, tenantId: string, row: Row, supplied?:PeriodRow[]): 
     terms:row.terms,missing:missingTerms(row.terms),createdAt:row.created_at.toISOString(),updatedAt:row.updated_at.toISOString(),
     periods:periods.reverse().map(p=>({start:dateString(p.coverage_start),end:dateString(p.coverage_end),prepareOn:dateString(p.prepare_on),dueOn:dateString(p.due_on),termsRevision:p.terms_revision,state:p.state}))};
 }
+async function matchingClients(tx: Tx, tenantId: string, search: string): Promise<RecurringClient[]> {
+  return tx.$queryRaw<RecurringClient[]>`SELECT client_id AS id,company AS name,rfc FROM clients
+    WHERE tenant_id=${tenantId} AND active=true
+      AND (position(lower(${search.trim().slice(0,150)}) in lower(company))>0
+        OR position(lower(${search.trim().slice(0,150)}) in lower(coalesce(rfc,'')))>0)
+    ORDER BY company,client_id LIMIT 51`;
+}
+export async function searchRecurringClients(actor: RecurringActor, search: string, selectedClientId?: string): Promise<RecurringClientSearch> {
+  return scoped(actor,async tx=>{
+    const clients=await matchingClients(tx,actor.tenantId,search);
+    const selected=selectedClientId?await tx.$queryRaw<RecurringClient[]>`SELECT client_id AS id,company AS name,rfc FROM clients
+      WHERE tenant_id=${actor.tenantId} AND active=true AND client_id=${selectedClientId} LIMIT 1`:[];
+    return {clients:clients.slice(0,50),clientsTruncated:clients.length>50,selectedClient:selected[0]??null};
+  });
+}
 export async function listRecurring(actor: RecurringActor, search="", before?: string): Promise<RecurringWorkspace> {
   return scoped(actor,async tx=>{
     // Cursor is the strictly monotone per-tenant folio number; no offset drift after new inserts.
     const rows=await tx.$queryRaw<Row[]>`SELECT * FROM recurring_agreements WHERE tenant_id=${actor.tenantId}
       AND (${before??null}::text IS NULL OR agreement_number<${before??null}::text)
       ORDER BY agreement_number DESC LIMIT 51`;
-    const clients=await tx.$queryRaw<{id:string;name:string}[]>`SELECT client_id AS id,company AS name FROM clients
-      WHERE tenant_id=${actor.tenantId} AND active=true AND position(lower(${search.slice(0,150)}) in lower(company))>0
-      ORDER BY company,client_id LIMIT 51`;
+    const clients=await matchingClients(tx,actor.tenantId,search);
     const page=rows.slice(0,50);
     const periods=await tx.$queryRaw<PeriodRow[]>`SELECT p.* FROM
       jsonb_array_elements_text(${JSON.stringify(page.map(row=>row.agreement_id))}::jsonb) AS ids(id)

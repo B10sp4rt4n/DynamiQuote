@@ -88,7 +88,9 @@ export type RecurringView = {
   renewalReview: RecurringRenewalReview;
   createdAt: string; updatedAt: string;
 };
-export type RecurringWorkspace = { agreements: RecurringView[]; clients: { id: string; name: string }[]; hasMore: boolean; clientsTruncated: boolean };
+export type RecurringClient = { id: string; name: string; rfc?: string | null };
+export type RecurringClientSearch = { clients: RecurringClient[]; clientsTruncated: boolean; selectedClient: RecurringClient | null };
+export type RecurringWorkspace = { agreements: RecurringView[]; clients: RecurringClient[]; hasMore: boolean; clientsTruncated: boolean };
 
 export function recurringCalendarStart(t: RecurringTerms): string | null {
   return t.trackingStartsOn ?? t.startsOn;

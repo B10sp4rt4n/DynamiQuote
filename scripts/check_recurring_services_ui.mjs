@@ -83,6 +83,7 @@ try {
     return route.fulfill({json:billingData()});
    }
    if(req.method()==='GET'&&url.searchParams.has('contactsFor'))return route.fulfill({json:{contacts:[{id:'billing-contact',name:'Administradora sintética',email:'admin@example.test'}]}});
+   if(req.method()==='GET'&&url.searchParams.has('clientsOnly'))return route.fulfill({json:{clients:url.searchParams.get('clientsOnly')==='RFC999999AAA'?[{id:'remote-client',name:'Cuenta encontrada por RFC',rfc:'RFC999999AAA'}]:url.searchParams.get('clientsOnly')===''?[{id:'synthetic-client',name:'Cliente sintético'}]:[],selectedClient:url.searchParams.get('selectedClientId')==='synthetic-client'?{id:'synthetic-client',name:'Cliente sintético'}:null,clientsTruncated:false}});
    if(req.method()==='GET')return route.fulfill({json:url.pathname.endsWith('/api/recurring-services')&&!url.searchParams.has('requestId')?{agreements:agreement?[agreement]:[],clients:[{id:'synthetic-client',name:'Cliente sintético'}],hasMore:false,clientsTruncated:false}:{agreement}});
    assert.equal(url.pathname,'/api/recurring-services');const body=req.postDataJSON();writes.push(body);
    if(body.action==='create'){prepared=null;preparationPolicy=null;policyRevision=0;monthlyInvoice=null;}
@@ -96,6 +97,12 @@ try {
   await page.goto(origin);await page.getByText('Aún no hay acuerdos.',{exact:false}).waitFor();await capture('empty');
   assert.deepEqual(await page.locator('input[type="checkbox"]').evaluateAll(inputs=>inputs.map(input=>input.checked)),[false,false,false]);
   await page.getByRole('button',{name:'Incorporar servicio existente',exact:true}).click();
+  await page.getByLabel('Buscar cuenta',{exact:true}).fill('RFC999999AAA');
+  await page.getByRole('option',{name:'Cuenta encontrada por RFC · RFC999999AAA',exact:true}).waitFor();
+  assert.equal(await page.getByLabel('Cliente',{exact:true}).inputValue(),'');assert.equal(writes.length,0);
+  assert.ok(Number(await page.getByLabel('Cliente',{exact:true}).getAttribute('size'))>1);await capture('account-search');
+  await page.getByLabel('Cliente',{exact:true}).selectOption('remote-client');
+  await page.getByText('Cuenta seleccionada: Cuenta encontrada por RFC',{exact:true}).waitFor();
   assert.equal(await page.getByLabel('Origen comercial',{exact:true}).inputValue(),'existing_service');
   await page.getByLabel('Referencia estable del servicio',{exact:true}).fill('SERVICIO-SINTETICO-001');
   await page.getByLabel('Nombre del servicio',{exact:true}).fill('Servicio sintético');await page.getByLabel('Cliente',{exact:true}).selectOption('synthetic-client');
