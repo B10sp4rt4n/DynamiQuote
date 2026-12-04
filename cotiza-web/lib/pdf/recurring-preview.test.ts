@@ -4,6 +4,8 @@ import {extractText} from 'unpdf';
 vi.mock('server-only',()=>({}));
 import {recurringPreviewDocument} from './recurring-preview';
 import {CfdiDocument} from './cfdi-document';
+import {recurringPrefacturaDocument} from './recurring-prefactura';
+import type {RecurringInvoiceRecord} from '@/lib/domain/recurring-invoice';
 import type {RecurringPreview} from '@/lib/db/recurring-preview';
 const data:RecurringPreview={number:'SR-0000000001',start:'2030-12-01',end:'2031-01-01',issuer:{name:'Emisor sintético',rfc:'AAA010101AAA',regime:'601',zip:'01000'},
  client:{name:'Cliente de prueba',rfc:null,regime:null,zip:null,use:null},recipient:{name:'Administradora',email:'admin@example.test'},
@@ -51,4 +53,36 @@ it('prints the saved monthly adjustments and saved VAT without changing the agre
  expect(props.cfdi.conceptos[0]).toMatchObject({noIdentificacion:'NP EXACTO 01',cantidad:5,valorUnitario:200});
  expect(props.commercialNotes).toBe('Servicio diciembre 2030.');
  expect(JSON.stringify(data.terms)).toBe(before);expect(props.cfdi.timbre.uuid).toBe('');
+});
+
+it('keeps the subscription prefactura in the CFDI column layout without inventing a stamp or reserving the estimated folio',async()=>{
+ const record:RecurringInvoiceRecord={schemaVersion:1,start:'2030-12-01',end:'2031-01-01',revision:2,preparationRevision:4,
+  sourceFingerprint:'a'.repeat(64),catalogVersion:'b'.repeat(64),status:'draft',draftId:'synthetic-draft',uuid:null,xmlBase64:null,
+  exchangeRateDate:null,missingFields:[],readyToStamp:true,updatedAt:'2030-12-04T18:00:00Z',updatedBy:'synthetic',
+  totals:{subtotal:2681,taxes:428.96,total:3109.96},input:{currency:'MXN',customerName:'Receptor sintético',customerRfc:'BBB010101BBB',
+   customerRegimen:'601',customerZip:'01000',customerUseCfdi:'G03',emitterName:'Emisor sintético',emitterRfc:'AAA010101AAA',
+   emitterRegimen:'601',placeOfIssue:'01000',paymentMethod:'PUE',paymentForm:'03',notes:'Servicio de prueba, diciembre 2030.',
+   items:[{sku:'EDR-MENS',description:'Renta Protección Computadoras Mensual EDR',quantity:16,unitPrice:80,satProductCode:'81112501',unitCode:'E48',taxRate:.16},
+    {sku:'VPM-CM B1',description:'Renta Mensual Protección de Cómputo - Vulnerability & Patch Management Combo 1',quantity:16,unitPrice:38,satProductCode:'81112501',unitCode:'E48',taxRate:.16},
+    {sku:'DNS-CM B1',description:'Renta Mensual Protección de Cómputo - DNS Filtering Combo 1',quantity:13,unitPrice:61,satProductCode:'81112501',unitCode:'E48',taxRate:.16}]}};
+ const remote={id:'synthetic-draft',missingFields:[],readyToStamp:true,stampStatus:'not_sent',status:'ready_to_stamp',
+  subtotal:2681,taxes:428.96,total:3109.96,numberingManaged:true,displayFolio:'Sin folio',folio:null};
+ const numbering={available:true,year:2030,policy:{prefix:'QA',include_year:false,reset_annually:false,digits:3,next_number:119,revision:1,series:'QA',year:2030,examples:['QA-119']}};
+ const before=JSON.stringify({record,remote,numbering});
+ const props=recurringPrefacturaDocument(record,remote,numbering);
+ const buffer=await renderToBuffer(CfdiDocument(props));
+ if(process.env['CFDI_QA_DIR']){const {mkdir,writeFile}=await import('node:fs/promises');await mkdir(process.env['CFDI_QA_DIR'],{recursive:true});await writeFile(`${process.env['CFDI_QA_DIR']}/subscription-prefactura.pdf`,buffer);}
+ const result=await extractText(new Uint8Array(buffer),{mergePages:true}),text=String(result.text),compact=text.replace(/\s+/g,'');
+ expect(result.totalPages).toBe(1);
+ let position=-1;
+ for(const header of ['Cantidad','Unidad','Clave','Clave ProdServ','ClaveUnidad','Descripción','Obj. Imp.','Descuento','Valor Unitario','Importe']){
+  const next=compact.indexOf(header.replace(/\s+/g,''),position+1);expect(next).toBeGreaterThan(position);position=next;
+ }
+ for(const value of ['PREFACTURA','QA-119','PUE','Transferencia','81112501','E48','$3,109.96','diciembre 2030','Sin validez fiscal'])expect(text).toContain(value);
+ for(const value of ['Folio fiscal (UUID)','Sello digital','Certificado SAT','Ejemplo visual','REFERENCIA:'])expect(text).not.toContain(value);
+ expect(props.cfdi.folio).toBeNull();expect(props.cfdi.timbre.uuid).toBe('');
+ expect(JSON.stringify({record,remote,numbering})).toBe(before);
+ expect(()=>recurringPrefacturaDocument(record,{...remote,total:1},numbering)).toThrow('La prefactura cambió');
+ expect(()=>recurringPrefacturaDocument(record,{...remote,stampStatus:'stamped'},numbering)).toThrow('La prefactura cambió');
+ expect(recurringPrefacturaDocument(record,{...remote,folio:'119',displayFolio:'QA-119'},numbering)).toMatchObject({cfdi:{folio:'QA-119'},estimatedFolio:null});
 });

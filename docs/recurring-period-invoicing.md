@@ -55,3 +55,7 @@ concurrentes de preparación y timbrado sobre PostgreSQL real, controles de acce
 conservación de importes/notas, aislamiento entre meses, recuperación tras una
 respuesta perdida y componentes React. La comprobación de escritorio y móvil
 usa respuestas sintéticas, sin acceso al PAC ni documentos reales.
+# Formato de los documentos
+
+El previo, la prefactura y la factura de Suscripciones usan `CfdiDocument`, con las mismas columnas de número de parte, claves SAT e importes. La prefactura se representa desde la captura fiscal guardada y los totales confirmados; no usa el PDF simplificado de Digestor. Consulta por lectura el folio reservado o la estimación de la numeración administrada, sin reservar números, recrear borradores ni solicitar timbrado. El PDF sin timbrar se identifica como prefactura sin validez fiscal y no muestra UUID, sellos ni QR.
+
