@@ -11,6 +11,8 @@ export type ParsedCfdiConcepto = {
   cantidad: number;
   claveProdServ: string;
   claveUnidad: string;
+  unidad?: string | null;
+  descuento?: number | null;
   descripcion: string;
   importe: number;
   noIdentificacion: string | null;
@@ -49,6 +51,7 @@ export type ParsedCfdi = {
   sello: string;
   serie: string | null;
   subTotal: number;
+  descuento?: number | null;
   timbre: {
     fechaTimbrado: string;
     noCertificadoSAT: string;
@@ -122,6 +125,8 @@ export function parseCfdiXml(xmlBase64: string): ParsedCfdi {
       cantidad: toNumber(c.Cantidad),
       claveProdServ: String(c.ClaveProdServ ?? ""),
       claveUnidad: String(c.ClaveUnidad ?? ""),
+      unidad: c.Unidad != null ? String(c.Unidad) : null,
+      descuento: c.Descuento != null ? toNumber(c.Descuento) : null,
       descripcion: String(c.Descripcion ?? ""),
       importe: toNumber(c.Importe),
       noIdentificacion: c.NoIdentificacion ? String(c.NoIdentificacion) : null,
@@ -151,6 +156,7 @@ export function parseCfdiXml(xmlBase64: string): ParsedCfdi {
     sello: String(comprobante.Sello ?? ""),
     serie: comprobante.Serie ? String(comprobante.Serie) : null,
     subTotal: toNumber(comprobante.SubTotal),
+    descuento: comprobante.Descuento != null ? toNumber(comprobante.Descuento) : null,
     timbre: {
       fechaTimbrado: String(timbre.FechaTimbrado ?? ""),
       noCertificadoSAT: String(timbre.NoCertificadoSAT ?? ""),

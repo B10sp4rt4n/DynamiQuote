@@ -1,12 +1,13 @@
-import { isProposalVisibleToViewer } from "@/lib/db/proposals";
+import { getProposalWorkflowByTenant, isProposalVisibleToViewer } from "@/lib/db/proposals";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { readInvoiceStamp } from "@/lib/domain/invoice-stamp";
 import { invoiceExchangeRateIsCurrent } from "@/lib/db/invoice-preparations";
 import { confirmSavedCommercialOrigin } from '@/lib/integrations/commercial-origin-binding';
+import { invoicePartNumbersMatch } from '@/lib/domain/invoice-profile';
 
 import { getCurrentTenantContext } from "@/lib/auth/tenant-context";
-import { isDigestorFiscalEnabledForTenant, stampBillingDraft } from "@/lib/integrations/digestor-fiscal";
+import { getBillingDraft, isDigestorFiscalEnabledForTenant, stampBillingDraft } from "@/lib/integrations/digestor-fiscal";
 import {
   claimProposalInvoiceStampByTenant,
   getProposalInvoiceStatusByTenant,
@@ -73,6 +74,18 @@ export async function POST(request: Request, context: RouteContext) {
   // al PAC el mismo borrador. Ante timeout el estado queda en 'stamping'.
   if (!await invoiceExchangeRateIsCurrent(tenant.id, proposalId, invoice.draftId))
     return NextResponse.json({ error: "La fecha de emisión cambió o la preparación no es verificable. Regenera la prefactura y confirma el tipo de cambio antes de timbrar." }, { status: 409 });
+  try {
+    const proposal=await getProposalWorkflowByTenant(tenant.id,proposalId);
+    if(!proposal)return NextResponse.json({error:'Propuesta no encontrada'},{status:404});
+    if(proposal.items.some(item=>item.sku)) {
+      const draft=await getBillingDraft(invoice.draftId);
+      if(!invoicePartNumbersMatch(proposal.items,draft.items)) {
+        return NextResponse.json({error:'La prefactura no conserva los números de parte de la propuesta. Regenera el previo y revísalo antes de timbrar.'},{status:409});
+      }
+    }
+  } catch {
+    return NextResponse.json({error:'No fue posible verificar los números de parte de la prefactura. No se solicitó el timbrado.'},{status:503});
+  }
   try { await confirmSavedCommercialOrigin(tenant.id, proposalId, invoice.draftId); }
   catch {
     return NextResponse.json({ error: 'La confirmación documental está pendiente. Reintenta; aún no se solicitó el timbrado.' }, { status: 503 });

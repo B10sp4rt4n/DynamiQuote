@@ -33,7 +33,8 @@ it("conserva UUID, certificados, sellos y cadena sin guiones de composición", a
     expect(result.compact).toContain(value);
   expect(result.text).toContain("TOTAL MXN");
   expect(result.compact).toContain("$116.00");
-  expect(result.text).toContain("Unidad: E48");
+  expect(result.compact).toContain("ClaveUnidad");
+  expect(result.text).toContain("E48");
   expect(result.text).toContain("Página 1 de 1");
 });
 
@@ -85,4 +86,21 @@ it("marks a preview as non-fiscal and omits stamps, certificates and verificatio
   expect(result.text).toContain("Nota de ejemplo");
   expect(result.text).not.toContain(cfdi.timbre.uuid);
   expect(result.text).not.toContain("Certificado SAT:");
+});
+
+it('respeta el orden de columnas y conserva el número de parte separado de la clave fiscal', async()=>{
+ const cfdi=parseCfdiXml(INVOICE_BASE64);
+ cfdi.conceptos[0]={...cfdi.conceptos[0],noIdentificacion:'NP_CLIENTE 01',unidad:'Servicio',descuento:12.5};
+ cfdi.descuento=12.5;
+ const result=await read(cfdi);
+ const headers=['Cantidad','Unidad','Clave','Clave ProdServ','ClaveUnidad','Descripción','Obj. Imp.','Descuento','Valor Unitario','Importe'];
+ let position=-1;
+ for(const header of headers){const next=result.compact.indexOf(header.replace(/\s+/g,''),position+1);expect(next).toBeGreaterThan(position);position=next;}
+ const compact=result.compact.slice(position+headers.at(-1)!.length,result.compact.indexOf('Subtotal',position));
+ expect(compact.indexOf('NP_CLIENTE01')).toBeLessThan(compact.indexOf('80101500'));
+ expect(compact.indexOf('80101500')).toBeLessThan(compact.indexOf('E48'));
+ expect(compact.indexOf('E48')).toBeLessThan(compact.indexOf('Serviciosintético'));
+ expect(compact).toContain('$12.50');
+ expect(result.text).not.toContain('Referencia:');
+ expect(result.totalPages).toBe(1);
 });

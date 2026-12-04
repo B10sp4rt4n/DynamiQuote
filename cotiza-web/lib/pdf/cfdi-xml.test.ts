@@ -39,3 +39,11 @@ describe('REP printed representation from the stamped XML', () => {
     }
   });
 });
+
+it('preserva NoIdentificacion exacto, unidad y descuentos del XML sin usar la clave SAT como SKU',async()=>{
+ const {INVOICE_XML}=await import('@/tests/fixtures/synthetic-invoice');
+ const xml=INVOICE_XML.replace('ClaveProdServ="80101500"','ClaveProdServ="81112501" NoIdentificacion="MWB_VPM_CM B1" Unidad="Servicio" Descuento="12.50"').replace('SubTotal="100.00"','SubTotal="100.00" Descuento="12.50"');
+ const parsed=parseCfdiXml(Buffer.from(xml).toString('base64'));
+ expect(parsed.conceptos[0]).toMatchObject({noIdentificacion:'MWB_VPM_CM B1',claveProdServ:'81112501',claveUnidad:'E48',unidad:'Servicio',descuento:12.5});
+ expect(parsed.descuento).toBe(12.5);
+});

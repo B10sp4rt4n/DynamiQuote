@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   rateCurrent: vi.fn(),
+  proposal: vi.fn(),
+  draft: vi.fn(),
   binding: vi.fn(),
   visible: vi.fn(),
   getCurrentTenantContext: vi.fn(),
@@ -22,6 +24,7 @@ vi.mock("@/lib/auth/tenant-context", () => ({
 vi.mock("@/lib/integrations/digestor-fiscal", () => ({
   isDigestorFiscalEnabledForTenant: mocks.enabled,
   stampBillingDraft: mocks.stamp,
+  getBillingDraft: mocks.draft,
 }));
 vi.mock("@/lib/db/proposal-invoices", () => ({
   getProposalInvoiceStatusByTenant: mocks.getInvoice,
@@ -30,7 +33,7 @@ vi.mock("@/lib/db/proposal-invoices", () => ({
   markProposalInvoiceRejectedByTenant: mocks.markRejected,
 }));
 
-vi.mock("@/lib/db/proposals", () => ({ isProposalVisibleToViewer: mocks.visible }));
+vi.mock("@/lib/db/proposals", () => ({ isProposalVisibleToViewer: mocks.visible, getProposalWorkflowByTenant:mocks.proposal }));
 
 import { POST } from "./route";
 
@@ -44,6 +47,8 @@ describe("timbrado: nunca emitir dos veces", () => {
     mocks.getCurrentTenantContext.mockResolvedValue({ id: "t1", userId: "seller-1", userRole: "user", isSuperAdmin: false });
     mocks.enabled.mockReturnValue(true);
     mocks.rateCurrent.mockResolvedValue(true);
+    mocks.proposal.mockResolvedValue({items:[{itemNumber:1,sku:'TEST PART 01',description:'Licencia',quantity:2,priceUnit:80}]});
+    mocks.draft.mockResolvedValue({items:[{sku:'TEST PART 01',description:'Licencia',quantity:2,unitPrice:80}]});
     mocks.getInvoice.mockResolvedValue({ draftId: "d1", status: "draft", outcome: "won" });
     mocks.claim.mockResolvedValue(true);
     mocks.markStamped.mockResolvedValue(true);
@@ -79,6 +84,25 @@ describe("timbrado: nunca emitir dos veces", () => {
     mocks.claim.mockResolvedValue(false);
     expect((await POST(req(), ctx)).status).toBe(409);
     expect(mocks.stamp).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined,[],[{sku:null,description:'Licencia',quantity:2,unitPrice:80}],[{sku:'ITEM-1',description:'Licencia',quantity:2,unitPrice:80}],[{sku:'81112501',description:'Licencia',quantity:2,unitPrice:80}],[{sku:'TEST PART 01',description:'Otra partida',quantity:2,unitPrice:80}]])('bloquea la emisión si el borrador no conserva el número de parte: %j',async items=>{
+    mocks.draft.mockResolvedValue({items});
+    expect((await POST(req(),ctx)).status).toBe(409);
+    expect(mocks.claim).not.toHaveBeenCalled();expect(mocks.stamp).not.toHaveBeenCalled();
+  });
+  it('conserva números de parte con espacios y admite el orden de almacenamiento de Digestor',async()=>{
+    mocks.proposal.mockResolvedValue({items:[{itemNumber:1,sku:'NP UNO',description:'Licencia A',quantity:2,priceUnit:80},{itemNumber:2,sku:'NP_DOS',description:'Licencia B',quantity:3,priceUnit:40}]});
+    mocks.draft.mockResolvedValue({items:[{sku:'NP_DOS',description:'Licencia B',quantity:3,unitPrice:40},{sku:'NP UNO',description:'Licencia A',quantity:2,unitPrice:80}]});
+    mocks.stamp.mockResolvedValue({ok:true,uuid:INVOICE_UUID,xmlBase64:INVOICE_BASE64});
+    expect((await POST(req(),ctx)).status).toBe(200);
+    expect(mocks.draft).toHaveBeenCalledWith('d1');
+    expect(mocks.draft.mock.invocationCallOrder[0]).toBeLessThan(mocks.claim.mock.invocationCallOrder[0]);
+  });
+  it('no reserva ni emite si no puede consultar los números de parte',async()=>{
+    mocks.draft.mockRejectedValue(new Error('remote unavailable'));
+    expect((await POST(req(),ctx)).status).toBe(503);
+    expect(mocks.claim).not.toHaveBeenCalled();expect(mocks.stamp).not.toHaveBeenCalled();
   });
 
   it('requires a new issue-day rate before claiming or calling the PAC', async () => {

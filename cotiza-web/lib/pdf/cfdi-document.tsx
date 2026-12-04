@@ -41,18 +41,20 @@ const styles = StyleSheet.create({
   mutedLine: { fontSize: 7.5, lineHeight: 1.4, color: colors.muted },
   conditions: { flexDirection: "row", marginBottom: 18 },
   currency: { width: "17%", paddingRight: 8 }, condition: { width: "41.5%", paddingRight: 8 },
-  tableHead: { backgroundColor: colors.navy, flexDirection: "row", paddingVertical: 8, paddingHorizontal: 5 },
-  tableBody: { borderBottomColor: colors.line, borderBottomWidth: .5, flexDirection: "row", paddingVertical: 9, paddingHorizontal: 5 },
-  tableHeadClave: { color: "#ffffff", fontSize: 6.6, fontFamily: "CotizaSans", fontWeight: 700, width: "14%" },
-  tableHeadDescripcion: { color: "#ffffff", fontSize: 6.6, fontFamily: "CotizaSans", fontWeight: 700, width: "44%", paddingRight: 8 },
-  tableHeadCant: { color: "#ffffff", fontSize: 6.6, fontFamily: "CotizaSans", fontWeight: 700, width: "8%", textAlign: "right", paddingRight: 5 },
-  tableHeadPUnit: { color: "#ffffff", fontSize: 6.6, fontFamily: "CotizaSans", fontWeight: 700, width: "17%", textAlign: "right", paddingLeft: 5 },
-  tableHeadImporte: { color: "#ffffff", fontSize: 6.6, fontFamily: "CotizaSans", fontWeight: 700, width: "17%", textAlign: "right", paddingLeft: 5 },
-  cellClave: { fontSize: 7.5, width: "14%", paddingRight: 5 },
-  cellDescripcion: { fontSize: 8.5, lineHeight: 1.35, width: "44%", paddingRight: 8 },
-  cellCant: { fontSize: 8.5, width: "8%", textAlign: "right", paddingRight: 5 },
-  cellPUnit: { fontSize: 8, width: "17%", textAlign: "right", paddingLeft: 5 },
-  cellImporte: { fontSize: 8.5, width: "17%", textAlign: "right", paddingLeft: 5 },
+  tableHead: { backgroundColor: colors.navy, flexDirection: "row", paddingVertical: 7, paddingHorizontal: 0, marginHorizontal: -16 },
+  tableBody: { borderBottomColor: colors.line, borderBottomWidth: .5, flexDirection: "row", paddingVertical: 8, paddingHorizontal: 0, marginHorizontal: -16 },
+  tableHeaderCell: { color: "#ffffff", fontSize: 5.5, lineHeight: 1.2, fontFamily: "CotizaSans", fontWeight: 700, paddingHorizontal: 2 },
+  tableCell: { fontSize: 7, lineHeight: 1.35, paddingHorizontal: 2 },
+  colQuantity: { width: "6%", textAlign: "center" },
+  colUnit: { width: "6%" },
+  colPartNumber: { width: "14%" },
+  colProduct: { width: "10%" },
+  colUnitCode: { width: "8%", textAlign: "center" },
+  colDescription: { width: "24%" },
+  colTaxObject: { width: "5%", textAlign: "center" },
+  colDiscount: { width: "6.5%", textAlign: "right" },
+  colUnitPrice: { width: "10%", textAlign: "right" },
+  colAmount: { width: "10.5%", textAlign: "right" },
   cell: { fontSize: 8.5 },
   totalsWrap: { alignSelf: "flex-end", marginTop: 12, marginBottom: 17, width: "46%" },
   totalRow: { flexDirection: "row", justifyContent: "space-between", paddingHorizontal: 8, paddingVertical: 4 },
@@ -76,6 +78,7 @@ const methods: Record<string,string> = { PUE: "Pago en una sola exhibición", PP
 function codeLabel(value: string | null, labels: Record<string,string>) { return value ? value + (labels[value] ? " - " + labels[value] : "") : "No indicado en el XML"; }
 function secureLines(value: string) { return (value.match(/.{1,120}/g) ?? [value]).join("\n"); }
 function folioLines(value: string) { return value.length > 22 ? (value.match(/.{1,20}/g) ?? [value]).join("\n") : value; }
+function partNumberLines(value: string) { return value.replace(/\S{15,}/g, word => (word.match(/.{1,14}/g)??[word]).join('\n')); }
 
 function formatCurrency(value: number, currency: string, unit = false): string {
   return new Intl.NumberFormat("es-MX", { currency, style: "currency", maximumFractionDigits: unit ? 6 : 2 }).format(value);
@@ -156,19 +159,29 @@ export function CfdiDocument({ cfdi, proposalNumber, qrDataUrl, fiscalStatus, co
 
         {cfdi.tipoDeComprobante !== 'P' ? <>
         <View style={styles.tableHead} wrap={false} minPresenceAhead={32}>
-          <Text style={styles.tableHeadClave}>Clave</Text>
-          <Text style={styles.tableHeadDescripcion}>Concepto</Text>
-          <Text style={styles.tableHeadCant}>Cant.</Text>
-          <Text style={styles.tableHeadPUnit}>P. Unit.</Text>
-          <Text style={styles.tableHeadImporte}>Importe</Text>
+          <Text hyphenationCallback={noHyphenation} style={[styles.tableHeaderCell,styles.colQuantity]}>Cantidad</Text>
+          <Text hyphenationCallback={noHyphenation} style={[styles.tableHeaderCell,styles.colUnit]}>Unidad</Text>
+          <Text hyphenationCallback={noHyphenation} style={[styles.tableHeaderCell,styles.colPartNumber]}>Clave</Text>
+          <Text hyphenationCallback={noHyphenation} style={[styles.tableHeaderCell,styles.colProduct]}>Clave ProdServ</Text>
+          <Text hyphenationCallback={noHyphenation} style={[styles.tableHeaderCell,styles.colUnitCode]}>ClaveUnidad</Text>
+          <Text hyphenationCallback={noHyphenation} style={[styles.tableHeaderCell,styles.colDescription]}>Descripción</Text>
+          <Text hyphenationCallback={noHyphenation} style={[styles.tableHeaderCell,styles.colTaxObject]}>Obj. Imp.</Text>
+          <Text hyphenationCallback={noHyphenation} style={[styles.tableHeaderCell,styles.colDiscount]}>Descuento</Text>
+          <Text hyphenationCallback={noHyphenation} style={[styles.tableHeaderCell,styles.colUnitPrice]}>Valor Unitario</Text>
+          <Text hyphenationCallback={noHyphenation} style={[styles.tableHeaderCell,styles.colAmount]}>Importe</Text>
         </View>
         {cfdi.conceptos.map((concepto, index) => (
-          <View key={`${concepto.claveProdServ}-${index}`} style={[styles.tableBody, index % 2 ? { backgroundColor: colors.light } : {}]} wrap={concepto.descripcion.length > 1200}>
-            <View style={styles.cellClave}><Text>{concepto.claveProdServ}</Text><Text style={styles.mutedLine}>Unidad: {concepto.claveUnidad}</Text></View>
-            <Text style={styles.cellDescripcion} hyphenationCallback={noHyphenation}>{concepto.descripcion}{concepto.noIdentificacion ? `\nReferencia: ${concepto.noIdentificacion}` : ""}</Text>
-            <Text style={styles.cellCant}>{new Intl.NumberFormat("es-MX", { maximumFractionDigits: 6 }).format(concepto.cantidad)}</Text>
-            <Text style={styles.cellPUnit}>{formatCurrency(concepto.valorUnitario, cfdi.moneda, true)}</Text>
-            <Text style={styles.cellImporte}>{formatCurrency(concepto.importe, cfdi.moneda)}</Text>
+          <View key={`${concepto.noIdentificacion??index}-${index}`} style={[styles.tableBody, index % 2 ? { backgroundColor: colors.light } : {}]} wrap={concepto.descripcion.length > 1200}>
+            <Text style={[styles.tableCell,styles.colQuantity]}>{new Intl.NumberFormat("es-MX", { maximumFractionDigits: 6 }).format(concepto.cantidad)}</Text>
+            <Text style={[styles.tableCell,styles.colUnit]}>{concepto.unidad??''}</Text>
+            <Text style={[styles.tableCell,styles.colPartNumber]} hyphenationCallback={noHyphenation}>{partNumberLines(concepto.noIdentificacion??'')}</Text>
+            <Text style={[styles.tableCell,styles.colProduct]}>{concepto.claveProdServ}</Text>
+            <Text style={[styles.tableCell,styles.colUnitCode]}>{concepto.claveUnidad}</Text>
+            <Text style={[styles.tableCell,styles.colDescription]} hyphenationCallback={noHyphenation}>{concepto.descripcion}</Text>
+            <Text style={[styles.tableCell,styles.colTaxObject]}>{concepto.objetoImp}</Text>
+            <Text style={[styles.tableCell,styles.colDiscount]}>{concepto.descuento?formatCurrency(concepto.descuento,cfdi.moneda):''}</Text>
+            <Text style={[styles.tableCell,styles.colUnitPrice]}>{formatCurrency(concepto.valorUnitario, cfdi.moneda, true)}</Text>
+            <Text style={[styles.tableCell,styles.colAmount]}>{formatCurrency(concepto.importe, cfdi.moneda)}</Text>
           </View>
         ))}
 
@@ -177,6 +190,10 @@ export function CfdiDocument({ cfdi, proposalNumber, qrDataUrl, fiscalStatus, co
             <Text style={styles.cell}>Subtotal</Text>
             <Text style={styles.cell}>{formatCurrency(cfdi.subTotal, cfdi.moneda)}</Text>
           </View>
+          {cfdi.descuento ? <View style={styles.totalRow}>
+            <Text style={styles.cell}>Descuento</Text>
+            <Text style={styles.cell}>{formatCurrency(cfdi.descuento,cfdi.moneda)}</Text>
+          </View> : null}
           {cfdi.totalImpuestosTrasladados !== null ? (
             <View style={styles.totalRow}>
               <Text style={styles.cell}>Impuestos trasladados</Text>

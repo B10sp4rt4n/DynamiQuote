@@ -12,7 +12,7 @@ export function recurringPreviewDocument(data:RecurringPreview,vatRate:'0'|'0.16
     receptor:{nombre:client.name,rfc:client.rfc??'Pendiente de completar',regimenFiscalReceptor:client.regime??'Pendiente',domicilioFiscalReceptor:client.zip,usoCFDI:client.use??'Pendiente'},
     fecha:at.toISOString(),folio:null,serie:null,formaPago:null,metodoPago:null,lugarExpedicion:data.issuer.zip??'Pendiente',moneda:data.terms.currency!,
     conceptos:data.terms.lines.map(l=>{const ref=references.get(l.lineId);return {cantidad:Number(l.quantity),claveProdServ:ref?.claveProdServ??'Por validar',claveUnidad:ref?.claveUnidad??'Por validar',descripcion:ref?.description??l.description,
-      importe:Number(l.quantity)*Number(l.unitPrice),noIdentificacion:ref?.sku??l.sku,objetoImp:ref?.objetoImp??'Por validar',valorUnitario:Number(l.unitPrice)};}),
+      unidad:ref?.unidad??null,descuento:null,importe:Number(l.quantity)*Number(l.unitPrice),noIdentificacion:ref?.sku??l.sku,objetoImp:ref?.objetoImp??'Por validar',valorUnitario:Number(l.unitPrice)};}),
     cadenaOriginal:'',noCertificado:'',sello:'',timbre:{uuid:'',fechaTimbrado:'',noCertificadoSAT:'',rfcProvCertif:'',selloCFD:'',selloSAT:''},
     tipoDeComprobante:'I',subTotal:Number(net)/100,totalImpuestosTrasladados:Number(tax)/100,total:Number(net+tax)/100};
   const end=new Date(`${data.end}T00:00:00Z`);end.setUTCDate(end.getUTCDate()-1);

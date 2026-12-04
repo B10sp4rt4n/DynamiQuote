@@ -78,6 +78,13 @@ describe("no regenerar prefacturas timbradas", () => {
     mocks.saveDraft.mockResolvedValue(true);
   });
 
+  it('conserva el SKU definido en la propuesta al preparar la emisión',async()=>{
+    const proposal={...proposalFixture,items:[{...proposalFixture.items[0],sku:'MWB_VPM_CM B1'}]};
+    mocks.getProposal.mockResolvedValue(proposal);
+    expect((await POST(request({itemsFingerprint:invoiceBasisFingerprint(proposal)}),ctx)).status).toBe(201);
+    expect(mocks.createDraft.mock.calls[0][0].items[0]).toMatchObject({sku:'MWB_VPM_CM B1',satProductCode:'80101500',unitCode:'E48'});
+  });
+
   it('sends structured origin only for the enabled authenticated company', async () => {
     vi.stubEnv('DIGESTOR_CDC_ORIGIN_ENABLED', 'true');
     vi.stubEnv('DIGESTOR_FISCAL_TENANT_ID', 't1');

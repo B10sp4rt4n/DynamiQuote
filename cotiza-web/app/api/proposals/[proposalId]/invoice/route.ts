@@ -215,6 +215,7 @@ export async function POST(request: Request, context: RouteContext) {
       emitterRegimen,
       emitterRfc,
       items: proposal.items.map((item) => ({
+        sku: item.sku,
         description: item.description,
         quantity: item.quantity,
         satProductCode: classifications.get(item.itemNumber)!.satProductCode,

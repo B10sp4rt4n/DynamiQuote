@@ -290,11 +290,24 @@ describe("explicit fiscal classification transport", () => {
     await createBillingDraft({ currency: "MXN", customerName: "Synthetic", customerRfc: "AAA010101AAA",
       customerRegimen: "601", customerUseCfdi: "G03", customerZip: "01000", emitterName: "Synthetic",
       emitterRfc: "EKU9003173C9", emitterRegimen: "601", placeOfIssue: "01000", paymentMethod: "PUE", paymentForm: "03",
-      items: [{ description: "Synthetic service", quantity: 1.234567, unitPrice: 12.345678, satProductCode: "80101500", unitCode: "E48" }] });
+      items: [{ sku: "NP 01_EXT", description: "Synthetic service", quantity: 1.234567, unitPrice: 12.345678, satProductCode: "80101500", unitCode: "E48" }] });
     expect(JSON.parse(fetchMock.mock.calls[1][1].body).items).toEqual([
-      { description: "Synthetic service", quantity: 1.234567, unit_price: 12.345678, sat_product_code: "80101500", unit_code: "E48", tax_object: "02", tax_rate: 0.16 }
+      { sku: "NP 01_EXT", description: "Synthetic service", quantity: 1.234567, unit_price: 12.345678, sat_product_code: "80101500", unit_code: "E48", tax_object: "02", tax_rate: 0.16 }
     ]);
   });
+});
+
+describe('números de parte persistidos en Digestor',()=>{
+ const originalFetch=global.fetch;
+ afterEach(()=>{clearConfigEnv();global.fetch=originalFetch;vi.restoreAllMocks();});
+ it('lee el SKU exacto persistido para verificarlo antes de timbrar',async()=>{
+  vi.resetModules();setConfigEnv();
+  const fetchMock=vi.fn().mockResolvedValueOnce(jsonResponse({access_token:'synthetic-token',expires_in:3600}))
+   .mockResolvedValueOnce(jsonResponse({id:'d1',items:[{sku:'NP 01_EXT',description:'Licencia',quantity:2,unit_price:80}]}));
+  global.fetch=fetchMock as unknown as typeof fetch;
+  const {getBillingDraft}=await import('./digestor-fiscal');
+  expect((await getBillingDraft('d1')).items).toEqual([{sku:'NP 01_EXT',description:'Licencia',quantity:2,unitPrice:80}]);
+ });
 });
 
 describe("PPD payment transport", () => {

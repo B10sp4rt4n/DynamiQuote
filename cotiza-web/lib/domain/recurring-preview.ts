@@ -13,6 +13,7 @@ export const recurringPreviewReferenceSchema = z.object({
   lines: z.array(z.object({
     lineId: z.string().min(1), sku: z.string().min(1).max(150), description: z.string().min(1).max(1000),
     claveProdServ: z.string().regex(/^\d{8}$/), claveUnidad: z.string().min(1).max(3), objetoImp: z.enum(['01','02','03','04']),
+    unidad: z.string().min(1).max(50).optional(),
   }).strict()).min(1).max(100),
   observationPrefix: z.string().min(1).max(150),
   source: z.object({

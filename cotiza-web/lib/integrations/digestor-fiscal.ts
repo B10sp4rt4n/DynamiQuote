@@ -139,6 +139,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export type DigestorFiscalDraftItem = {
+  sku?: string | null;
   description: string;
   quantity: number;
   satProductCode: string;
@@ -167,6 +168,7 @@ export type CreateBillingDraftInput = {
 };
 
 export type DigestorFiscalDraft = {
+  items?: Array<{sku:string|null;description:string;quantity:number;unitPrice:number}>;
   id: string;
   missingFields: string[];
   readyToStamp: boolean;
@@ -178,6 +180,7 @@ export type DigestorFiscalDraft = {
 };
 
 type RawDraft = {
+  items?: Array<{sku?:string|null;description:string;quantity:number;unit_price:number}>;
   id: string;
   missing_fields: string[];
   ready_to_stamp: boolean;
@@ -190,6 +193,7 @@ type RawDraft = {
 
 function mapDraft(raw: RawDraft): DigestorFiscalDraft {
   return {
+    ...(Array.isArray(raw.items)?{items:raw.items.map(item=>({sku:item.sku??null,description:item.description,quantity:item.quantity,unitPrice:item.unit_price}))}:{}),
     id: raw.id,
     missingFields: raw.missing_fields ?? [],
     readyToStamp: raw.ready_to_stamp,
@@ -216,6 +220,7 @@ export async function createBillingDraft(input: CreateBillingDraftInput): Promis
       emitter_regimen: input.emitterRegimen,
       emitter_rfc: input.emitterRfc,
       items: input.items.map((item) => ({
+        ...(item.sku ? { sku: item.sku } : {}),
         description: item.description,
         quantity: item.quantity,
         sat_product_code: item.satProductCode,
@@ -236,7 +241,7 @@ export async function createBillingDraft(input: CreateBillingDraftInput): Promis
 }
 
 export async function getBillingDraft(draftId: string): Promise<DigestorFiscalDraft> {
-  const raw = await request<RawDraft>(`/v1/billing/drafts/${draftId}`, { method: "GET" });
+  const raw = await request<RawDraft>(`/v1/billing/drafts/${encodeURIComponent(draftId)}`, { method: "GET" });
   return mapDraft(raw);
 }
 
