@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import { hasAnotherBusinessWin } from "./commercial-win-guard";
-import { applicableRules, isSatisfied, mayApprove, winPolicySchema, type WinAction, type WinActor, type WinCase, type WinPolicyVersion, type WinView } from "@/lib/domain/won-consolidation";
+import { applicableRules, isSatisfied, mayApprove, minimumDecisionEvidenceLength, winPolicySchema, type WinAction, type WinActor, type WinCase, type WinPolicyVersion, type WinView } from "@/lib/domain/won-consolidation";
 import { closeDateInstant, earliestCommercialStart, isValidCloseDate, mexicoCalendarDate } from "@/lib/domain/commercial-close-date";
 import { procurementEligibility, validateProcurementBasis, type ProcurementAction, type ProcurementBasis, type ProcurementView } from "@/lib/domain/procurement-draft";
 import { invalidateProcurementInTransaction, prepareProcurementInTransaction, procurementClosureKey, procurementTablesReady, readProcurementDrafts, updateProcurementInTransaction } from "./procurement-store";
@@ -112,7 +112,7 @@ export async function listWinCases(tenantId: string, inputActor: WinActor): Prom
         phase: "consolidation" as const, sentByMe: row.created_by_user_id === actor.userId || current.acceptedBy === actor.userId,
         receivedByMe: current.rules.some(rule => mayApprove(rule, actor, row.created_by_user_id)), requestedAt: current.acceptedAt, requesterName: names.get(current.acceptedBy) ?? "Responsable registrado",
         decisions: current.rules.flatMap(rule => { const decision = current.decisions[rule.id]; return decision ? [{ id: `${current.acceptedAt}:${rule.id}:${decision.actorId}:${decision.decision}:${decision.recordedAt}`, label: rule.label, decision: decision.decision,
-          actorName: names.get(decision.actorId) ?? "Responsable registrado", recordedAt: decision.recordedAt, reason: decision.evidence || "Sin motivo registrado", current: true }] : []; }),
+          actorName: names.get(decision.actorId) ?? "Responsable registrado", recordedAt: decision.recordedAt, reason: decision.evidence || (decision.decision === "approved" ? "Sin comentarios" : "Sin motivo registrado"), current: true }] : []; }),
         projectName: approvalProjectName(row.title, row.proposal_name, row.subject), opportunityNumber: row.opportunity_number,
         amount: row.total_price === null ? null : Number(row.total_price), currency: row.currency,
         acceptedOn: current.acceptedOn, acceptedByName: names.get(current.acceptedBy) ?? "Responsable registrado", state,
@@ -304,7 +304,7 @@ export async function actOnWin(tenantId: string, proposalId: string, inputActor:
           const rule = view.requirements.find(r => r.id === input.ruleId);
           if (!rule || !(input.decision === "waived" ? rule.canWaive : rule.canDecide)) throw new WinError("No eres responsable autorizado de este requisito", 403);
           if (rule.waitingFor.length) throw new WinError("Completa primero las autorizaciones previas");
-          if ((rule.evidenceRequired || input.decision !== "approved") && input.evidence.length < (input.decision === "waived" ? 10 : 3)) throw new WinError("Registra la evidencia o el motivo de la decisión", 422);
+          if (input.evidence.trim().length < minimumDecisionEvidenceLength(input.decision)) throw new WinError("Registra el motivo de la decisión", 422);
           const decisions = { ...current.decisions, [rule.id]: { decision: input.decision, actorId: actor.userId, actorRole: actor.userRole, evidence: input.evidence, recordedAt: now.toISOString() } };
           // A revised prerequisite invalidates every downstream decision transitively.
           const invalid = new Set([rule.id]);

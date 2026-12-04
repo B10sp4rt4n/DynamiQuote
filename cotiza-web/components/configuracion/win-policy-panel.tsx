@@ -11,7 +11,7 @@ export function WinPolicyPanel({ initial, tenantId, tenantName, users }: { initi
   function change(id: string, value: Partial<WinRule>) { setPolicy({ ...policy, rules: policy.rules.map(r => r.id === id ? { ...r, ...value } : r) }); setMessage(null); }
   function add() {
     setPolicy({ ...policy, rules: [...policy.rules, { id: `regla_${crypto.randomUUID().slice(0, 8)}`, label: "Validación financiera", approverRoles: ["owner"], approverUserIds: [],
-      allowSelfApproval: false, evidenceRequired: true, allowWaiver: false, dependsOn: [], minimumAmount: null, currency: null }] }); setMessage(null);
+      allowSelfApproval: false, evidenceRequired: false, allowWaiver: false, dependsOn: [], minimumAmount: null, currency: null }] }); setMessage(null);
   }
   async function save(event: FormEvent) {
     event.preventDefault(); setError(null); setMessage(null);
@@ -30,6 +30,7 @@ export function WinPolicyPanel({ initial, tenantId, tenantName, users }: { initi
     <h1 className="text-2xl font-semibold">Reglas para consolidar ganada</h1>
     <p className="text-sm">Empresa: <strong>{tenantName}</strong>. Configura los OK mínimos antes de consolidar y continuar hacia compras.</p>
     <p className="text-sm text-zinc-600">Sin requisitos adicionales se usa la regla mínima: aceptación del cliente. Los circuitos abiertos conservan la política aplicada; los cierres anteriores se mantienen.</p>
+    <p className="text-sm text-zinc-700">La persona responsable autoriza con «Autorizo» y puede agregar comentarios opcionales. Se registran su usuario, fecha y versión de la propuesta. Los rechazos y las excepciones requieren un motivo.</p>
     <form onSubmit={save} className="space-y-4">
       <label className="flex min-h-11 items-start gap-2 rounded-lg border border-zinc-300 p-3 text-sm">
         <input type="checkbox" disabled={disabled} checked={policy.customerEvidenceRequired ?? false} onChange={e => { setPolicy({ ...policy, customerEvidenceRequired: e.target.checked }); setMessage(null); }} />
@@ -60,7 +61,7 @@ export function WinPolicyPanel({ initial, tenantId, tenantName, users }: { initi
           {users.length ? <details><summary className="min-h-11 cursor-pointer py-2">Asignar personas específicas</summary><div className="space-y-1">{users.map(user => <label key={user.userId} className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={rule.approverUserIds.includes(user.userId)} onChange={e => change(rule.id, { approverUserIds: e.target.checked ? [...rule.approverUserIds, user.userId] : rule.approverUserIds.filter(id => id !== user.userId) })} />{user.name}</label>)}</div></details> : null}
         </div>
         <div className="space-y-1 text-sm">{([
-          ["allowSelfApproval", "Permitir que el vendedor dé su propio OK"], ["evidenceRequired", "Exigir evidencia o referencia documental"], ["allowWaiver", "Permitir excepción justificada por owner o superadmin"],
+          ["allowSelfApproval", "Permitir que el vendedor autorice su propia propuesta"], ["allowWaiver", "Permitir excepción justificada por owner o superadmin"],
         ] as const).map(([key, label]) => <label key={key} className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={rule[key]} onChange={e => change(rule.id, { [key]: e.target.checked })} />{label}</label>)}</div>
         <div className="flex flex-wrap items-end gap-3">
           <label className="block max-w-full text-sm font-medium">Aplicar desde este importe (opcional)

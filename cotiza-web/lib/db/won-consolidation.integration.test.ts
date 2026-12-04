@@ -99,9 +99,16 @@ suite("consolidation with actual PostgreSQL transactions", () => {
     expect((await api.getWinView("a", "p", financial)).document).toMatchObject({ projectName: "Synthetic", opportunityNumber: "OPP-SYNTHETIC" });
   });
   it("serializes decisions, records rejection without losing the deal and clears downstream OKs", async () => {
-    const input = { action: "decide" as const, expectedRevision: 1, ruleId: "finance", decision: "approved" as const, evidence: "Crédito aprobado" };
+    const input = { action: "decide" as const, expectedRevision: 1, ruleId: "finance", decision: "approved" as const, evidence: "" };
+    for (const evidence of ["", "  ", "OK"]) await expect(api.actOnWin("a", "p", financial, { ...input, decision: "rejected", evidence })).rejects.toMatchObject({ status: 422 });
+    const fingerprint = (await api.getWinView("a", "p", financial)).case!.fingerprint;
     const concurrent = await Promise.allSettled([api.actOnWin("a", "p", financial, input), api.actOnWin("a", "p", financial, input)]);
     expect(concurrent.filter(r => r.status === "fulfilled")).toHaveLength(1);
+    const authorized = (await api.getWinView("a", "p", financial)).case!;
+    expect(authorized.fingerprint).toBe(fingerprint);
+    expect(authorized.decisions.finance).toMatchObject({ decision: "approved", actorId: "finance", actorRole: "admin", evidence: "" });
+    expect(authorized.decisions.finance!.recordedAt).toBeTruthy();
+    expect((await api.listWinCases("a", financial)).find(item => item.proposalId === "p")?.decisions?.find(item => item.decision === "approved")?.reason).toBe("Sin comentarios");
     expect((await api.getApprovalNotices("a", legal)).map(n => n.proposalId)).toEqual(["p"]);
     expect(await api.getApprovalNotices("a", financial)).toEqual([]);
     await api.actOnWin("a", "p", legal, { action: "decide", expectedRevision: 2, ruleId: "legal", decision: "approved", evidence: "Contrato firmado" });

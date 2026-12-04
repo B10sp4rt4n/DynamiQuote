@@ -35,6 +35,61 @@ async function fill(el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectEleme
   await act(async () => { Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(el, value); el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? "change" : "input", { bubbles: true })); });
 }
 async function submit() { await act(async () => container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }))); }
+function pendingApproval(evidenceRequired: boolean): WinView {
+  const rule = { id: "owner_approval", label: "Autorización del propietario", approverRoles: [] as const, approverUserIds: ["approver"],
+    allowSelfApproval: true, evidenceRequired, allowWaiver: false, dependsOn: [], minimumAmount: null, currency: null };
+  return { ...view(), state: "pending", canRecordAcceptance: false,
+    case: { revision: 1, policyRevision: 3, rules: [{ ...rule, approverRoles: [] }], fingerprint: "a".repeat(64), acceptedOn: "2026-11-27",
+      acceptedAt: "2026-11-27T18:00:00Z", acceptedBy: "seller", acceptanceEvidence: "Cliente confirmó", decisions: {}, consolidatedAt: null, cancelledAt: null },
+    requirements: [{ ...rule, approverRoles: [], decision: null, canDecide: true, canWaive: false, waitingFor: [] }] };
+}
+it.each([
+  { legacyEvidenceRequired: true, comment: "" }, { legacyEvidenceRequired: false, comment: "" },
+  { legacyEvidenceRequired: true, comment: "Referencia opcional" },
+])("authorizes the current revision with optional comments ($legacyEvidenceRequired, '$comment')", async ({ legacyEvidenceRequired, comment }) => {
+  const pending = pendingApproval(legacyEvidenceRequired);
+  m.fetch.mockResolvedValueOnce(response(pending)); await render();
+  const ok = () => [...container.querySelectorAll("button")].find(button => button.textContent === "Autorizo")!;
+  const notes = field("Comentarios");
+  expect(ok().disabled).toBe(false); expect(container.textContent).toContain("opcionales para autorizar");
+  const hint = document.getElementById(ok().getAttribute("aria-describedby")!)!;
+  expect(hint.textContent).toContain("Al pulsar «Autorizo», tu autorización queda registrada con tu usuario, fecha y versión de la propuesta");
+  expect(hint.textContent).toContain("Los comentarios son opcionales");
+  expect(notes.getAttribute("aria-describedby")).toBe(hint.id);
+  expect([...container.querySelectorAll("button")].find(button => button.textContent === "Observar / rechazar")!.disabled).toBe(true);
+  await fill(notes, comment); expect(ok().disabled).toBe(false);
+  const decision = { decision: "approved" as const, actorId: "approver", actorRole: "owner", recordedAt: "2026-12-04T18:00:00Z", evidence: comment };
+  m.fetch.mockResolvedValueOnce(response({ ...pending, case: { ...pending.case!, revision: 2, decisions: { owner_approval: decision } },
+    requirements: [{ ...pending.requirements[0], decision }] }));
+  await act(async () => ok().click());
+  expect(JSON.parse(m.fetch.mock.calls[1][1].body)).toEqual({ action: "decide", expectedRevision: 1, ruleId: "owner_approval", decision: "approved", evidence: comment });
+  expect(container.textContent).toContain("Autorizada"); expect(container.textContent).toContain(comment || "Sin comentarios");
+});
+it("still requires a reason to reject or authorize an exception", async () => {
+  const pending = pendingApproval(true); pending.requirements[0]!.canWaive = true;
+  m.fetch.mockResolvedValueOnce(response(pending)); await render();
+  const button = (label: string) => [...container.querySelectorAll("button")].find(item => item.textContent === label)!;
+  const notes = field("Comentarios");
+  await fill(notes, "OK");
+  expect(button("Autorizo").disabled).toBe(false); expect(button("Observar / rechazar").disabled).toBe(true); expect(button("Autorizar excepción").disabled).toBe(true);
+  await fill(notes, "Falta OC");
+  expect(button("Observar / rechazar").disabled).toBe(false); expect(button("Autorizar excepción").disabled).toBe(true);
+  await fill(notes, "Excepción justificada"); expect(button("Autorizar excepción").disabled).toBe(false);
+});
+it("explains why Autorizo is disabled after an uncertain save and restores it after reloading", async () => {
+  m.fetch.mockResolvedValueOnce(response(pendingApproval(false))); await render();
+  const ok = () => [...container.querySelectorAll("button")].find(button => button.textContent === "Autorizo")!;
+  expect(ok().disabled).toBe(false); expect(container.textContent).toContain("opcionales para autorizar");
+  const reject = [...container.querySelectorAll("button")].find(button => button.textContent === "Observar / rechazar")!;
+  expect(reject.disabled).toBe(true);
+  m.fetch.mockRejectedValueOnce(new Error("Respuesta perdida")); await act(async () => ok().click());
+  expect(ok().disabled).toBe(true);
+  expect(container.textContent).toContain("Las acciones están deshabilitadas porque no se pudo confirmar el guardado");
+  m.fetch.mockResolvedValueOnce(response(pendingApproval(false)));
+  await act(async () => [...container.querySelectorAll("button")].find(button => button.textContent === "Recargar autorizaciones")!.click());
+  expect(ok().disabled).toBe(false);
+  expect(container.textContent).not.toContain("Las acciones están deshabilitadas");
+});
 it("identifies the exact revision and records pasted WhatsApp context with the named customer", async () => {
   await render(); expect(container.textContent).toContain("Renovación · Revisión 2");
   const button = () => container.querySelector<HTMLButtonElement>("form button:not([type])")!;

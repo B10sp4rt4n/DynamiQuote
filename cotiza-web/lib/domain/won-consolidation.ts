@@ -7,6 +7,7 @@ export const winRuleSchema = z.object({
   approverRoles: z.array(z.enum(["owner", "admin", "user", "superadmin"])).max(4),
   approverUserIds: z.array(z.string().min(1).max(200)).max(30),
   allowSelfApproval: z.boolean(),
+  // Retained for historical policy snapshots; authorization comments are optional.
   evidenceRequired: z.boolean(),
   allowWaiver: z.boolean(),
   dependsOn: z.array(z.string()).max(20),
@@ -70,6 +71,11 @@ export const winActionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.enum(["consolidate", "cancel"]), expectedRevision: z.number().int().positive() }).strict(),
 ]);
 export type WinAction = z.infer<typeof winActionSchema>;
+export function minimumDecisionEvidenceLength(decision: WinDecision["decision"]) {
+  if (decision === "waived") return 10;
+  if (decision === "rejected") return 3;
+  return 0;
+}
 export function isSatisfied(decision?: WinDecision | null) { return decision?.decision === "approved" || decision?.decision === "waived"; }
 export function mayApprove(rule: WinRule, actor: WinActor, sellerId: string | null) {
   return (rule.allowSelfApproval || (sellerId !== null && sellerId !== actor.userId))

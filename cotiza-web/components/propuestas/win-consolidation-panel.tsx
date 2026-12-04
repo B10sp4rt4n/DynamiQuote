@@ -1,9 +1,9 @@
 "use client";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { mexicoCalendarDate } from "@/lib/domain/commercial-close-date";
-import { isSatisfied, type WinAction, type WinView } from "@/lib/domain/won-consolidation";
+import { isSatisfied, minimumDecisionEvidenceLength, type WinAction, type WinView } from "@/lib/domain/won-consolidation";
 import { CUSTOMER_CONFIRMATION_CHANNELS, type CustomerConfirmationInput } from "@/lib/domain/customer-confirmation";
 import { customerEmailPreviewSchema, type CustomerEmailPreview } from "@/lib/domain/customer-email";
 import { CustomerEmailSummary } from "./customer-email-summary";
@@ -34,6 +34,7 @@ function PurchaseOrderFields({ file, number, disabled, onFile, onNumber }: {
 }
 export function WinConsolidationPanel({ proposalId, tenantId }: { proposalId: string; tenantId?: string }) {
   const router = useRouter();
+  const decisionHelpId = useId();
   const [view, setView] = useState<WinView | null>(null), [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false), [uncertain, setUncertain] = useState(false);
   const [acceptedOn, setAcceptedOn] = useState(mexicoCalendarDate(new Date())), [evidence, setEvidence] = useState("");
@@ -152,6 +153,8 @@ export function WinConsolidationPanel({ proposalId, tenantId }: { proposalId: st
   const evidenceRequired = view?.state === "evidence_pending" ? view.case?.customerEvidenceRequired : view?.policy.customerEvidenceRequired;
   return <section className="space-y-3 rounded-xl border border-blue-200 bg-blue-50 p-4 text-zinc-900 [color-scheme:light]" aria-label="Consolidación de ganada">
     <h2 className="text-lg font-semibold text-zinc-900">Consolidación de ganada</h2>
+    {busy ? <p role="status" className="text-sm font-medium text-blue-950">Guardando cambios…</p> : null}
+    {uncertain ? <p role="status" className="text-sm font-medium text-amber-950">Las acciones están deshabilitadas porque no se pudo confirmar el guardado. Pulsa «Recargar autorizaciones» para consultar el estado antes de continuar.</p> : null}
     {!view && !error ? <p role="status">Consultando autorizaciones…</p> : null}
     {view ? <>
       <p role="status" className="font-medium text-blue-950">{STATES[view.state]}</p>
@@ -230,18 +233,25 @@ export function WinConsolidationPanel({ proposalId, tenantId }: { proposalId: st
         <button disabled={disabled || !purchaseOrderFile} className="min-h-11 rounded-lg bg-blue-800 px-4 py-2 font-medium text-white disabled:opacity-50">{view.case?.purchaseOrder ? "Sustituir PO del cliente" : "Guardar PO del cliente"}</button>
       </form> : null}
       {view.requirements.length ? <ul className="space-y-3">{view.requirements.map(rule => <li key={rule.id} className="min-w-0 break-words rounded-lg border border-zinc-200 bg-white p-3 text-sm">
-        <h3 className="font-semibold text-zinc-950">{rule.label} · {rule.decision?.decision === "approved" ? "OK" : rule.decision?.decision === "waived" ? "Excepción autorizada" : rule.decision?.decision === "rejected" ? "Observado" : "Pendiente"}</h3>
+        <h3 className="font-semibold text-zinc-950">{rule.label} · {rule.decision?.decision === "approved" ? "Autorizada" : rule.decision?.decision === "waived" ? "Excepción autorizada" : rule.decision?.decision === "rejected" ? "Observado" : "Pendiente"}</h3>
         <p className="mt-1 text-zinc-700">Responsables: {[...rule.approverRoles.map(role => role === "user" ? "Usuarios de la empresa" : role), ...rule.approverUserIds.map(id => view.people?.[id] ?? "Persona designada")].join(", ")}. {rule.allowSelfApproval ? "Permite autorizar al propio vendedor." : "Requiere una persona distinta del vendedor."}</p>
         {rule.waitingFor.length ? <p className="mt-1 text-amber-900">Esperando: {rule.waitingFor.map(id => view.requirements.find(r => r.id === id)?.label ?? id).join(", ")}</p> : null}
-        {rule.decision ? <p className="mt-2 whitespace-pre-wrap text-zinc-700">{view.people?.[rule.decision.actorId] ?? "Responsable registrado"} · {date(rule.decision.recordedAt)} · {rule.decision.evidence || "Sin evidencia requerida"}</p> : null}
+        {rule.decision ? <p className="mt-2 whitespace-pre-wrap text-zinc-700">{view.people?.[rule.decision.actorId] ?? "Responsable registrado"} · {date(rule.decision.recordedAt)} · {rule.decision.evidence || "Sin comentarios"}</p> : null}
         {(rule.canDecide || rule.canWaive) && !rule.waitingFor.length ? <div className="mt-3 space-y-2">
-          <label className="block font-medium">Evidencia o motivo: {rule.label}
+          <label className="block font-medium">Comentarios: {rule.label}{rule.canDecide ? " · opcionales para autorizar" : " · motivo obligatorio para autorizar excepción"}
             <textarea maxLength={2000} disabled={disabled} value={decisionNotes[rule.id] ?? ""} onChange={e => setDecisionNotes({ ...decisionNotes, [rule.id]: e.target.value })}
-              className="mt-1 w-full rounded-lg border border-zinc-400 p-2 text-zinc-900" /></label>
+              aria-describedby={`${decisionHelpId}-${rule.id}`}
+              placeholder={rule.canDecide ? "Agrega un comentario si lo necesitas. Para rechazar o autorizar una excepción, explica el motivo." : "Explica el motivo de la excepción."}
+              className="mt-1 w-full rounded-lg border border-zinc-400 bg-white p-2 text-zinc-900 placeholder:text-zinc-600" /></label>
+          <p id={`${decisionHelpId}-${rule.id}`} aria-live="polite" className="text-sm font-medium text-zinc-800">
+            {rule.canDecide ? "Al pulsar «Autorizo», tu autorización queda registrada con tu usuario, fecha y versión de la propuesta. Los comentarios son opcionales. Para observar o rechazar, debes explicar el motivo (mínimo 3 caracteres)." : null}
+            {rule.canWaive ? " Para autorizar una excepción, debes explicar el motivo (mínimo 10 caracteres)." : null}
+          </p>
           <div className="flex flex-wrap gap-2">{(["approved", "rejected", "waived"] as const).filter(d => d === "waived" ? rule.canWaive : rule.canDecide).map(decision => <button type="button" key={decision}
-            disabled={disabled || ((rule.evidenceRequired || decision !== "approved") && (decisionNotes[rule.id] ?? "").trim().length < (decision === "waived" ? 10 : 3))}
+            disabled={disabled || (decisionNotes[rule.id] ?? "").trim().length < minimumDecisionEvidenceLength(decision)}
+            aria-describedby={`${decisionHelpId}-${rule.id}`}
             onClick={() => void submit({ action: "decide", expectedRevision: view.case!.revision, ruleId: rule.id, decision, evidence: decisionNotes[rule.id] ?? "" })}
-            className="min-h-11 rounded-lg border border-zinc-400 px-3 py-2 font-medium text-zinc-900 disabled:opacity-50">{decision === "approved" ? "Dar OK" : decision === "rejected" ? "Observar / rechazar" : "Autorizar excepción"}</button>)}</div>
+            className="min-h-11 rounded-lg border border-zinc-400 px-3 py-2 font-medium text-zinc-900 disabled:opacity-50">{decision === "approved" ? "Autorizo" : decision === "rejected" ? "Observar / rechazar" : "Autorizar excepción"}</button>)}</div>
         </div> : null}
       </li>)}</ul> : null}
       {view.canConsolidate ? <button type="button" disabled={disabled} onClick={() => void submit({ action: "consolidate", expectedRevision: view.case!.revision })}
