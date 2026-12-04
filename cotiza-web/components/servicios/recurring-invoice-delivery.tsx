@@ -32,10 +32,12 @@ export function RecurringInvoiceDelivery({tenantId,agreementId,start,stamped,dis
    {busy?<p role="status">{data?'Enviando factura…':'Consultando registro de envío…'}</p>:null}
    {error?<p role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3">{error}</p>:null}
    {data?.recipient?<p><span className="font-semibold">Para: </span>{data.recipient.name} · {data.recipient.email}</p>:null}
+   {data?.cc?.length?<p><span className="font-semibold">Copia para quien confirma el envío: </span>{data.cc.join(', ')}</p>:null}
    {data?.invoice?<p>Factura: <strong>{data.invoice.number}</strong> · Total: {data.invoice.total.toFixed(2)} {data.invoice.currency}<br/>Adjuntos: factura PDF y XML timbrado.</p>:null}
    {data?.delivery?<div role="status" className="rounded-lg bg-zinc-100 p-3 text-sm">
     <p className="font-semibold">{statuses[data.delivery.status]}</p>
     <p>{new Date(data.delivery.updatedAt).toLocaleString('es-MX',{timeZone:'America/Mexico_City'})} · {data.delivery.recipient.email}</p>
+    {data.delivery.cc?.length?<p>CC registrada: {data.delivery.cc.join(', ')}</p>:null}
     {data.delivery.status==='sent'?<p>La aceptación del proveedor no confirma que el destinatario haya leído el correo.</p>:null}
    </div>:null}
    {data?.blockedReason?<p className="text-sm text-amber-950">{data.blockedReason}</p>:null}

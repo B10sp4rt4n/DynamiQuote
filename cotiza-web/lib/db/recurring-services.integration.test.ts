@@ -51,7 +51,8 @@ suite('Recurring pilot PostgreSQL and HTTP',()=>{
    INSERT INTO app_users VALUES('synthetic-operator','${tenantId}','admin',true);
    INSERT INTO clients VALUES('synthetic-client','${tenantId}','Cliente sintético',true,'Administradora principal','admin@example.test'),('foreign','other','Otro cliente',true,'Ajeno','foreign@example.test'),('same-tenant-other-client','${tenantId}','Segundo cliente',true,NULL,NULL);
    INSERT INTO client_contacts VALUES('billing-contact','synthetic-client','${tenantId}','Ana','Prueba','billing@example.test'),('without-email','synthetic-client','${tenantId}','Sin','Correo',NULL),('foreign-contact','foreign','other','Otro','Tenant','other@example.test'),('other-client-contact','same-tenant-other-client','${tenantId}','Otro','Cliente','otherclient@example.test');`);
-  await db.exec(`ALTER TABLE tenants ADD rfc text;UPDATE tenants SET rfc='AAA010101AAA';
+  await db.exec(`ALTER TABLE app_users ADD email text DEFAULT 'operator@example.test';
+   ALTER TABLE tenants ADD rfc text;UPDATE tenants SET rfc='AAA010101AAA';
    ALTER TABLE tenants ADD name text DEFAULT 'Emisor sintético';ALTER TABLE tenants ADD razon_social text;ALTER TABLE tenants ADD fiscal_regime text;ALTER TABLE tenants ADD fiscal_zip_code text;
    ALTER TABLE clients ADD fiscal_regime text;ALTER TABLE clients ADD zip_code text;ALTER TABLE clients ADD cfdi_use text;
    ALTER TABLE clients ADD rfc text;UPDATE clients SET rfc='BBB010101BBB';
@@ -86,6 +87,7 @@ suite('Recurring pilot PostgreSQL and HTTP',()=>{
   Object.values(f).forEach(mock=>mock.mockReset());f.enabled.mockReturnValue(true);
   mail.send.mockReset();mail.config.mockReset();mail.send.mockResolvedValue({data:{id:'synthetic-email'},error:null});mail.config.mockResolvedValue({from:'Facturas <billing@example.test>',client:{emails:{send:mail.send}}});
   await db.exec("UPDATE client_contacts SET email='billing@example.test' WHERE contact_id='billing-contact'");
+  await db.exec("UPDATE app_users SET email='operator@example.test'");
   f.validate.mockImplementation(async(items)=>({valid:true,catalog:{sourceSha256:'b'.repeat(64)},items:items.map((item:{itemNumber:number;satProductCode:string;unitCode:string})=>({itemNumber:item.itemNumber,valid:true,product:{valid:true,code:item.satProductCode},unit:{valid:true,code:item.unitCode}}))}));
   f.create.mockImplementation(async input=>{const result={id:'draft-'+randomUUID(),missingFields:[],readyToStamp:true,status:'draft',stampStatus:'pending',subtotal:250.5,taxes:40.08,total:290.58,
    items:input.items.map((l:{sku:string;description:string;quantity:number;unitPrice:number})=>({...l}))};f.get.mockResolvedValue(result);return result;});
@@ -199,9 +201,9 @@ suite('Recurring pilot PostgreSQL and HTTP',()=>{
   expect(preview.blockedReason).toBeNull();
   const action={start:'2030-01-31',confirmationKey:preview.confirmationKey,confirm:true};
   const result=await sendRecurringInvoice(actor,a.id,action);
-  expect(result.delivery).toMatchObject({status:'sent',providerId:'synthetic-email',recipient:{email:'billing@example.test'},updatedBy:actor.actorId});
+  expect(result.delivery).toMatchObject({status:'sent',providerId:'synthetic-email',recipient:{email:'billing@example.test'},cc:['operator@example.test'],updatedBy:actor.actorId});
   expect(mail.send).toHaveBeenCalledTimes(1);
-  const [payload,options]=mail.send.mock.calls[0];expect(payload.to).toEqual(['billing@example.test']);expect(payload.cc).toBeUndefined();
+  const [payload,options]=mail.send.mock.calls[0];expect(payload.to).toEqual(['billing@example.test']);expect(payload.cc).toEqual(['operator@example.test']);
   expect(payload.attachments.map((a:{contentType:string})=>a.contentType)).toEqual(['application/pdf','application/xml']);
   expect(payload.attachments[0].content.subarray(0,4).toString()).toBe('%PDF');
   expect(payload.attachments[1].content.toString('base64')).toBe(before.xmlBase64);
@@ -224,6 +226,26 @@ suite('Recurring pilot PostgreSQL and HTTP',()=>{
   await db.query("UPDATE client_contacts SET email=NULL WHERE contact_id='billing-contact'");
   expect((await getRecurringInvoiceDelivery(actor,b.id,'2030-01-31')).blockedReason).toContain('correo válido');
   expect(mail.send).not.toHaveBeenCalled();
+ });
+ it('binds the CC to the confirming user and rejects a changed email or browser-supplied copy',async()=>{
+  const a=await stampedForDelivery(),view=await getRecurringInvoiceDelivery(actor,a.id,'2030-01-31');
+  expect(view.cc).toEqual(['operator@example.test']);
+  const action={start:'2030-01-31',confirmationKey:view.confirmationKey,confirm:true};
+  await expect(sendRecurringInvoice(actor,a.id,{...action,cc:['outsider@example.test']})).rejects.toThrow();
+  await db.query("UPDATE app_users SET email='newoperator@example.test' WHERE user_id=$1",[actor.actorId]);
+  await expect(sendRecurringInvoice(actor,a.id,action)).rejects.toMatchObject({status:409});expect(mail.send).not.toHaveBeenCalled();
+  const refreshed=await getRecurringInvoiceDelivery(actor,a.id,'2030-01-31');expect(refreshed.cc).toEqual(['newoperator@example.test']);
+  await sendRecurringInvoice(actor,a.id,{...action,confirmationKey:refreshed.confirmationKey});
+  expect(mail.send.mock.calls[0][0].cc).toEqual(['newoperator@example.test']);
+ });
+ it('requires a valid actor email and avoids duplicate mailboxes when the actor is also the main recipient',async()=>{
+  const a=await stampedForDelivery();await db.query('UPDATE app_users SET email=NULL WHERE user_id=$1',[actor.actorId]);
+  const blocked=await getRecurringInvoiceDelivery(actor,a.id,'2030-01-31');expect(blocked.blockedReason).toContain('correo de tu usuario');
+  await expect(sendRecurringInvoice(actor,a.id,{start:'2030-01-31',confirmationKey:blocked.confirmationKey,confirm:true})).rejects.toMatchObject({status:409});
+  await db.query("UPDATE app_users SET email='BILLING@example.test' WHERE user_id=$1",[actor.actorId]);
+  const view=await getRecurringInvoiceDelivery(actor,a.id,'2030-01-31');expect(view.cc).toEqual([]);expect(view.blockedReason).toBeNull();
+  await sendRecurringInvoice(actor,a.id,{start:'2030-01-31',confirmationKey:view.confirmationKey,confirm:true});
+  expect(mail.send).toHaveBeenCalledTimes(1);expect(mail.send.mock.calls[0][0].to).toEqual(['billing@example.test']);expect(mail.send.mock.calls[0][0].cc).toBeUndefined();
  });
  it('retains an uncertain email response and prevents another send, while allowing only explicit re-sends after confirmed acceptance',async()=>{
   const a=await stampedForDelivery(),view=await getRecurringInvoiceDelivery(actor,a.id,'2030-01-31');

@@ -42,13 +42,14 @@ it('withdraws only an unissued draft through a deliberate action before changing
  expect(JSON.parse(fetcher.mock.calls[1][1].body)).toEqual({action:'reopen',start:'2030-01-01',expectedRevision:2});
  expect(host.querySelector('a[href*="document=pdf"]')).toBeNull();
 });
-const delivery=():InvoiceDeliveryView=>({recipient:{contactId:'registered',name:'Ana Registrada',email:'admin@example.test'},confirmationKey:'a'.repeat(64),blockedReason:null,
+const delivery=():InvoiceDeliveryView=>({recipient:{contactId:'registered',name:'Ana Registrada',email:'admin@example.test'},cc:['operator@example.test'],confirmationKey:'a'.repeat(64),blockedReason:null,
  invoice:{uuid:'saved-uuid',number:'QA-119',currency:'MXN',total:3109.96},delivery:null});
 it('shows the registered recipient and attachments before a separate explicit invoice email confirmation',async()=>{
  respond(invoice('stamped'));await mount();expect(fetcher).toHaveBeenCalledTimes(1);
  fetcher.mockResolvedValueOnce({ok:true,json:async()=>delivery()});await act(async()=>button('Enviar factura al contacto').click());
  expect(fetcher.mock.calls[1][0]).toContain('/invoice/delivery?start=2030-01-01');expect(fetcher.mock.calls[1][1].method).toBeUndefined();
  expect(host.textContent).toContain('Ana Registrada · admin@example.test');expect(host.textContent).toContain('factura PDF y XML timbrado');
+ expect(host.textContent).toContain('Copia para quien confirma el envío: operator@example.test');
  expect(fetcher.mock.calls.filter(([,init])=>init.method==='POST')).toHaveLength(0);
  fetcher.mockResolvedValueOnce({ok:true,json:async()=>({...delivery(),confirmationKey:'b'.repeat(64),delivery:{revision:2,status:'sent',providerId:'email-1',updatedAt:'2030-01-02T18:00:00Z',updatedBy:'operator',recipient:delivery().recipient}})});
  await act(async()=>button('Confirmar envío').click());
