@@ -84,6 +84,9 @@ suite('Recurring pilot PostgreSQL and HTTP',()=>{
   f.create.mockImplementation(async input=>{const result={id:'draft-'+randomUUID(),missingFields:[],readyToStamp:true,status:'draft',stampStatus:'pending',subtotal:250.5,taxes:40.08,total:290.58,
    items:input.items.map((l:{sku:string;description:string;quantity:number;unitPrice:number})=>({...l}))};f.get.mockResolvedValue(result);return result;});
   await db.exec(`RESET ROLE;UPDATE tenant_capabilities SET enabled=true;UPDATE app_users SET active=true,role='admin',tenant_id='${tenantId}';UPDATE clients SET active=true;UPDATE clients SET company='Cliente sintético' WHERE client_id='synthetic-client';UPDATE tenants SET fiscal_regime=NULL,fiscal_zip_code=NULL;UPDATE clients SET fiscal_regime=NULL,zip_code=NULL,cfdi_use=NULL;`);
+  // Scheduler batches must see only this test's opted-in agreements. Historical
+  // fixtures remain readable, but must not consume the ten-agreement cron batch.
+  await db.exec("UPDATE recurring_agreements SET status='paused' WHERE status='active'");
   m.transaction.mockImplementation(callback=>db.transaction(async tx=>{await tx.exec('SET LOCAL ROLE recurring_ci_runtime');return callback({
    $queryRaw:async(strings:TemplateStringsArray,...values:unknown[])=>{const result=await query(tx)(strings,...values);if(strings.join('').includes('FOR SHARE OF t,c,u'))await afterAuthorization?.();return result.rows;},
    $executeRaw:async(strings:TemplateStringsArray,...values:unknown[])=>{if(failAudit&&strings.join('').includes('INSERT INTO recurring_events'))throw Error('Synthetic audit failure');return (await query(tx)(strings,...values)).affectedRows??0;},
