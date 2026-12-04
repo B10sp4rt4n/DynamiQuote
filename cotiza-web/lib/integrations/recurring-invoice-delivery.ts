@@ -28,6 +28,12 @@ async function state(tx:Tx,actor:RecurringActor,id:string,start:string){
  const email=base.recipient?.email.trim()??'';
  const recipient=base.terms.documents?.delivery==='assigned_contact'&&base.terms.documents.recipientContactId&&z.email().safeParse(email).success
   ?{contactId:base.terms.documents.recipientContactId,name:base.recipient?.name??'',email}:null;
+ // The actor comes from the authorized session. Neither To nor CC is accepted
+ // from the browser, and the copy is reviewed again immediately before dispatch.
+ const users=await tx.$queryRaw<{email:string|null}[]>`SELECT email FROM app_users WHERE user_id=${actor.actorId} AND active=true`;
+ const actorEmail=users[0]?.email?.trim()??'';
+ const validActorEmail=z.email().safeParse(actorEmail).success;
+ const cc=validActorEmail&&actorEmail.toLowerCase()!==recipient?.email.toLowerCase()?[actorEmail]:[];
  let blockedReason:string|null=null;
  let invoice:InvoiceDeliveryView['invoice']=null;
  if(record?.status!=='stamped'||!record.uuid||!record.xmlBase64)blockedReason='El envío se habilita cuando la factura esté timbrada.';
@@ -46,10 +52,11 @@ async function state(tx:Tx,actor:RecurringActor,id:string,start:string){
   WHERE tenant_id=${actor.tenantId} AND client_id=${base.terms.clientId} AND active=true`;
  if(!active.length)blockedReason='La cuenta está inactiva.';
  if(!recipient)blockedReason='Asigna un administrador con correo válido en el acuerdo de esta cuenta.';
+ if(!validActorEmail)blockedReason='Completa el correo de tu usuario en Cotiza para recibir la copia del envío.';
  if(latest&&['sending','unknown'].includes(latest.status))blockedReason='Hay un envío pendiente de confirmar. Revisa el registro antes de intentar otro.';
- const confirmationKey=hash(JSON.stringify([actor.tenantId,id,start,record?.revision,record?.uuid,record?.xmlBase64?hash(Buffer.from(record.xmlBase64,'base64')):null,recipient,latest?.revision??0]));
- const view:InvoiceDeliveryView={recipient,confirmationKey,blockedReason,invoice,delivery:latest?{
-  revision:latest.revision,status:latest.status,providerId:latest.providerId,updatedAt:latest.updatedAt,recipient:latest.recipient,updatedBy:latest.updatedBy}:null};
+ const confirmationKey=hash(JSON.stringify([actor.tenantId,actor.actorId,id,start,record?.revision,record?.uuid,record?.xmlBase64?hash(Buffer.from(record.xmlBase64,'base64')):null,recipient,cc,latest?.revision??0]));
+ const view:InvoiceDeliveryView={recipient,cc,confirmationKey,blockedReason,invoice,delivery:latest?{
+  revision:latest.revision,status:latest.status,providerId:latest.providerId,updatedAt:latest.updatedAt,recipient:latest.recipient,cc:latest.cc,updatedBy:latest.updatedBy}:null};
  return {view,record,latest};
 }
 function date(start:string){return new Intl.DateTimeFormat('es-MX',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(`${start}T00:00:00Z`));}
@@ -77,7 +84,7 @@ export async function sendRecurringInvoice(actor:RecurringActor,id:string,raw:un
   await lock(tx,actor,id);const current=await state(tx,actor,id,action.start);
   if(current.view.blockedReason||current.view.confirmationKey!==action.confirmationKey)throw new RecurringError('El envío cambió. Actualiza su estado antes de continuar',409);
   return appendInvoiceDelivery(tx,actor,id,{schemaVersion:1,start:action.start,revision:(current.latest?.revision??0)+1,deliveryId:randomUUID(),
-   uuid:current.view.invoice!.uuid,status:'sending',recipient:current.view.recipient!,pdfSha256:hash(pdf),xmlSha256:hash(xml),providerId:null,
+   uuid:current.view.invoice!.uuid,status:'sending',recipient:current.view.recipient!,cc:current.view.cc,pdfSha256:hash(pdf),xmlSha256:hash(xml),providerId:null,
    updatedAt:new Date().toISOString(),updatedBy:actor.actorId});
  });
  async function finish(status:InvoiceDeliveryRecord['status'],providerId:string|null){
@@ -90,7 +97,7 @@ export async function sendRecurringInvoice(actor:RecurringActor,id:string,raw:un
  let status:InvoiceDeliveryRecord['status']='unknown',providerId:string|null=null;
  try {
   const safe=(value:string)=>value.replace(/[\r\n]/g,' ').trim();
-  const result=await config.client.emails.send({from:config.from,to:[claimed.recipient.email],
+  const result=await config.client.emails.send({from:config.from,to:[claimed.recipient.email],...(claimed.cc.length?{cc:claimed.cc}:{}),
    subject:`Factura ${safe(first.view.invoice!.number)} · ${date(action.start)} · ${safe(record.input.emitterName)}`,
    text:`Hola, ${safe(claimed.recipient.name)||'equipo'}.\n\nAdjuntamos la factura del servicio correspondiente a ${date(action.start)} en PDF y XML.\n\nFactura: ${first.view.invoice!.number}\nUUID: ${claimed.uuid}\nTotal: ${new Intl.NumberFormat('es-MX',{style:'currency',currency:first.view.invoice!.currency}).format(first.view.invoice!.total)} ${first.view.invoice!.currency}\n\nSaludos,\n${record.input.emitterName}`,
    attachments:[{filename:`factura_${claimed.uuid}.pdf`,content:pdf,contentType:'application/pdf'},
