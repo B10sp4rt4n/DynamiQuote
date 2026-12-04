@@ -17,8 +17,8 @@ export async function POST(request: Request, context: { params: Promise<{ propos
     const proposalId = (await context.params).proposalId;
     const view = await getWinView(tenant.id, proposalId, { ...tenant, userId: tenant.userId });
     if (!view.canRecordAcceptance) return NextResponse.json({ error: "La propuesta no admite registrar una nueva aceptación" }, { status: 403 });
-    const { input, file } = await readCustomerEvidenceRequest(request);
-    if (!z.object({ action: z.literal("preview-email") }).strict().safeParse(input).success || file?.mimeType !== "message/rfc822") {
+    const { input, file, purchaseOrderFile } = await readCustomerEvidenceRequest(request);
+    if (purchaseOrderFile || !z.object({ action: z.literal("preview-email") }).strict().safeParse(input).success || file?.mimeType !== "message/rfc822") {
       return NextResponse.json({ error: "Adjunta el correo original en formato .eml" }, { status: 422 });
     }
     const preview = await parseCustomerEmail(file.bytes);

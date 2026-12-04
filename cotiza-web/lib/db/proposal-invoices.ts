@@ -80,8 +80,16 @@ export async function saveProposalInvoiceDraftByTenant(
   };
   if (preparation) return prisma.$transaction(async tx => {
     const result = await tx.proposals.updateMany(update);
-    if (result.count !== 1) return false;
-    await tx.proposal_audit_events.create({ data: preparationEvent(tenantId, proposalId, draftId, preparation) });
+    if (result.count !== 1) {
+      // An identical request may already have committed the same draft.
+      // Never treat another draft or a fiscal reservation as a successful replay.
+      const replay = await tx.proposals.findFirst({ where: { ...update.where,
+        invoice_draft_id: draftId }, select: { proposal_id: true } });
+      if (!replay) return false;
+    }
+    await tx.proposal_audit_events.createMany({
+      data: [preparationEvent(tenantId, proposalId, draftId, preparation)], skipDuplicates: true,
+    });
     return true;
   });
   const result = await prisma.proposals.updateMany(update);

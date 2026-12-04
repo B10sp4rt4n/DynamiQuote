@@ -13,6 +13,7 @@ import {actOnRecurring,getRecurring,listRecurring} from './recurring-services';
 import {GET,POST} from '@/app/api/recurring-services/route';
 import {GET as billingGET,POST as billingPOST} from '@/app/api/recurring-services/[id]/billing/route';
 import {actOnRecurringBilling,getRecurringBilling} from './recurring-billing';
+import {getRecurringPreview} from './recurring-preview';
 import {INVOICE_XML,INVOICE_UUID} from '@/tests/fixtures/synthetic-invoice';
 import {RECURRING_TENANT_ID as tenantId,type RecurringTerms,type RecurringView} from '@/lib/domain/recurring-services';
 import {openRecurringPostgresTestDatabase,type RecurringTestDatabase as Database} from './recurring-postgres-test-db';
@@ -39,6 +40,8 @@ suite('Recurring pilot PostgreSQL and HTTP',()=>{
    INSERT INTO clients VALUES('synthetic-client','${tenantId}','Cliente sintético',true,'Administradora principal','admin@example.test'),('foreign','other','Otro cliente',true,'Ajeno','foreign@example.test'),('same-tenant-other-client','${tenantId}','Segundo cliente',true,NULL,NULL);
    INSERT INTO client_contacts VALUES('billing-contact','synthetic-client','${tenantId}','Ana','Prueba','billing@example.test'),('without-email','synthetic-client','${tenantId}','Sin','Correo',NULL),('foreign-contact','foreign','other','Otro','Tenant','other@example.test'),('other-client-contact','same-tenant-other-client','${tenantId}','Otro','Cliente','otherclient@example.test');`);
   await db.exec(`ALTER TABLE tenants ADD rfc text;UPDATE tenants SET rfc='AAA010101AAA';
+   ALTER TABLE tenants ADD name text DEFAULT 'Emisor sintético';ALTER TABLE tenants ADD razon_social text;ALTER TABLE tenants ADD fiscal_regime text;ALTER TABLE tenants ADD fiscal_zip_code text;
+   ALTER TABLE clients ADD fiscal_regime text;ALTER TABLE clients ADD zip_code text;ALTER TABLE clients ADD cfdi_use text;
    ALTER TABLE clients ADD rfc text;UPDATE clients SET rfc='BBB010101BBB';
    CREATE TABLE quotes(quote_id text PRIMARY KEY,tenant_id text,client_id text);
    CREATE TABLE formal_proposals(proposal_doc_id text PRIMARY KEY,tenant_id text,proposal_id text,quote_id text,created_at timestamp);
@@ -49,9 +52,11 @@ suite('Recurring pilot PostgreSQL and HTTP',()=>{
   await db.exec(migration);await db.exec(migration);
   const billingMigration=await readFile(new URL('../../prisma/manual/20261129_recurring_invoice_links.sql',import.meta.url),'utf8');
   await db.exec(billingMigration);await db.exec(billingMigration);
+  const runtimeMigration=await readFile(new URL('../../prisma/manual/20261203_recurring_runtime_role.sql',import.meta.url),'utf8');
+  await db.exec(runtimeMigration);await db.exec(runtimeMigration);
   expect((await db.query('SELECT * FROM tenant_capability_events')).rows).toHaveLength(1);
   expect((await db.query('SELECT enabled FROM tenant_capabilities')).rows[0].enabled).toBe(false);
-  if(postgres) await db.exec(`CREATE ROLE recurring_ci_runtime;
+  await db.exec(`CREATE ROLE recurring_ci_runtime;
    GRANT USAGE ON SCHEMA public TO recurring_ci_runtime;
    GRANT SELECT ON tenants,tenant_capabilities,app_users,clients,client_contacts,proposals,quotes,formal_proposals TO recurring_ci_runtime;
    GRANT UPDATE(tenant_id) ON tenants,tenant_capabilities TO recurring_ci_runtime;
@@ -59,7 +64,7 @@ suite('Recurring pilot PostgreSQL and HTTP',()=>{
    GRANT UPDATE(client_id) ON clients TO recurring_ci_runtime;
    GRANT SELECT,INSERT ON recurring_counters,recurring_agreements,recurring_agreement_versions,recurring_periods,recurring_events TO recurring_ci_runtime;
    GRANT UPDATE ON recurring_counters,recurring_agreements TO recurring_ci_runtime;`);
-  if(postgres)await db.exec('GRANT SELECT,INSERT ON recurring_invoice_links,recurring_invoice_observations TO recurring_ci_runtime;');
+  await db.exec('GRANT SELECT,INSERT ON recurring_invoice_links,recurring_invoice_observations TO recurring_ci_runtime;');
  });
  beforeEach(async()=>{
   fixtureSequence++;afterAuthorization=undefined;
@@ -67,10 +72,10 @@ suite('Recurring pilot PostgreSQL and HTTP',()=>{
   m.auth.mockResolvedValue({userId:actor.actorId});m.context.mockResolvedValue({id:tenantId,slug:'sys',authMode:'clerk',userId:actor.actorId});m.capability.mockResolvedValue(true);failAudit=false;
   m.observation.mockReset();m.observation.mockResolvedValue({fiscalState:'unverified',satCheckedAt:null,replacementUuid:null,detail:{synthetic:true}});
   await db.exec(`RESET ROLE;UPDATE tenant_capabilities SET enabled=true;UPDATE app_users SET active=true,role='admin',tenant_id='${tenantId}';UPDATE clients SET active=true;`);
-  m.transaction.mockImplementation(callback=>db.transaction(tx=>callback({
+  m.transaction.mockImplementation(callback=>db.transaction(async tx=>{await tx.exec('SET LOCAL ROLE recurring_ci_runtime');return callback({
    $queryRaw:async(strings:TemplateStringsArray,...values:unknown[])=>{const result=await query(tx)(strings,...values);if(strings.join('').includes('FOR SHARE OF t,c,u'))await afterAuthorization?.();return result.rows;},
    $executeRaw:async(strings:TemplateStringsArray,...values:unknown[])=>{if(failAudit&&strings.join('').includes('INSERT INTO recurring_events'))throw Error('Synthetic audit failure');return (await query(tx)(strings,...values)).affectedRows??0;},
-  })));
+  });}));
  });
  afterEach(()=>{vi.unstubAllEnvs();vi.useRealTimers();});afterAll(async()=>db?.close());
  const create=(t=terms(),requestId=randomUUID())=>actOnRecurring(actor,{action:'create',requestId,terms:t});
@@ -85,6 +90,34 @@ suite('Recurring pilot PostgreSQL and HTTP',()=>{
   return {uuid,proposalId};
  };
  const link=(a:RecurringView,source:{uuid:string;proposalId:string},start='2030-01-31',end='2030-02-28',replacesId:string|null=null)=>actOnRecurringBilling(actor,a.id,{action:'link',expectedRevision:a.revision,start,end,expectedUuid:source.uuid,proposalId:source.proposalId,replacesId,evidence:'Mensualidad confirmada en referencia sintética'});
+ it('blocks a privileged connection before reading or writing agreements',async()=>{
+  m.transaction.mockImplementationOnce(callback=>db.transaction(async tx=>{
+   await tx.exec('RESET ROLE');
+   return callback({$queryRaw:async(strings:TemplateStringsArray,...values:unknown[])=>(await query(tx)(strings,...values)).rows});
+  }));
+  await expect(create()).rejects.toMatchObject({status:503});
+ });
+ it('rejects an unrecognized runtime role configuration',async()=>{
+  vi.stubEnv('COTIZA_RECURRING_RUNTIME_ROLE','neondb_owner');
+  await expect(listRecurring(actor)).rejects.toMatchObject({status:503});
+ });
+ it('uses the configured restricted role only for the subscription transaction',async()=>{
+  vi.stubEnv('COTIZA_RECURRING_RUNTIME_ROLE','cotiza_recurring_runtime');
+  const before=(await db.query('SELECT current_user')).rows;
+  const a=await create();expect((await getRecurring(actor,a.id)).id).toBe(a.id);
+  expect((await db.query('SELECT current_user')).rows).toEqual(before);
+ });
+ it('previews the saved period revision without adding invoices, periods or events',async()=>{
+  const a=await state(await create({...terms(),documents:{invoice:true,collectionNotice:false,paymentReceipt:false,delivery:'assigned_contact',recipientContactId:'billing-contact'}}),'activate');
+  await generate(a,'2030-01-31',1);
+  const before=(await db.query('SELECT (SELECT count(*) FROM recurring_events) AS events,(SELECT count(*) FROM recurring_periods) AS periods,(SELECT count(*) FROM recurring_invoice_links) AS invoices')).rows;
+  const preview=await getRecurringPreview(actor,a.id,'2030-01-31');
+  expect(preview).toMatchObject({number:a.number,start:'2030-01-31',end:'2030-02-28',recipient:{email:'billing@example.test'},client:{name:'Cliente sintético'}});
+  await expect(getRecurringPreview(actor,a.id,'2030-02-28')).rejects.toMatchObject({status:404});
+  await expect(getRecurringPreview(actor,a.id,'2030-02-30')).rejects.toMatchObject({status:422});
+  await expect(getRecurringPreview({...actor,tenantId:'other'},a.id,'2030-01-31')).rejects.toMatchObject({status:404});
+  expect((await db.query('SELECT (SELECT count(*) FROM recurring_events) AS events,(SELECT count(*) FROM recurring_periods) AS periods,(SELECT count(*) FROM recurring_invoice_links) AS invoices')).rows).toEqual(before);
+ });
  it('persists an approximate historical start separately from the first tracked month and preserves both in future revisions',async()=>{
   const t:RecurringTerms={...terms(),startsOn:null,endsOn:null,anchorDay:1,trackingStartsOn:'2030-12-01',effectiveFrom:'2030-12-01',commercialOrigin:{kind:'existing_service',serviceReference:'BEFORE-2024',originalSaleReference:''},serviceHistory:{startedBefore:'2024-01-01',evidence:'Usuario declara servicio anterior a 2024'}};
   const active=await state(await create(t),'activate');

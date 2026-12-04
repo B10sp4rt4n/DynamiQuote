@@ -34,3 +34,12 @@ it("passes validated file bytes with the authenticated actor, never a client att
   expect(m.act).toHaveBeenCalledWith("a", "p1", expect.objectContaining({ userId: "seller" }), data, expect.objectContaining({ filename: "aceptacion.pdf", mimeType: "application/pdf", bytes: expect.any(Uint8Array) }));
   expect((await POST(request({}, { ...data, confirmation: { ...data.confirmation, attachment: { id: "other-tenant" } } }), ctx)).status).toBe(422);
 });
+it("passes a supplemental PO without sending approval emails or trusting supplied attachment references", async () => {
+  const data = { action: "attach-purchase-order", expectedRevision: 4, purchaseOrder: { number: "PO-123" } };
+  const form = new FormData(); form.set("data", JSON.stringify(data)); form.set("purchaseOrderFile", new File(["%PDF-1.7\nSynthetic PO"], "PO-123.pdf"));
+  const result = await POST(new Request("https://cotiza.test/api/proposals/p1/consolidation", { method: "POST", headers: { origin: "https://cotiza.test", "X-Tenant-Context": "a" }, body: form }), ctx);
+  expect(result.status).toBe(200);
+  expect(m.act).toHaveBeenCalledWith("a", "p1", expect.objectContaining({ userId: "seller" }), data, undefined, expect.objectContaining({ filename: "PO-123.pdf", mimeType: "application/pdf" }));
+  const { scheduleApprovalEmails } = await import("@/lib/email/approval-dispatch"); expect(scheduleApprovalEmails).not.toHaveBeenCalled();
+  expect((await POST(request({}, { ...data, purchaseOrder: { number: "PO-123", attachment: { id: "foreign-file" } } }), ctx)).status).toBe(422);
+});

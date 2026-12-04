@@ -7,6 +7,7 @@ on:
     paths:
       - 'cotiza-web/**'
       - 'scripts/check_win_consolidation_ui.mjs'
+      - 'scripts/check_proposal_workspace_ui.mjs'
       - '.github/workflows/won-consolidation.yml'
 permissions:
   contents: read
@@ -48,7 +49,7 @@ jobs:
           COTIZA_WIN_TEST_DATABASE_URL: postgresql://win_test:synthetic-ci-only@127.0.0.1:5432/cotiza_win_synthetic
       - name: Lint consolidation modules
         working-directory: cotiza-web
-        run: ./node_modules/.bin/eslint lib/domain/won-consolidation.ts lib/domain/procurement-draft.ts lib/db/won-consolidation.ts lib/db/procurement-store.ts components/compras/*.tsx 'app/api/proposals/[proposalId]/procurement' 'app/(dashboard)/compras' lib/email/approval-notice.ts lib/email/approval-dispatch.ts components/layout/expiry-alerts-bell.tsx components/propuestas/win-consolidation*.tsx components/configuracion/win-policy-panel.tsx 'app/api/proposals/[proposalId]/consolidation' app/api/settings/win-policy 'app/(dashboard)/autorizaciones' 'app/(dashboard)/configuracion/consolidacion'
+        run: ./node_modules/.bin/eslint lib/domain/won-consolidation.ts lib/domain/procurement-draft.ts lib/db/won-consolidation.ts lib/db/authorization-worklist.ts lib/db/proposal-approvals.ts lib/db/procurement-store.ts components/compras/*.tsx 'app/api/proposals/[proposalId]/procurement' 'app/(dashboard)/compras' lib/email/approval-notice.ts lib/email/approval-dispatch.ts components/layout/expiry-alerts-bell.tsx components/propuestas/win-consolidation*.tsx components/configuracion/win-policy-panel.tsx 'app/api/proposals/[proposalId]/consolidation' app/api/settings/win-policy 'app/(dashboard)/autorizaciones' 'app/(dashboard)/configuracion/consolidacion' lib/domain/approval-report.ts lib/pdf/approval-report-document.tsx components/autorizaciones/*.tsx app/api/authorizations/report tests/fixtures/approval-report.ts
       - run: npm --prefix cotiza-web run build
   browser:
     runs-on: ubuntu-24.04
@@ -65,13 +66,23 @@ jobs:
       - run: node "$RUNNER_TEMP/win-ui/node_modules/playwright/cli.js" install --with-deps chromium
       - name: Real panels on desktop and mobile with synthetic HTTP
         run: |
+          APPROVAL_REPORT_QA_DIR="$RUNNER_TEMP/approval-report" \
+          npm --prefix cotiza-web test -- lib/pdf/approval-report-document.test.tsx --maxWorkers=1 --reporter=dot
+          APPROVAL_REPORT_PDF="$RUNNER_TEMP/approval-report/five-projects.pdf" \
           ESBUILD_MODULE="$RUNNER_TEMP/win-ui/node_modules/esbuild" \
           PLAYWRIGHT_MODULE="$RUNNER_TEMP/win-ui/node_modules/playwright/index.mjs" \
           node scripts/check_win_consolidation_ui.mjs
+      - name: Independent proposal list, dossier and editor on desktop and mobile
+        run: |
+          ESBUILD_MODULE="$RUNNER_TEMP/win-ui/node_modules/esbuild" \
+          PLAYWRIGHT_MODULE="$RUNNER_TEMP/win-ui/node_modules/playwright/index.mjs" \
+          node scripts/check_proposal_workspace_ui.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: win-consolidation-synthetic
-          path: artifacts/win-consolidation
+          path: |
+            artifacts/win-consolidation
+            artifacts/proposal-workspace
           retention-days: 3
           if-no-files-found: warn

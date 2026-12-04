@@ -1,0 +1,9 @@
+# Factura USD y cobro MXN
+
+La propuesta y los importes del CFDI permanecen en USD. La prefactura requiere un tipo de cambio de emisión (MXN por USD, hasta seis decimales). Cotiza consulta automáticamente el indicador 158 del DOF/SIDOF, muestra fecha de publicación y fecha de emisión en America/Mexico_City y conserva la referencia en el acto de preparación. Si no hay publicación del día, identifica la última disponible en los catorce días anteriores; no inventa una cotización. La captura manual queda identificada como tal. El servidor vuelve a comprobar una referencia DOF antes de guardarla. Una preparación USD de otro día debe regenerarse antes del timbrado.
+
+El depósito posterior se captura en MXN con su propio tipo de cambio. La declaración conserva importe recibido, importe aplicado en USD, tipo declarado y equivalencia DR, calculada con diez decimales tras aplicar el redondeo monetario. Los saldos, bases e IVA del documento relacionado permanecen en USD; Monto, impuestos del pago y Totales del REP se expresan en MXN. Se admiten pagos parciales con tipos distintos; los reintentos conservan la misma clave y no permiten cambiar la tasa ni los importes.
+
+Publicar Digestor antes que Cotiza. El predeploy `scripts/install_fiscal_cycle.py` incorpora la columna nullable `billing_draft.exchange_rate`; no modifica XML ni pagos previos. Los hashes de borradores históricos MXN sin tasa conservan su formato. La consulta de una referencia y la generación de prefactura no emiten CFDI; el timbrado conserva la confirmación explícita y la reserva para impedir duplicados.
+
+Fuentes: https://sidof.segob.gob.mx/datos_abiertos y https://sidof.segob.gob.mx/datos_abiertos/getPDF/61 . Las fechas FIX de determinación, publicación DOF y referencia para pagos son diferentes; la pantalla identifica expresamente el dato como publicación DOF. El tipo aplicado al depósito se declara conforme al acuerdo comercial, sin sustituirlo por el de emisión.

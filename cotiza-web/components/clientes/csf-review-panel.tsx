@@ -132,7 +132,7 @@ export function CsfReviewPanel({ current, onApply, onPendingChange }: Props) {
   return (
     <section aria-label="Cargar y revisar CSF" className="min-w-0 rounded-xl border border-teal-200 bg-teal-50/50 p-4 sm:col-span-2">
       <h3 className="text-sm font-semibold text-zinc-900">Completar datos con una CSF</h3>
-      <p className="mt-1 text-xs text-zinc-600">1. Carga el PDF · 2. Revisa los datos · 3. Confirma y guarda el cliente.</p>
+      <p className="mt-1 text-xs text-zinc-600">1. Carga el PDF · 2. Revisa los datos · 3. Confirma y guarda la cuenta.</p>
       <button type="button" disabled={working} onClick={() => input.current?.click()}
         className="mt-3 rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">Cargar y leer CSF (PDF)</button>
       <label className="sr-only">
@@ -141,7 +141,7 @@ export function CsfReviewPanel({ current, onApply, onPendingChange }: Props) {
           disabled={working} onChange={(e) => { void upload(e.target.files?.[0]); }} />
       </label>
       {filename ? <p className="mt-2 break-words text-xs text-zinc-700">Archivo: {filename}</p> : null}
-      <p className="mt-1 text-xs text-zinc-500">Al seleccionar el archivo comienza la lectura. PDF con texto o escaneado, hasta 4 MB. El archivo se almacena para su revisión. El cliente se modifica al pulsar Guardar.</p>
+      <p className="mt-1 text-xs text-zinc-500">Al seleccionar el archivo comienza la lectura. PDF con texto o escaneado, hasta 4 MB. El archivo se almacena para su revisión. La cuenta se modifica al pulsar Guardar.</p>
       {working ? <p role="status" className="mt-3 text-sm text-teal-800">{phase === "uploading" ? "Cargando constancia…" : phase === "confirming" ? "Comprobando los datos revisados…" : jobStatus === "queued" ? "Archivo recibido; esperando turno de lectura…" : "Extrayendo datos fiscales; un escaneo puede tardar más…"} · {elapsed} s</p> : null}
       {error ? <p role="alert" className="mt-3 text-sm text-rose-700">{error}</p> : null}
       {phase === "error" && token ? <button type="button" className="mt-2 text-sm font-semibold text-teal-800 underline" onClick={() => { setError(""); setPollCount(0); setElapsed(0); setPhase("processing"); }}>Consultar de nuevo</button> : null}
@@ -181,16 +181,16 @@ export function CsfReviewPanel({ current, onApply, onPendingChange }: Props) {
                 {suggestionFields[s.field] && phase === "review" ? <button type="button" className="ml-2 underline" onClick={() => change(suggestionFields[s.field], s.suggested_value)}>Usar sugerencia</button> : null}
               </p>)}
             </div> : null}
-            {current.rfc && current.rfc.toUpperCase() !== values.rfc.toUpperCase() ? <p className="text-xs font-semibold text-amber-900">El RFC es distinto al del cliente actual. Verifica que estás actualizando al contribuyente correcto.</p> : null}
+            {current.rfc && current.rfc.toUpperCase() !== values.rfc.toUpperCase() ? <p className="text-xs font-semibold text-amber-900">El RFC es distinto al de la cuenta actual. Verifica que estás actualizando al contribuyente correcto.</p> : null}
             {!validation.success && phase === "review" ? <p className="text-xs text-rose-700">{validation.error.issues[0]?.message}</p> : null}
             {phase !== "applied" ? <>
               <label className="flex items-start gap-2 text-xs text-zinc-800">
                 <input type="checkbox" checked={confirmed} disabled={working} onChange={(e) => setConfirmed(e.target.checked)} />
-                Revisé el PDF, los cambios y las sugerencias. Confirmo que estos datos corresponden al cliente.
+                Revisé el PDF, los cambios y las sugerencias. Confirmo que estos datos corresponden a la cuenta.
               </label>
               <button type="button" className="w-full rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
                 disabled={working || !confirmed || !validation.success} onClick={() => { void apply(); }}>Confirmar y aplicar al formulario</button>
-            </> : <p role="status" className="text-sm font-semibold text-teal-800">Datos aplicados al formulario. Pulsa Guardar para actualizar el cliente.</p>}
+            </> : <p role="status" className="text-sm font-semibold text-teal-800">Datos aplicados al formulario. Pulsa Guardar para actualizar la cuenta.</p>}
             <p className="text-xs text-zinc-500">Se comprueban formato y catálogos locales. Esto no acredita autenticidad ni situación vigente ante el SAT.</p>
           </div>
         </div>

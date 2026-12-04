@@ -35,7 +35,11 @@ it("requires explicit selection, review and confirmation before applying either 
     return json({ catalog, results: [q.get("kind") === "product" ? product : unit] });
   });
   vi.stubGlobal("fetch", fetcher); await chooseNature();
-  expect(button("Confirmar clasificación").disabled).toBe(true);
+  expect(button("Confirmar clasificación").disabled).toBe(false);
+  await act(async () => button("Confirmar clasificación").click());
+  expect(document.activeElement).toBe(host.querySelector('[data-catalog="product"] input'));
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('Busca y selecciona el producto o servicio SAT');
+  expect(fetcher.mock.calls.filter(row => row[1]?.method === 'POST')).toHaveLength(0);
   await act(async () => buttons().filter(row => row.textContent === "Buscar")[0].click());
   expect(host.textContent).toContain("Relación de búsqueda");
   await act(async () => button("43233205").click());
@@ -43,14 +47,33 @@ it("requires explicit selection, review and confirmation before applying either 
   await act(async () => setInput(host.querySelectorAll<HTMLInputElement>('input[type="text"], input:not([type])')[1], "E48"));
   await act(async () => buttons().filter(row => row.textContent === "Buscar")[1].click());
   await act(async () => button("E48").click());
-  expect(button("Confirmar clasificación").disabled).toBe(true);
+  expect(button("Confirmar clasificación").disabled).toBe(false);
+  await act(async () => button("Confirmar clasificación").click());
+  expect(document.activeElement).toBe(host.querySelector('input[type="checkbox"]'));
+  expect(fetcher.mock.calls.filter(row => row[1]?.method === 'POST')).toHaveLength(0);
   await act(async () => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
   await act(async () => button("Confirmar clasificación").click());
   expect(change).toHaveBeenLastCalledWith(classification);
   const posted = JSON.parse(fetcher.mock.calls.find(row => row[1]?.method === "POST")![1]!.body as string);
   expect(posted).toMatchObject({ confirm: true, remember: true, expectedFingerprint: props.fingerprint });
   await act(async () => setInput(host.querySelectorAll<HTMLInputElement>('input[type="text"], input:not([type])')[0], "Otra operación"));
-  expect(change).toHaveBeenLastCalledWith(null); expect(button("Confirmar clasificación").disabled).toBe(true);
+  expect(change).toHaveBeenLastCalledWith(null); expect(button("Confirmar clasificación").disabled).toBe(false);
+});
+
+it('keeps every SKU action available and guides to the sale type without confirming anything', async () => {
+  const fetcher = vi.fn(() => json({ saved:null })); vi.stubGlobal('fetch', fetcher);
+  await act(async () => root.render(<>{[1,2,3].map(itemNumber => <FiscalClassificationPicker key={itemNumber} {...props} itemNumber={itemNumber} description={`SKU ${itemNumber}`} />)}</>));
+  const rows = [...host.querySelectorAll('fieldset')];
+  expect(rows).toHaveLength(3);
+  for (const row of rows) {
+    const action = row.querySelector<HTMLButtonElement>('[data-confirm-classification]')!;
+    expect(action.disabled).toBe(false);
+    await act(async () => action.click());
+    expect(document.activeElement).toBe(row.querySelector('select'));
+    expect(row.querySelector('[role="alert"]')?.textContent).toContain('Selecciona qué estás facturando');
+  }
+  expect(change).not.toHaveBeenCalledWith(expect.objectContaining({classificationEventId:expect.any(String)}));
+  expect(fetcher.mock.calls.some((row: unknown[]) => (row[1] as RequestInit | undefined)?.method === 'POST')).toBe(false);
 });
 it("keeps a remembered pair pending until the operator reviews and confirms it again", async () => {
   vi.stubGlobal("fetch", vi.fn(() => json({ memory: { satProductCode: product.code, unitCode: unit.code, catalogVersion: "d".repeat(64) },
@@ -58,7 +81,7 @@ it("keeps a remembered pair pending until the operator reviews and confirms it a
   await chooseNature();
   expect(host.textContent).toContain("El catálogo se actualizó");
   await act(async () => button("Revisar selección anterior").click());
-  expect(button("Confirmar clasificación").disabled).toBe(true);
+  expect(button("Confirmar clasificación").disabled).toBe(false);
   expect(change).toHaveBeenLastCalledWith(null);
 });
 it("discards an older search response after its query was edited", async () => {

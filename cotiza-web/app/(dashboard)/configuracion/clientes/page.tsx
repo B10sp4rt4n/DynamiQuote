@@ -29,7 +29,7 @@ export default async function ClientsPage() {
       <nav className="text-sm text-zinc-500">
         <Link className="hover:text-zinc-900" href="/configuracion">Configuración</Link>
         {" / "}
-        <span className="text-zinc-900">Clientes</span>
+        <span className="text-zinc-900">Cuentas</span>
       </nav>
       <ClientShell csfEnabled={isDigestorFiscalEnabledForTenant(tenant.id)} clientLogos={clientLogos} initialClients={clients} />
     </div>

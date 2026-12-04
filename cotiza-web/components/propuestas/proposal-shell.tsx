@@ -1,22 +1,11 @@
 "use client";
 
-import { CommercialFlow } from "@/components/commercial/commercial-flow";
 import { DocumentCommercialFlow } from "@/components/commercial/document-commercial-flow";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { proposalWorkspaceHref } from "@/lib/domain/proposal-navigation";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import type { ProposalListCounts, ProposalListFilters, ProposalSummary, ProposalWorkflowDetail } from "@/lib/db/proposals";
-import {
-  normalizeBlockedMarginFilter,
-  normalizeProposalOutcomeFilter,
-  normalizeProposalSort,
-  normalizeProposalStatusFilter,
-  resolveSelectedProposalId,
-  type ProposalOutcomeFilter,
-  type ProposalSort,
-  type ProposalStatusFilter,
-} from "@/lib/domain/proposal-list-state";
+import type { ProposalSummary, ProposalWorkflowDetail } from "@/lib/db/proposals";
 import type { ProposalLiberationEvaluation } from "@/lib/domain/proposal-liberation";
 import {
   resolveProposalEmailReleaseGate,
@@ -54,63 +43,12 @@ type ProposalApprovalGateView = {
   ownerApproved: boolean;
 };
 
-type ProposalShellProps = {
+type ProposalEditorProps = {
   canForceIssuance: boolean;
-  counts: ProposalListCounts;
-  hasMore: boolean;
-  initialBlockedMarginFilter: boolean;
-  initialOutcomeFilter: ProposalOutcomeFilter;
-  initialStatusFilter: ProposalStatusFilter;
-  proposals: ProposalSummary[];
-  requestedProposal?: ProposalSummary | null;
+  proposal: ProposalSummary;
+  returnTo?: string;
   tenantName: string;
 };
-
-type StatusFilterGroup = "estatus" | "riesgo" | "desenlace";
-
-const STATUS_FILTER_GROUPS: Array<{ group: StatusFilterGroup; label: string }> = [
-  { group: "estatus", label: "Autorización interna" },
-  { group: "riesgo", label: "Riesgo" },
-  { group: "desenlace", label: "Desenlace" },
-];
-
-// Estatus, Riesgo y Desenlace son grupos de seleccion INDEPENDIENTES (se
-// combinan con AND) -- a diferencia del modelo anterior de un solo valor
-// mutuamente excluyente. "countKey" indexa directamente a ProposalListCounts
-// (los nombres ya coinciden 1 a 1 con cada chip).
-type StatusFilterChip =
-  | { className: string; countKey: keyof ProposalListCounts; group: "estatus"; kind: "status"; label: string; value: ProposalStatusFilter }
-  | { className: string; countKey: "blocked_margin"; group: "riesgo"; kind: "risk"; label: string }
-  | { className: string; countKey: keyof ProposalListCounts; group: "desenlace"; kind: "outcome"; label: string; value: ProposalOutcomeFilter };
-
-const STATUS_FILTERS: StatusFilterChip[] = [
-  { className: "border-zinc-900 bg-zinc-900 text-white", countKey: "all", group: "estatus", kind: "status", label: "Todas", value: "all" },
-  { className: "border-zinc-300 bg-white text-zinc-600 hover:bg-zinc-50", countKey: "draft", group: "estatus", kind: "status", label: "Borrador", value: "draft" },
-  { className: "border-blue-300 bg-white text-blue-700 hover:bg-blue-50", countKey: "sent", group: "estatus", kind: "status", label: "Por verificar (anteriores)", value: "sent" },
-  { className: "border-amber-300 bg-white text-amber-700 hover:bg-amber-50", countKey: "in_review", group: "estatus", kind: "status", label: "En revision", value: "in_review" },
-  { className: "border-emerald-300 bg-white text-emerald-700 hover:bg-emerald-50", countKey: "approved", group: "estatus", kind: "status", label: "Autorizadas", value: "approved" },
-  { className: "border-rose-300 bg-white text-rose-700 hover:bg-rose-50", countKey: "rejected", group: "estatus", kind: "status", label: "Rechazadas", value: "rejected" },
-  { className: "border-zinc-300 bg-white text-zinc-500 hover:bg-zinc-50", countKey: "expired", group: "estatus", kind: "status", label: "Vencidas", value: "expired" },
-  { className: "border-rose-300 bg-white text-rose-700 hover:bg-rose-50", countKey: "blocked_margin", group: "riesgo", kind: "risk", label: "Bloqueadas margen" },
-  { className: "border-emerald-300 bg-white text-emerald-700 hover:bg-emerald-50", countKey: "won", group: "desenlace", kind: "outcome", label: "Ganadas", value: "won" },
-  { className: "border-zinc-400 bg-white text-zinc-600 hover:bg-zinc-50", countKey: "lost", group: "desenlace", kind: "outcome", label: "Perdidas", value: "lost" },
-  { className: "border-amber-300 bg-white text-amber-700 hover:bg-amber-50", countKey: "discarded", group: "desenlace", kind: "outcome", label: "Descartadas", value: "discarded" },
-];
-
-// Clave que resume "que trajo el servidor por ultima vez" -- compara esto
-// contra el estado actual para decidir si hay que volver a pedir la pagina.
-// La busqueda ignora los filtros de chip a proposito (ver
-// getProposalListPageByTenant), asi que mientras haya texto, la clave solo
-// depende de el.
-function buildListFetchKey(filters: ProposalListFilters, search: string): string {
-  const trimmed = search.trim();
-
-  if (trimmed.length > 0) {
-    return `search:${trimmed.toLowerCase()}`;
-  }
-
-  return `filter:${filters.status}:${filters.outcome}:${filters.blockedMargin ? 1 : 0}`;
-}
 
 type ProposalStatusOption = {
   label: string;
@@ -207,43 +145,10 @@ function formatMissingApprovalRoles(roles: Array<"owner" | "superadmin">): strin
   return roles.map((role) => (role === "owner" ? "Owner" : "Superadmin")).join(", ");
 }
 
-function isMarginBlocked(item: ProposalSummary): boolean {
-  return item.status !== "approved" && Boolean(item.marginEvaluation && !item.marginEvaluation.canAuthorizeFinal);
-}
-
-export function ProposalShell({
-  canForceIssuance,
-  counts,
-  hasMore,
-  initialBlockedMarginFilter,
-  initialOutcomeFilter,
-  initialStatusFilter,
-  proposals,
-  requestedProposal = null,
-  tenantName,
-}: ProposalShellProps) {
-  const router = useRouter();
-  const pathname = usePathname();
-  const searchParams = useSearchParams();
-  const [items, setItems] = useState<ProposalSummary[]>(() => proposals);
-  const [hasMoreState, setHasMoreState] = useState(hasMore);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [listError, setListError] = useState<string | null>(null);
-  const previousListKeyRef = useRef<string>(
-    buildListFetchKey(
-      { blockedMargin: initialBlockedMarginFilter, outcome: initialOutcomeFilter, status: initialStatusFilter },
-      "",
-    ),
-  );
+export function ProposalEditor({ canForceIssuance, proposal, returnTo = "/propuestas", tenantName }: ProposalEditorProps) {
   const [detailSummary, setDetailSummary] = useState<ProposalSummary | null>(null);
-  // La URL es la fuente de la selección, tanto en SSR como al navegar
-  // entre propuestas. La ficha solicitada no forma parte de la paginación.
-  const selectedProposalId = resolveSelectedProposalId(
-    [...items, ...(requestedProposal ? [requestedProposal] : []), ...(detailSummary ? [detailSummary] : [])],
-    searchParams.get("proposalId"),
-  );
-  const initialProposal = requestedProposal?.proposalId === selectedProposalId
-    ? requestedProposal : proposals.find(item => item.proposalId === selectedProposalId);
+  const selectedProposalId = proposal.proposalId;
+  const initialProposal = proposal;
   const detailRequestRef = useRef(0);
   const [loadedProposalId, setLoadedProposalId] = useState<string | null>(null);
   const [issuerCompany, setIssuerCompany] = useState<string>(initialProposal?.formal?.issuerCompany ?? "");
@@ -339,52 +244,7 @@ export function ProposalShell({
   const [approvalReason, setApprovalReason] = useState("");
   const [emailStatus, setEmailStatus] = useState<"idle" | "sending" | "success" | "error">("idle");
   const [emailMessage, setEmailMessage] = useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [debouncedSearch, setDebouncedSearch] = useState("");
-  const [sortBy, setSortBy] = useState<ProposalSort>("date_desc");
-  const statusFilter = normalizeProposalStatusFilter(searchParams.get("status"));
-  const outcomeFilter = normalizeProposalOutcomeFilter(searchParams.get("outcome"));
-  const blockedMarginFilter = normalizeBlockedMarginFilter(searchParams.get("blockedMargin"));
-
-  // Debounce de 300ms antes de pegarle al servidor -- a diferencia del
-  // filtrado anterior (puramente en cliente, sobre lo ya cargado), ahora
-  // cada busqueda real es un fetch nuevo (ver CLAUDE.md 2026-10-20: el
-  // buscador anterior nunca alcanzaba una propuesta fuera de la pagina ya
-  // cargada).
-  useEffect(() => {
-    const handle = setTimeout(() => {
-      setDebouncedSearch(searchQuery.trim());
-    }, 300);
-
-    return () => clearTimeout(handle);
-  }, [searchQuery]);
-
-  const filteredItems = useMemo(() => {
-    // La busqueda y los filtros de chip ya se aplicaron en servidor -- items
-    // siempre corresponde a lo que el servidor ya filtro/busco. Aqui solo se
-    // ordena lo ya cargado.
-    return [...items].sort((left, right) => {
-      if (sortBy === "date_asc" || sortBy === "date_desc") {
-        const leftTime = Date.parse(left.formal?.issuedDate ?? left.createdAt ?? "") || 0;
-        const rightTime = Date.parse(right.formal?.issuedDate ?? right.createdAt ?? "") || 0;
-
-        return sortBy === "date_asc" ? leftTime - rightTime : rightTime - leftTime;
-      }
-
-      if (sortBy === "client_asc") {
-        return (left.formal?.recipientCompany ?? "").localeCompare(right.formal?.recipientCompany ?? "", "es");
-      }
-
-      return formatStatus(left.status).localeCompare(formatStatus(right.status), "es");
-    });
-  }, [items, sortBy]);
-
-  const selectedProposal = useMemo(
-    () => (detailSummary?.proposalId === selectedProposalId ? detailSummary : null)
-      ?? items.find((item) => item.proposalId === selectedProposalId)
-      ?? (requestedProposal?.proposalId === selectedProposalId ? requestedProposal : null),
-    [detailSummary, items, requestedProposal, selectedProposalId],
-  );
+  const selectedProposal = detailSummary?.proposalId === selectedProposalId ? detailSummary : proposal;
   // Partidas y empresa receptora requieren reabrir primero. El asunto
   // permite escribir directamente y reabre al guardar su cambio.
   const canEditContent = selectedStatus === "draft";
@@ -424,184 +284,34 @@ export function ProposalShell({
       ? `Faltan aprobaciones formales: ${formatMissingApprovalRoles(approvalGate?.missingRoles ?? ["owner"])}.`
       : null;
 
-  useEffect(() => {
-    const queryFromUrl = searchParams.get("q") ?? "";
-
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setSearchQuery((current) => (current === queryFromUrl ? current : queryFromUrl));
-  }, [searchParams]);
-
-  useEffect(() => {
-    const sortFromQuery = searchParams.get("sort") ?? "date_desc";
-    const nextSort = normalizeProposalSort(sortFromQuery);
-
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setSortBy((current) => (current === nextSort ? current : nextSort));
-  }, [searchParams]);
-
-  useEffect(() => {
-    const currentSearchParam = searchParams.get("q") ?? "";
-    const expectedSearchParam = searchQuery.trim();
-
-    if (currentSearchParam === expectedSearchParam) {
-      return;
-    }
-
-    const nextParams = new URLSearchParams(searchParams.toString());
-
-    if (expectedSearchParam.length > 0) {
-      nextParams.set("q", expectedSearchParam);
-    } else {
-      nextParams.delete("q");
-    }
-
-    const nextQuery = nextParams.toString();
-    router.replace(nextQuery.length > 0 ? `${pathname}?${nextQuery}` : pathname, { scroll: false });
-  }, [pathname, router, searchParams, searchQuery]);
-
-  useEffect(() => {
-    const currentSortParam = searchParams.get("sort") ?? "date_desc";
-    const expectedSortParam = sortBy;
-
-    if (currentSortParam === expectedSortParam) {
-      return;
-    }
-
-    const nextParams = new URLSearchParams(searchParams.toString());
-
-    if (expectedSortParam === "date_desc") {
-      nextParams.delete("sort");
-    } else {
-      nextParams.set("sort", expectedSortParam);
-    }
-
-    const nextQuery = nextParams.toString();
-    router.replace(nextQuery.length > 0 ? `${pathname}?${nextQuery}` : pathname, { scroll: false });
-  }, [pathname, router, searchParams, sortBy]);
-
   const updateProposalSummaries = useCallback((update: (current: ProposalSummary[]) => ProposalSummary[]) => {
-    setItems(update);
-    setDetailSummary(current => current ? update([current])[0] ?? current : current);
-  }, []);
+    setDetailSummary(current => update([current?.proposalId === proposal.proposalId ? current : proposal])[0] ?? current);
+  }, [proposal]);
 
-  function handleSelectProposal(proposalId: string) {
-    const nextParams = new URLSearchParams(searchParams.toString());
-    nextParams.set("proposalId", proposalId);
-    router.replace(`${pathname}?${nextParams.toString()}`, { scroll: false });
-  }
-
-  function setListUrlParam(key: string, value: string | null) {
-    const nextParams = new URLSearchParams(searchParams.toString());
-
-    if (value === null) {
-      nextParams.delete(key);
-    } else {
-      nextParams.set(key, value);
-    }
-
-    const nextQuery = nextParams.toString();
-    router.replace(nextQuery.length > 0 ? `${pathname}?${nextQuery}` : pathname, { scroll: false });
-  }
-
-  // Cada grupo (Estatus/Riesgo/Desenlace) se selecciona de forma
-  // independiente -- clickear el chip ya activo lo desactiva (vuelve a
-  // "Todas"/apagado) en vez de quedar fijo, para poder combinar dos grupos
-  // sin pasar primero por "Todas" en cada uno.
-  function handleStatusFilterChange(nextValue: ProposalStatusFilter) {
-    const resolved = nextValue === "all" ? "all" : statusFilter === nextValue ? "all" : nextValue;
-    setListUrlParam("status", resolved === "all" ? null : resolved);
-  }
-
-  function handleOutcomeFilterChange(nextValue: ProposalOutcomeFilter) {
-    const resolved = nextValue === "all" ? "all" : outcomeFilter === nextValue ? "all" : nextValue;
-    setListUrlParam("outcome", resolved === "all" ? null : resolved);
-  }
-
-  function handleBlockedMarginToggle() {
-    setListUrlParam("blockedMargin", blockedMarginFilter ? null : "1");
-  }
-
-  async function fetchProposalListPage(filters: ProposalListFilters, offset: number, search: string) {
-    const params = new URLSearchParams();
-    params.set("status", filters.status);
-    params.set("outcome", filters.outcome);
-
-    if (filters.blockedMargin) {
-      params.set("blockedMargin", "1");
-    }
-
-    params.set("offset", String(offset));
-
-    const trimmedSearch = search.trim();
-
-    if (trimmedSearch.length > 0) {
-      params.set("q", trimmedSearch);
-    }
-
-    const response = await fetch(`/api/proposals?${params.toString()}`);
-    const data = (await response.json()) as {
-      error?: string;
-      hasMore?: boolean;
-      items?: ProposalSummary[];
-    };
-
-    if (!response.ok || !data.items) {
-      throw new Error(data.error ?? "No se pudieron cargar las propuestas");
-    }
-
-    return { hasMore: data.hasMore ?? false, items: data.items };
-  }
-
-  const activeFilters: ProposalListFilters = {
-    blockedMargin: blockedMarginFilter,
-    outcome: outcomeFilter,
-    status: statusFilter,
-  };
-
-  // Los chips activos y la busqueda (debounced) determinan que trae el
-  // servidor -- cuando cualquiera cambia, se reemplaza items por completo
-  // (no se re-filtra en cliente lo ya cargado, porque ya no representa el
-  // universo real del filtro/busqueda activos). Mientras haya texto de
-  // busqueda, esta ignora los chips a proposito (ver buildListFetchKey).
+  const formalBaseline = selectedProposal.formal;
+  const dirty = detailReady && (
+    issuerPhone !== (formalBaseline?.issuerPhone ?? "") || currency !== (formalBaseline?.currency ?? "") ||
+    validUntil !== (formalBaseline?.validUntil ?? "").slice(0, 10) ||
+    recipientCompany !== (formalBaseline?.recipientCompany ?? "") || recipientContactName !== (formalBaseline?.recipientContactName ?? "") ||
+    recipientContactTitle !== (formalBaseline?.recipientContactTitle ?? "") || recipientEmail !== (formalBaseline?.recipientEmail ?? "") ||
+    subject !== (formalBaseline?.subject ?? "") || (descriptionEnabled ? customIntro : "") !== (formalBaseline?.customIntro ?? "") ||
+    (descriptionEnabled ? objective : "") !== (formalBaseline?.objective ?? "") || termsAndConditions !== (formalBaseline?.termsAndConditions ?? "") ||
+    JSON.stringify(proposalItems) !== JSON.stringify(baselineProposalItems)
+  );
   useEffect(() => {
-    const filters: ProposalListFilters = {
-      blockedMargin: blockedMarginFilter,
-      outcome: outcomeFilter,
-      status: statusFilter,
+    if (!dirty) return;
+    const beforeUnload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+    const leaving = (event: MouseEvent) => {
+      const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
+      if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || link.target === "_blank" || link.hasAttribute("download")) return;
+      const destination = new URL(link.href, window.location.href);
+      if (destination.pathname === window.location.pathname && destination.search === window.location.search) return;
+      if (!window.confirm("Hay cambios sin guardar en esta propuesta. ¿Salir y descartarlos?")) { event.preventDefault(); event.stopPropagation(); }
     };
-    const key = buildListFetchKey(filters, debouncedSearch);
-
-    if (previousListKeyRef.current === key) {
-      return;
-    }
-
-    previousListKeyRef.current = key;
-    setListError(null);
-
-    fetchProposalListPage(filters, 0, debouncedSearch)
-      .then((page) => {
-        setItems(page.items);
-        setHasMoreState(page.hasMore);
-      })
-      .catch((err) => {
-        setListError(err instanceof Error ? err.message : "Error desconocido");
-      });
-  }, [statusFilter, outcomeFilter, blockedMarginFilter, debouncedSearch]);
-
-  async function handleLoadMore() {
-    setLoadingMore(true);
-    setListError(null);
-
-    try {
-      const page = await fetchProposalListPage(activeFilters, items.length, debouncedSearch);
-      setItems((prev) => [...prev, ...page.items]);
-      setHasMoreState(page.hasMore);
-    } catch (err) {
-      setListError(err instanceof Error ? err.message : "Error desconocido");
-    } finally {
-      setLoadingMore(false);
-    }
-  }
+    window.addEventListener("beforeunload", beforeUnload);
+    document.addEventListener("click", leaving, true);
+    return () => { window.removeEventListener("beforeunload", beforeUnload); document.removeEventListener("click", leaving, true); };
+  }, [dirty]);
 
   async function syncFromQuote() {
     if (!selectedProposalId || !quoteSyncToken || !canEditContent) return;
@@ -1035,6 +745,8 @@ export function ProposalShell({
                     currency: data.proposal?.formal?.currency ?? item.formal.currency,
                     validUntil: data.proposal?.formal?.validUntil ?? item.formal.validUntil,
                     subject: data.proposal?.formal?.subject ?? item.formal.subject,
+                    customIntro: data.proposal?.formal?.customIntro ?? null,
+                    objective: data.proposal?.formal?.objective ?? null,
                     termsAndConditions:
                       data.proposal?.formal?.termsAndConditions ?? item.formal.termsAndConditions,
                   }
@@ -1426,204 +1138,18 @@ export function ProposalShell({
 
   return (
     <section className="rounded-xl border border-zinc-200 bg-white p-6 shadow-sm">
-      {selectedProposal ? <DocumentCommercialFlow key={selectedProposal.proposalId} kind="proposal" id={selectedProposal.proposalId}/> : <CommercialFlow current={3} next={selectedProposal ? "Revisa esta propuesta y utiliza la acción disponible según su autorización." : "Selecciona una propuesta para revisarla."} />}
-      <div className="flex flex-col gap-2 border-b border-zinc-200 pb-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200 pb-4">
         <div>
-          <p className="text-sm uppercase tracking-[0.18em] text-zinc-500">Tenant activo</p>
-          <h1 className="text-2xl font-semibold text-zinc-900">Propuestas de {tenantName}</h1>
+          <p className="text-sm text-zinc-600">Empresa: {tenantName}</p>
+          <h1 className="mt-1 text-2xl font-semibold text-zinc-950">Editar propuesta</h1>
+          <p className="mt-1 text-sm text-zinc-700">{selectedProposal.formal?.subject || "Sin asunto registrado"} · {selectedProposal.formal?.recipientCompany || "Cuenta por confirmar"}</p>
         </div>
-        <Link
-          className="w-fit rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-700 transition hover:bg-zinc-100"
-          href="/propuestas/kpis"
-        >
-          Ver KPIs
-        </Link>
+        <Link className="min-h-11 rounded-lg border border-zinc-300 px-4 py-3 text-sm font-semibold text-zinc-800"
+          href={proposalWorkspaceHref(selectedProposalId, returnTo)}>Volver al expediente</Link>
       </div>
-      <p className="mt-2 text-zinc-600">
-        Gestiona estado y condiciones comerciales por propuesta con aislamiento estricto por
-        tenant.
-      </p>
-
-      <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
-        <div className="overflow-hidden rounded-xl border border-zinc-200">
-          {/* Un cuadro por grupo (Estatus/Riesgo/Desenlace) -- son ejes
-              independientes que se combinan con AND, asi que se ven como
-              paneles separados en vez de filas de una sola barra (Salvador,
-              2026-10-20: "ver si se puede ordenar en cuadros por nivel"). */}
-          <div className="grid gap-3 border-b border-zinc-200 bg-zinc-50 p-4 sm:grid-cols-3">
-            {STATUS_FILTER_GROUPS.map((group) => {
-              const groupIsActive =
-                group.group === "estatus"
-                  ? statusFilter !== "all"
-                  : group.group === "riesgo"
-                    ? blockedMarginFilter
-                    : outcomeFilter !== "all";
-
-              return (
-                <div
-                  className={`rounded-lg border bg-white p-3 ${
-                    groupIsActive ? "border-zinc-300 shadow-sm" : "border-zinc-200"
-                  }`}
-                  key={group.group}
-                >
-                  <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-400">
-                    {group.label}
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    {STATUS_FILTERS.filter((sf) => sf.group === group.group).map((sf) => {
-                      const count = counts[sf.countKey];
-                      const isActive =
-                        sf.kind === "risk"
-                          ? blockedMarginFilter
-                          : sf.kind === "status"
-                            ? statusFilter === sf.value
-                            : outcomeFilter === sf.value;
-                      const key = sf.kind === "risk" ? "blocked_margin" : sf.value;
-
-                      return (
-                        <button
-                          className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
-                            isActive
-                              ? sf.kind === "status" && sf.value === "all"
-                                ? "border-zinc-900 bg-zinc-900 text-white"
-                                : sf.kind === "risk"
-                                  ? "border-rose-700 bg-rose-700 text-white"
-                                  : (sf.kind === "status" && sf.value === "approved") ||
-                                      (sf.kind === "outcome" && sf.value === "won")
-                                    ? "border-emerald-700 bg-emerald-700 text-white"
-                                    : sf.kind === "status" && sf.value === "in_review"
-                                      ? "border-amber-600 bg-amber-600 text-white"
-                                      : sf.kind === "status" && sf.value === "sent"
-                                        ? "border-blue-600 bg-blue-600 text-white"
-                                        : "border-zinc-600 bg-zinc-600 text-white"
-                              : sf.className
-                          }`}
-                          key={key}
-                          onClick={() => {
-                            if (sf.kind === "risk") {
-                              handleBlockedMarginToggle();
-                            } else if (sf.kind === "status") {
-                              handleStatusFilterChange(sf.value);
-                            } else {
-                              handleOutcomeFilterChange(sf.value);
-                            }
-                          }}
-                          type="button"
-                        >
-                          {sf.label} ({count})
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-          <div className="border-b border-zinc-200 bg-white px-4 py-2">
-            <div className="flex flex-col gap-2 md:flex-row md:items-center">
-              <input
-                className="w-full rounded-lg border border-zinc-300 bg-zinc-50 px-3 py-1.5 text-sm text-zinc-800 placeholder:text-zinc-400"
-                onChange={(event) => setSearchQuery(event.target.value)}
-                placeholder="Buscar por folio, cliente, asunto o vendedor..."
-                type="search"
-                value={searchQuery}
-              />
-              <select
-                className="rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm text-zinc-800 md:w-56"
-                onChange={(event) => setSortBy(event.target.value as ProposalSort)}
-                value={sortBy}
-              >
-                <option value="date_desc">Mas recientes</option>
-                <option value="date_asc">Mas antiguas</option>
-                <option value="client_asc">Cliente A-Z</option>
-                <option value="status_asc">Estado A-Z</option>
-              </select>
-            </div>
-          </div>
-          <div className="max-h-[60vh] overflow-auto">
-            <table className="min-w-[760px] divide-y divide-zinc-200 text-sm">
-              <thead className="sticky top-0 z-10 bg-zinc-50 text-left text-zinc-600">
-              <tr>
-                <th className="px-4 py-3 font-medium">Propuesta</th>
-                <th className="px-4 py-3 font-medium">Cliente</th>
-                <th className="px-4 py-3 font-medium">Autorización y envío</th>
-                <th className="px-4 py-3 font-medium">Fecha</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-zinc-200 bg-white">
-              {filteredItems.map((item) => {
-                const marginBlocked = isMarginBlocked(item);
-
-                return (
-                  <tr
-                    className={
-                      selectedProposalId === item.proposalId ? "bg-emerald-50/60" : "hover:bg-zinc-50"
-                    }
-                    key={item.proposalId}
-                    onClick={() => handleSelectProposal(item.proposalId)}
-                  >
-                    <td className="px-4 py-3 font-mono text-xs">
-                      <Link
-                        className="text-zinc-700 underline decoration-dotted underline-offset-2 hover:text-zinc-900"
-                        href={`/propuestas/${item.proposalId}`}
-                        onClick={(event: MouseEvent) => event.stopPropagation()}
-                        title="Ver detalle de la propuesta"
-                      >
-                        {item.formal?.proposalNumber ?? item.proposalId}
-                      </Link>
-                    </td>
-                    <td className="px-4 py-3 text-zinc-900">
-                      {item.formal?.recipientCompany ?? "Sin cliente"}
-                    </td>
-                    <td className="px-4 py-3 text-zinc-600">
-                      <div className="flex flex-col gap-1">
-                        <div className="flex items-center gap-2">
-                          <span>{formatStatus(item.status)}</span>
-
-                        </div>
-                        <span className="text-xs text-zinc-500">{item.formal?.sentAt ? `PDF enviado al vendedor · ${formatDate(item.formal.sentAt)}` : "Sin envío del PDF registrado"}</span>
-                        {marginBlocked ? (
-                          <span className="w-fit rounded-full border border-rose-300 bg-rose-50 px-2 py-0.5 text-[10px] font-medium text-rose-700">
-                            Bloqueada por margen
-                          </span>
-                        ) : null}
-                      </div>
-                    </td>
-                    <td className="px-4 py-3 text-zinc-500">
-                      {formatDate(item.formal?.issuedDate ?? null)}
-                    </td>
-                  </tr>
-                );
-              })}
-              {filteredItems.length === 0 ? (
-                <tr>
-                  <td className="px-4 py-4 text-sm text-zinc-500" colSpan={4}>
-                    {searchQuery.trim().length > 0
-                      ? "Ningun folio, cliente, asunto o vendedor coincide con la busqueda."
-                      : "No hay propuestas para el filtro seleccionado."}
-                  </td>
-                </tr>
-              ) : null}
-            </tbody>
-            </table>
-          </div>
-          {listError ? (
-            <p className="border-t border-zinc-200 px-4 py-2 text-sm font-medium text-rose-700">{listError}</p>
-          ) : null}
-          {hasMoreState ? (
-            <div className="border-t border-zinc-200 bg-white px-4 py-2 text-center">
-              <button
-                className="rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 transition hover:bg-zinc-50 disabled:opacity-60"
-                disabled={loadingMore}
-                onClick={() => void handleLoadMore()}
-                type="button"
-              >
-                {loadingMore ? "Cargando..." : "Cargar mas"}
-              </button>
-            </div>
-          ) : null}
-        </div>
-
+      {dirty ? <p role="status" className="mb-3 rounded-lg border border-amber-300 bg-amber-50 p-3 font-medium text-amber-950">Cambios sin guardar</p> : null}
+      <DocumentCommercialFlow key={selectedProposalId} kind="proposal" id={selectedProposalId} compact />
+      <div className="mt-4">
         <article className="rounded-xl border border-zinc-200 bg-zinc-50 p-4">
           {selectedProposal && !detailReady && !loadingDetail ? (
             <button className="mb-3 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-800"
@@ -1635,7 +1161,7 @@ export function ProposalShell({
             <fieldset className="min-w-0 space-y-4" disabled={!detailReady || saveStatus === "saving"}>
               {loadingDetail ? <p role="status" className="text-sm text-zinc-600">Cargando la propuesta seleccionada...</p> : null}
               <div>
-                <p className="text-xs uppercase tracking-[0.18em] text-zinc-500">Propuesta activa</p>
+                <p className="text-xs uppercase tracking-[0.18em] text-zinc-500">Propuesta que estás editando</p>
                 <h2 className="mt-1 text-lg font-semibold text-zinc-900">
                   {selectedProposal.formal?.proposalNumber ?? selectedProposal.proposalId}
                 </h2>
@@ -1671,15 +1197,15 @@ export function ProposalShell({
               </div>
 
               {/* Emisor */}
-              <div className="space-y-3 border-t border-zinc-200 pt-4">
-                <p className="text-xs font-semibold uppercase tracking-[0.12em] text-zinc-500">Emisor</p>
+              <details className="space-y-3 rounded-lg border border-zinc-300 bg-white p-4">
+                <summary className="cursor-pointer font-semibold text-zinc-900">Emisor: {issuerCompany || tenantName}</summary>
 
                 <div>
                   <div className="flex items-center justify-between">
                     <span className="text-sm font-medium text-zinc-700">Empresa emisora</span>
                     <span className="inline-flex items-center gap-1 text-xs text-zinc-400">
                       <IconLock className="h-2.5 w-2.5" />
-                      fijo por tenant
+                      Definida por tu empresa
                     </span>
                   </div>
                   <p className="mt-1 text-sm text-zinc-900">{issuerCompany}</p>
@@ -1691,7 +1217,7 @@ export function ProposalShell({
                       <span className="text-sm font-medium text-zinc-700">Contacto emisor</span>
                       <span className="inline-flex items-center gap-1 text-xs text-zinc-400">
                         <IconLock className="h-2.5 w-2.5" />
-                        fijo por vendedor
+                        Asignado al vendedor
                       </span>
                     </div>
                     <p className="mt-1 text-sm text-zinc-900">
@@ -1717,12 +1243,12 @@ export function ProposalShell({
                     <span className="text-sm font-medium text-zinc-700">Email emisor</span>
                     <span className="inline-flex items-center gap-1 text-xs text-zinc-400">
                       <IconLock className="h-2.5 w-2.5" />
-                      fijo por usuario
+                      Asignado a tu usuario
                     </span>
                   </div>
                   <p className="mt-1 text-sm text-zinc-900">{issuerEmail}</p>
                 </div>
-              </div>
+              </details>
 
               {/* Documento */}
               <div className="space-y-3 border-t border-zinc-200 pt-4">
@@ -1770,7 +1296,7 @@ export function ProposalShell({
                     <span className="text-sm font-medium text-zinc-700">Vendedor</span>
                     <span className="inline-flex items-center gap-1 text-xs text-zinc-400">
                       <IconLock className="h-2.5 w-2.5" />
-                      fijo por tenant
+                      Definida por tu empresa
                     </span>
                   </div>
                   <p className="mt-1 text-sm text-zinc-900">{salesOwner || "Sin asignar"}</p>
@@ -1848,7 +1374,7 @@ export function ProposalShell({
                     disabled={!canEditContent}
                     id="recipient-company"
                     onChange={(event) => setRecipientCompany(event.target.value)}
-                    placeholder="Nombre de empresa cliente"
+                    placeholder="Nombre de la empresa o cuenta"
                     value={recipientCompany}
                   />
                 </div>
@@ -2408,9 +1934,7 @@ export function ProposalShell({
 
             </fieldset>
           ) : (
-            <p className="text-sm text-zinc-600">{searchParams.get("proposalId")
-              ? "La propuesta seleccionada no está disponible para tu sesión."
-              : "No hay propuestas disponibles para este tenant."}</p>
+            <p className="text-sm text-zinc-600">La propuesta seleccionada no está disponible para tu sesión.</p>
           )}
         </article>
       </div>

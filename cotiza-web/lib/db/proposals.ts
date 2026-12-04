@@ -363,6 +363,8 @@ type FormalProposalSlice = {
 };
 
 export type ProposalSummary = {
+  totalPrice?: number;
+  outcome?: ProposalOutcome;
   createdAt: string;
   formal: FormalProposalSlice | null;
   origin: string | null;
@@ -904,7 +906,7 @@ export async function createProposalFromQuoteByTenant(
     tenant?.name ||
     issuerCompanyFromProfile ||
     "Cotiza";
-  const recipientCompany = input.recipientCompany?.trim() || quote.client_name || "Sin cliente";
+  const recipientCompany = input.recipientCompany?.trim() || quote.client_name || "Sin cuenta";
   const subject = normalizeQuoteName(input.subject) || normalizeQuoteName(quote.proposal_name) || "Propuesta Comercial";
 
   await prisma.$transaction(async (tx) => {
@@ -1146,6 +1148,8 @@ function mapProposalSummaryRows(
         : null;
 
     return {
+      totalPrice: Math.round(row.proposal_items.reduce((sum, item) => sum + decimalToNumber(item.price_unit) * decimalToNumber(item.quantity), 0) * 100) / 100,
+      outcome: row.outcome === "won" || row.outcome === "lost" || row.outcome === "discarded" ? row.outcome : null,
       createdAt: row.created_at.toISOString(),
       formal: latestFormal ? toFormalSlice(latestFormal) : null,
       marginEvaluation,

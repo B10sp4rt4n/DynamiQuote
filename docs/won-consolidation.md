@@ -1,5 +1,27 @@
 # Consolidación de ganada por empresa
 
+## Seguimiento del solicitante y del autorizador
+
+Autorizaciones ofrece «Mis solicitudes» (creador/solicitante) y «Por autorizar»
+(responsables asignados o autores de una decisión interna). Incluye tanto
+aprobación interna como validación del cierre, con un solo expediente por
+propuesta. Pendientes, rechazos y autorizadas se distinguen; una autorización
+interna no se presenta como aceptación del cliente ni como ganada consolidada.
+Owner/admin/superadmin conservan su consulta de empresa mediante un selector de
+alcance. Ese selector no concede facultades nuevas para aprobar.
+
+Cada perspectiva puede exportarse a PDF con sus filtros, responsables, fechas,
+motivos y decisiones anteriores. La API vuelve a comprobar identidad, empresa,
+alcance y perspectiva; cambiar parámetros no amplía la visibilidad del usuario.
+Los rechazos de validación no declaran perdida la oportunidad. Las propuestas
+descartadas o perdidas no vuelven a la cola de autorización.
+
+Los eventos existentes de consolidación permiten reconstruir decisiones de
+ciclos anteriores, retirando repeticiones de la misma decisión. Al limpiar las
+aprobaciones internas por corrección o reenvío se archivan en la misma
+transacción antes de retirarlas del conjunto vigente. No se reconstruyen motivos
+ni autores que no fueron registrados. No requiere migración ni envíos nuevos.
+
 La aceptación del cliente abre un circuito con la versión exacta de la propuesta
 y la política vigente de su empresa. Mientras falte un OK, `proposals.outcome`
 permanece vacío: no suma revenue ganado ni habilita preparar una factura nueva.
@@ -18,6 +40,17 @@ Los cierres históricos permanecen como están, sin reclasificación ni backfill
   aceptación. Sin requisitos aplicables consolida inmediatamente.
 - Menú → Autorizaciones: cada responsable consulta los circuitos que puede
   revisar. La ruta específica no concede acceso de edición al resto del CRM.
+  Las fichas identifican cliente, proyecto, folios de propuesta/oportunidad,
+  importe antes de IVA, fecha de aceptación, quién la registró y responsables
+  de los requisitos pendientes. La búsqueda filtra por cliente, proyecto o folio.
+  Los casos retirados y consolidados se consultan en el historial desplegable;
+  las revisiones internas se muestran aparte y no acreditan aceptación del cliente.
+  En «Reporte para imprimir» se puede abrir un PDF tamaño carta o descargarlo.
+  Se eligen pendientes, historial o todos los expedientes y se conserva la búsqueda
+  actual. El PDF se genera con el acceso vigente del usuario y la empresa activa;
+  si cambió la empresa desde que abrió la pantalla, solicita volver a generar.
+  Incluye corte con hora de Ciudad de México, responsables, avance, importes en
+  su moneda original y páginas numeradas. Las validaciones no cambian al imprimir.
 - La campana muestra las solicitudes de aprobación interna que esperan al owner
   y los requisitos de consolidación que cada responsable ya puede atender. Las
   dependencias pendientes, respuestas registradas y circuitos retirados o con

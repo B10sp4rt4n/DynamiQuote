@@ -119,7 +119,7 @@ export async function getQuoteVersionSummaryByTenant(
   return {
     ...(quoteCurrencyFromMetadata(quote.input_metadata) ? { currency: quoteCurrencyFromMetadata(quote.input_metadata) } : {}),
     avgMargin: decimalToNumber(quote.avg_margin),
-    clientName: quote.client_name ?? "Sin cliente",
+    clientName: quote.client_name ?? "Sin cuenta",
     createdAt: dateToIso(quote.createdAt),
     playbookName: quote.playbook_name,
     proposalName: quoteNameLabel(quote.proposal_name),
@@ -250,7 +250,7 @@ export async function createQuoteForTenant(
     const available = await getOpportunityPipelineByTenant(tenantId, createdByUserId, canSeeAll);
     if (!available.some(opportunity => opportunity.opportunityId === input.opportunityId
       && opportunity.clientId === input.clientId && opportunity.stage === "open")) {
-      throw new QuoteCreationError("Oportunidad no disponible para este cliente", 404);
+      throw new QuoteCreationError("Oportunidad no disponible para esta cuenta", 404);
     }
   }
   const quoteId = input.creationId ?? randomUUID();
@@ -279,15 +279,15 @@ export async function createQuoteForTenant(
         version: prior.version ?? 1, versionCount };
     }
     if (input.clientId && !await tx.client.findFirst({ where: { client_id: input.clientId, tenant_id: tenantId, active: true } })) {
-      throw new QuoteCreationError("Cliente no disponible", 404);
+      throw new QuoteCreationError("Cuenta no disponible", 404);
     }
     let opportunityId: string;
     if (input.opportunityMode === "existing") {
-      if (!input.opportunityId || !input.clientId) throw new QuoteCreationError("Selecciona cliente y oportunidad existente");
+      if (!input.opportunityId || !input.clientId) throw new QuoteCreationError("Selecciona cuenta y oportunidad existente");
       const opportunity = await tx.opportunities.findFirst({ where: { opportunity_id: input.opportunityId, tenant_id: tenantId,
         client_id: input.clientId, ...(canSeeAll ? {} : { owner_user_id: createdByUserId }) } });
       if (!opportunity || await tx.proposals.count({ where: { tenant_id: tenantId, opportunity_id: input.opportunityId,
-        outcome: { in: ["won", "lost"] } } })) throw new QuoteCreationError("Oportunidad no disponible para este cliente", 404);
+        outcome: { in: ["won", "lost"] } } })) throw new QuoteCreationError("Oportunidad no disponible para esta cuenta", 404);
       opportunityId = opportunity.opportunity_id;
     } else {
       if (input.opportunityId) throw new QuoteCreationError("La nueva oportunidad no puede incluir un ID existente");
@@ -381,7 +381,7 @@ export async function getQuoteGroupsSummaryByTenant(
     .map((row) => ({
       ...(quoteCurrencyFromMetadata(row.input_metadata) ? { currency: quoteCurrencyFromMetadata(row.input_metadata) } : {}),
       avgMargin: decimalToNumber(row.avg_margin),
-      clientName: row.client_name ?? "Sin cliente",
+      clientName: row.client_name ?? "Sin cuenta",
       createdAt: dateToIso(row.created_at),
       playbookName: row.playbook_name,
       proposalName: quoteNameLabel(row.proposal_name),
@@ -453,7 +453,7 @@ export async function getQuoteGroupsByClientForTenant(
     .map((row) => ({
       ...(quoteCurrencyFromMetadata(row.input_metadata) ? { currency: quoteCurrencyFromMetadata(row.input_metadata) } : {}),
       avgMargin: decimalToNumber(row.avg_margin),
-      clientName: row.client_name ?? "Sin cliente",
+      clientName: row.client_name ?? "Sin cuenta",
       createdAt: dateToIso(row.created_at),
       playbookName: row.playbook_name,
       proposalName: quoteNameLabel(row.proposal_name),
@@ -507,7 +507,7 @@ export async function getQuoteDashboardSnapshotByTenant(
       .filter((row) => row.quote_group_id)
       .map((row) => ({
         avgMargin: decimalToNumber(row.avg_margin),
-        clientName: row.client_name ?? "Sin cliente",
+        clientName: row.client_name ?? "Sin cuenta",
         createdAt: dateToIso(row.created_at),
         proposalName: quoteNameLabel(row.proposal_name),
         quoteGroupId: row.quote_group_id ?? row.quote_id,

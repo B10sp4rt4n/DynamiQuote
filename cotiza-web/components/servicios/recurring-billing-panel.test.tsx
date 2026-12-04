@@ -14,7 +14,7 @@ beforeEach(()=>{vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);vi.stubGlobal('fe
 afterEach(async()=>{await act(async()=>root.unmount());host.remove();vi.unstubAllGlobals();});
 const mount=async()=>act(async()=>root.render(<RecurringBillingPanel tenantId="synthetic" agreementId={id} revision={2} locked={false}/>));
 const respond=(data:RecurringBillingWorkspace)=>fetcher.mockResolvedValueOnce({ok:true,json:async()=>data});
-async function choose(){await act(async()=>button('Elegir factura para 01/01/2030').click());await act(async()=>{const select=host.querySelector('select')!;select.value='proposal-one';select.dispatchEvent(new Event('change',{bubbles:true}));const text=host.querySelector('textarea')!;Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(text,'Cobertura enero confirmada');text.dispatchEvent(new Event('input',{bubbles:true}));});}
+async function choose(){await act(async()=>button('Elegir factura para 01/01/2030').click());await act(async()=>{const select=host.querySelector<HTMLSelectElement>('select[aria-label="Factura existente del cliente"]')!;select.value='proposal-one';select.dispatchEvent(new Event('change',{bubbles:true}));const text=host.querySelector('textarea')!;Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(text,'Cobertura enero confirmada');text.dispatchEvent(new Event('input',{bubbles:true}));});}
 it('links the chosen coverage rather than deriving it from invoice issue date and keeps the next month pending',async()=>{
  await mount();expect(fetcher).not.toHaveBeenCalled();respond(workspace());await act(async()=>button('Ver facturación por periodo').click());await choose();respond(linked());await act(async()=>button('Guardar vínculo de factura').click());
  expect(JSON.parse(fetcher.mock.calls[1][1].body)).toMatchObject({action:'link',start:'2030-01-01',end:'2030-02-01',proposalId:'proposal-one',expectedUuid:uuid,replacesId:null});
@@ -27,4 +27,18 @@ it('blocks repeat writes after an uncertain response and recovers by reading the
 it('allows a replacement selection only after a saved cancellation observation',async()=>{
  await mount();respond(linked());await act(async()=>button('Ver facturación por periodo').click());expect(button('Elegir factura para 01/01/2030')).toBeUndefined();
  const cancelled=linked();cancelled.periods[0].invoice!.fiscalState='cancelled';respond(cancelled);await act(async()=>button('Revisar vigencia').click());expect(button('Elegir factura para 01/01/2030')).toBeTruthy();expect(JSON.parse(fetcher.mock.calls[1][1].body)).toMatchObject({action:'refresh',linkId:id});
+});
+it('opens a read-only preview only after period and proposed VAT are selected',async()=>{
+ vi.stubGlobal('URL',{createObjectURL:vi.fn().mockReturnValue('blob:synthetic-preview'),revokeObjectURL:vi.fn()});
+ await mount();respond(workspace());await act(async()=>button('Ver facturación por periodo').click());
+ expect(button('Preparar previo PDF').disabled).toBe(true);
+ await act(async()=>{for(const [label,value] of [['Periodo del previo','2030-01-01'],['IVA propuesto para el previo','0.16']]){
+  const select=host.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!;select.value=value;select.dispatchEvent(new Event('change',{bubbles:true}));
+ }});
+ fetcher.mockResolvedValueOnce({ok:true,headers:new Headers({'content-type':'application/pdf'}),blob:async()=>new Blob(['%PDF-1.7'],{type:'application/pdf'})});
+ await act(async()=>button('Preparar previo PDF').click());
+ expect(fetcher.mock.calls.at(-1)![0]).toContain('/preview?start=2030-01-01&vatRate=0.16');
+ expect(fetcher.mock.calls.every(call=>!call[1].method||call[1].method==='GET')).toBe(true);
+ expect(host.querySelector('a[href="blob:synthetic-preview"]')?.textContent).toContain('Abrir previo PDF');
+ expect(host.textContent).toContain('sin timbrar y sin enviar');
 });

@@ -19,6 +19,18 @@ export function recurringConfigured(actorId?: string) {
 async function scoped<T>(actor: RecurringActor, operation: (tx: Tx) => Promise<T>): Promise<T> {
   if (actor.tenantId !== RECURRING_TENANT_ID || !recurringConfigured(actor.actorId)) throw new RecurringError("Piloto no disponible",404);
   return prisma.$transaction(async tx => {
+    // SET LOCAL confines the restricted role to this transaction, including pooled connections.
+    const runtimeRole = process.env.COTIZA_RECURRING_RUNTIME_ROLE;
+    if (runtimeRole) {
+      if (runtimeRole !== 'cotiza_recurring_runtime') throw new RecurringError("Rol operativo de Suscripciones no configurado",503);
+      await tx.$executeRaw`SET LOCAL ROLE cotiza_recurring_runtime`;
+    }
+    const roles = await tx.$queryRaw<{rolsuper:boolean;rolbypassrls:boolean;rls:boolean}[]>`
+      SELECT rolsuper,rolbypassrls,current_setting('row_security')='on' AS rls
+      FROM pg_roles WHERE rolname=current_user`;
+    if (!roles[0] || roles[0].rolsuper || roles[0].rolbypassrls || !roles[0].rls) {
+      throw new RecurringError("Suscripciones requiere un rol con aislamiento por empresa",503);
+    }
     const authorized=await tx.$queryRaw<{tenant_id:string}[]>`
       SELECT t.tenant_id FROM tenants t JOIN tenant_capabilities c ON c.tenant_id=t.tenant_id
       JOIN app_users u ON u.user_id=${actor.actorId}

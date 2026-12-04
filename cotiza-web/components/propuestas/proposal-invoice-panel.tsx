@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { FiscalClassificationPicker } from "./fiscal-classification-picker";
-import { createProposalInvoiceSchema } from "@/lib/validations/proposal-invoice";
+import { createProposalInvoiceSchema, invoiceExchangeRateSchema, type CreateProposalInvoiceInput } from "@/lib/validations/proposal-invoice";
 import type { FiscalClassification } from "@/lib/domain/fiscal-classification";
 import { ProposalPaymentPanel } from "./proposal-payment-panel";
 import { ProposalCancellationPanel } from './proposal-cancellation-panel';
@@ -11,6 +11,8 @@ import { ProposalLiveCancellation } from './proposal-live-cancellation';
 import type { BillingCancellation } from '@/lib/integrations/digestor-fiscal';
 
 import { ProposalSatStatus } from './proposal-sat-status';
+import type { ExchangeRateReference } from '@/lib/domain/exchange-rate';
+import { invoicePaymentNote, type InvoicePaymentNoteCurrency } from '@/lib/domain/invoice-payment-note';
 
 const PAYMENT_FORM_OPTIONS = [
   { label: "01 - Efectivo", value: "01" },
@@ -37,6 +39,9 @@ type ClientFiscalData = {
 };
 
 type FormState = {
+  exchangeRate: string;
+  notes: string;
+  paymentNoteCurrency: InvoicePaymentNoteCurrency | "";
   customerName: string;
   customerRegimen: string;
   customerRfc: string;
@@ -50,6 +55,9 @@ type FormState = {
 const RECIPIENT_FIELDS = ["customerName", "customerRfc", "customerRegimen", "customerZip", "customerUseCfdi"] as const;
 
 const EMPTY_FORM: FormState = {
+  exchangeRate: "",
+  notes: "",
+  paymentNoteCurrency: "",
   customerName: "",
   customerRegimen: "",
   customerRfc: "",
@@ -91,6 +99,30 @@ export function ProposalInvoicePanel({ canPrepareInvoice, proposalId, recipientC
   const [invoiceCurrency, setInvoiceCurrency] = useState<string | null>(null);
   const [fiscalItems, setFiscalItems] = useState<Array<{ itemNumber: number; description: string; sku?: string } & Partial<FiscalClassification>>>([]);
   const [draftDirty, setDraftDirty] = useState(true);
+  const [rateReference, setRateReference] = useState<ExchangeRateReference | undefined>();
+  const [rateLoading, setRateLoading] = useState(false);
+  const [rateError, setRateError] = useState<string | null>(null);
+  const rateEdited = useRef(false);
+  const rateRequest = useRef(0);
+  const rateInFlight = useRef(false);
+
+  async function loadOfficialRate() {
+    if (rateInFlight.current) return;
+    rateInFlight.current = true;
+    const request = ++rateRequest.current;
+    setDraftDirty(true);
+    setRateLoading(true); setRateError(null);
+    try {
+      const response = await fetch(`/api/proposals/${proposalId}/invoice/exchange-rate`, { cache: 'no-store' });
+      const data = await response.json();
+      if (!response.ok || !data.reference) throw new Error(data.error ?? 'No se confirmó el tipo de cambio oficial');
+      if (rateEdited.current || request !== rateRequest.current) return;
+      setRateReference(data.reference);
+      setForm(previous => ({ ...previous, exchangeRate: data.reference.rate }));
+      setDraftDirty(true);
+    } catch (error) { if (request === rateRequest.current) setRateError(error instanceof Error ? error.message : 'No se pudo consultar el DOF'); }
+    finally { if (request === rateRequest.current) { rateInFlight.current = false; setRateLoading(false); } }
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -106,7 +138,7 @@ export function ProposalInvoicePanel({ canPrepareInvoice, proposalId, recipientC
           clientFiscalData?: ClientFiscalData | null;
           error?: string;
           invoice?: InvoiceStatus;
-          preparation?: { input: FormState & { fiscalItems: FiscalClassification[] }; missingFields: string[] } | null;
+          preparation?: { input: CreateProposalInvoiceInput; missingFields: string[] } | null;
           fiscalBasis?: { fingerprint: string; currency: string | null; items: Array<{ itemNumber: number; description: string; sku?: string }> };
         };
 
@@ -146,10 +178,14 @@ export function ProposalInvoicePanel({ canPrepareInvoice, proposalId, recipientC
         if (data.preparation) {
           const saved = data.preparation.input;
           setForm({ customerName: saved.customerName, customerRegimen: saved.customerRegimen, customerRfc: saved.customerRfc,
+            exchangeRate: saved.exchangeRate ?? "", notes: saved.notes ?? "", paymentNoteCurrency: saved.paymentNoteCurrency ?? "",
             customerUseCfdi: saved.customerUseCfdi, customerZip: saved.customerZip, paymentForm: saved.paymentForm,
             paymentMethod: saved.paymentMethod, saveToClient: false });
           setMissingFields(data.preparation.missingFields);
           setDraftDirty(false);
+          setRateReference(saved.exchangeRateReference);
+        } else if (data.fiscalBasis?.currency === 'USD') {
+          void loadOfficialRate();
         }
       } catch {
         if (!cancelled) setError("Error de red al consultar el estatus de facturación");
@@ -161,6 +197,7 @@ export function ProposalInvoicePanel({ canPrepareInvoice, proposalId, recipientC
     void load();
     return () => {
       cancelled = true;
+      rateRequest.current++; rateInFlight.current = false;
     };
   }, [proposalId, recipientCompany]);
 
@@ -169,7 +206,9 @@ export function ProposalInvoicePanel({ canPrepareInvoice, proposalId, recipientC
     return result.success ? [] : [{ field, message: result.error.issues[0].message }];
   });
   const unconfirmedItems = fiscalItems.filter(item => !item.classificationEventId);
-  const canGenerate = canPrepareInvoice && invoiceCurrency === "MXN" && !!itemsFingerprint && fiscalItems.length > 0
+  const paymentNote = invoicePaymentNote(invoiceCurrency, form.paymentNoteCurrency || undefined);
+  const rateValid = invoiceCurrency !== "USD" || invoiceExchangeRateSchema.safeParse(form.exchangeRate).success;
+  const canGenerate = canPrepareInvoice && !rateLoading && ["MXN", "USD"].includes(invoiceCurrency ?? "") && rateValid && !!itemsFingerprint && fiscalItems.length > 0
     && unconfirmedItems.length === 0 && recipientIssues.length === 0;
   function focusTarget(targetId: string) {
     const target = document.getElementById(targetId);
@@ -196,7 +235,9 @@ export function ProposalInvoicePanel({ canPrepareInvoice, proposalId, recipientC
 
     try {
       const res = await fetch(`/api/proposals/${proposalId}/invoice`, {
-        body: JSON.stringify({ ...form, itemsFingerprint,
+        body: JSON.stringify({ ...form, exchangeRate: invoiceCurrency === "USD" ? form.exchangeRate : undefined,
+          paymentNoteCurrency: form.paymentNoteCurrency || undefined,
+          exchangeRateReference: invoiceCurrency === 'USD' ? rateReference : undefined, itemsFingerprint,
           fiscalItems: fiscalItems.map(({ itemNumber, satProductCode, unitCode, catalogVersion, classificationEventId }) => ({ itemNumber, satProductCode, unitCode, catalogVersion, classificationEventId })) }),
         headers: { "Content-Type": "application/json" },
         method: "POST",
@@ -406,10 +447,26 @@ export function ProposalInvoicePanel({ canPrepareInvoice, proposalId, recipientC
     <div ref={panel} className="min-w-0 rounded-lg border border-zinc-200 p-4">
       <p className="text-sm font-semibold text-zinc-900">Facturación (CFDI)</p>
       <p className="mt-1 text-xs text-zinc-500">
-        Datos del receptor para timbrar. Se prellenan si ya están capturados en el cliente.
+        Datos del receptor para timbrar. Se prellenan si ya están capturados en la cuenta.
       </p>
-      <p className="mt-2 text-xs text-zinc-600">Factura nacional en MXN e IVA 16%. Revisa la clasificación fiscal de cada partida. En PPD registra los pagos recibidos y emite su complemento.</p>
-      {invoiceCurrency !== "MXN" ? <p className="mt-2 text-xs text-amber-800">La moneda de esta propuesta aún no está habilitada para facturación. No se convertirá automáticamente.</p> : null}
+      <p className="mt-2 text-sm text-zinc-600">Factura nacional en {invoiceCurrency ?? "moneda pendiente"} e IVA 16%. Revisa la clasificación fiscal de cada partida. En PPD registra los pagos recibidos y emite su complemento.</p>
+      {invoiceCurrency && !["MXN", "USD"].includes(invoiceCurrency) ? <p className="mt-2 text-sm text-amber-800">La moneda de esta propuesta aún no está habilitada para facturación.</p> : null}
+      {invoiceCurrency === "USD" ? <div className="mt-3 rounded border border-blue-200 bg-blue-50 p-3 text-sm">
+        <label className="block font-medium">Tipo de cambio de emisión · MXN por USD
+          <input aria-label="Tipo de cambio de emisión" className="mt-1 block w-48 rounded border border-zinc-400 bg-white px-3 py-2"
+            inputMode="decimal" disabled={generating || stamping} value={form.exchangeRate} onChange={e => {
+              rateEdited.current = true; setRateReference(undefined); setField("exchangeRate", e.target.value);
+            }} />
+        </label>
+        <button type="button" className="mt-2 rounded border border-blue-400 bg-white px-3 py-2" disabled={rateLoading || generating || stamping}
+          onClick={() => { rateEdited.current = false; void loadOfficialRate(); }}>{rateLoading ? 'Consultando DOF…' : 'Consultar tipo de cambio oficial'}</button>
+        {rateReference ? <p className="mt-2">DOF · Publicación: {rateReference.publicationDate} · Fecha de emisión: {rateReference.invoiceDate}. <a className="underline" href={rateReference.sourceUrl} target="_blank" rel="noreferrer">Consultar fuente</a>
+          {rateReference.publicationDate !== rateReference.invoiceDate ? ' Se muestra la última publicación disponible anterior; revisa la fecha antes de confirmar.' : ''}</p>
+          : form.exchangeRate ? <p className="mt-2">Tipo de cambio capturado manualmente.</p> : null}
+        {rateError ? <p role="alert" className="mt-2 text-amber-900">{rateError}</p> : null}
+        <p className="mt-2">Los importes y el saldo se conservan en USD. Al recibir el depósito en pesos se registra por separado el tipo de cambio aplicado al pago.</p>
+        {!rateValid ? <p className="mt-2 text-amber-900">Confirma un tipo de cambio de emisión positivo, con hasta seis decimales.</p> : null}
+      </div> : null}
 
       <div id={`${id}-readiness`} className="mt-3 rounded-lg border border-zinc-200 bg-zinc-50 p-3 text-xs text-zinc-800">
         <p role="status" className="font-semibold">{canGenerate ? invoice?.draftId && !draftDirty ? "Prefactura preparada. Puedes revisar su vista previa." : "Todo listo para generar la prefactura."
@@ -424,6 +481,26 @@ export function ProposalInvoicePanel({ canPrepareInvoice, proposalId, recipientC
       </div>
       <fieldset disabled={generating || stamping}>
       <legend className="sr-only">Datos fiscales y clasificación de partidas</legend>
+      <div className="mt-3 space-y-2 rounded border border-zinc-200 p-3">
+        <p className="text-sm font-medium text-zinc-900">Moneda de emisión: {invoiceCurrency ?? "pendiente"}</p>
+        <p className="text-xs text-zinc-600">Se toma de la propuesta. La nota de pago no cambia la moneda ni los importes de la factura.</p>
+        <label className="block text-sm font-medium text-zinc-900">Nota de moneda de pago (opcional)
+          <select aria-label="Nota de moneda de pago (opcional)" className="mt-1 w-full rounded border border-zinc-300 bg-white p-2 text-sm text-zinc-900"
+            value={form.paymentNoteCurrency} onChange={e => setField("paymentNoteCurrency", e.target.value as FormState["paymentNoteCurrency"])}>
+            <option value="">Sin nota predefinida</option>
+            {invoiceCurrency === "USD" ? <option value="USD">Pagadera en dólares estadounidenses (USD)</option> : null}
+            <option value="MXN">Pagadera en pesos mexicanos (MXN)</option>
+          </select>
+        </label>
+        {paymentNote ? <p className="rounded bg-blue-50 p-2 text-sm text-blue-950">{paymentNote}</p> : null}
+        <p className="text-xs text-zinc-600">La nota elegida aparecerá en el PDF de la prefactura y la factura.</p>
+      </div>
+      <label className="mt-3 block text-sm font-medium">Observaciones adicionales (opcional)
+        <textarea className="mt-1 w-full rounded border border-zinc-300 p-2" maxLength={500} value={form.notes}
+          placeholder="Otras condiciones u observaciones para esta factura."
+          onChange={e => setField("notes", e.target.value)} />
+      </label>
+      {paymentNote && form.notes ? <p className="mt-1 text-xs text-zinc-600">La nota predefinida se añadirá a estas observaciones. Revisa que las condiciones coincidan.</p> : null}
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
         <label className="text-xs font-medium text-zinc-700">
           Razón social del receptor
@@ -480,6 +557,7 @@ export function ProposalInvoicePanel({ canPrepareInvoice, proposalId, recipientC
         <label className="text-xs font-medium text-zinc-700">
           Método de pago
           <select
+            aria-label="Método de pago"
             className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900"
             onChange={event => {
               const method = event.target.value === "PPD" ? "PPD" : "PUE";
@@ -494,6 +572,7 @@ export function ProposalInvoicePanel({ canPrepareInvoice, proposalId, recipientC
         <label className="text-xs font-medium text-zinc-700">
           Forma de pago
           <select
+            aria-label="Forma de pago"
             className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900"
             disabled={form.paymentMethod === "PPD"}
             onChange={(e) => setField("paymentForm", e.target.value)}
@@ -513,7 +592,7 @@ export function ProposalInvoicePanel({ canPrepareInvoice, proposalId, recipientC
             onChange={(e) => setField("saveToClient", e.target.checked)}
             type="checkbox"
           />
-          Guardar estos datos en el cliente
+          Guardar estos datos en la cuenta
         </label>
       </div>
 

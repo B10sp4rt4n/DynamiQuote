@@ -435,7 +435,7 @@ export function QuoteShell({
     void (async () => {
       try {
         const response = await fetch(`/api/opportunities?clientId=${encodeURIComponent(selectedClientId)}`, { signal: controller.signal });
-        if (!response.ok) throw new Error("No se pudieron consultar las oportunidades. Cambia a nueva o vuelve a seleccionar el cliente.");
+        if (!response.ok) throw new Error("No se pudieron consultar las oportunidades. Cambia a nueva o vuelve a seleccionar la cuenta.");
         const data = await response.json() as { opportunities: typeof opportunityOptions };
         if (!controller.signal.aborted) setOpportunityOptions(data.opportunities);
       } catch (error) {
@@ -667,7 +667,7 @@ export function QuoteShell({
           <div className="relative" ref={clientDropdownRef}>
             <div className="flex items-center gap-1">
               <input
-                aria-label="Cliente de la cotización"
+                aria-label="Cuenta de la cotización"
                 disabled={createState === "saving"}
                 autoComplete="off"
                 className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900"
@@ -677,14 +677,14 @@ export function QuoteShell({
                     setShowClientDropdown(true);
                   }
                 }}
-                placeholder="Cliente (buscar o escribir)"
+                placeholder="Cuenta (buscar o escribir)"
                 value={clientSearch}
               />
               {selectedClientId ? (
                 <button
                   className="shrink-0 rounded px-1 text-xs text-zinc-400 hover:text-zinc-700"
                   onClick={handleClearClient}
-                  title="Quitar cliente seleccionado"
+                  title="Quitar cuenta seleccionada"
                   type="button"
                 >
                   ✕
@@ -692,7 +692,7 @@ export function QuoteShell({
               ) : null}
             </div>
             {selectedClientId ? (
-              <p className="mt-0.5 text-xs text-emerald-600">Cliente vinculado al catálogo</p>
+              <p className="mt-0.5 text-xs text-emerald-600">Cuenta vinculada al catálogo</p>
             ) : null}
             {showClientDropdown && clientOptions.length > 0 ? (
               <ul className="absolute z-30 mt-1 max-h-52 w-full overflow-auto rounded-lg border border-zinc-200 bg-white shadow-lg">
@@ -712,7 +712,7 @@ export function QuoteShell({
                 ))}
                 <li className="border-t border-zinc-100 px-3 py-2">
                   <a className="text-xs text-zinc-400 hover:text-zinc-700" href="/configuracion/clientes" rel="noreferrer" target="_blank">
-                    + Gestionar clientes
+                    + Gestionar cuentas
                   </a>
                 </li>
               </ul>
@@ -748,7 +748,7 @@ export function QuoteShell({
             <label key={option.value} className="flex items-center gap-2 text-sm"><input type="radio" name="opportunity-mode" value={option.value}
               checked={opportunityMode === option.value} onChange={() => { setOpportunityMode(option.value); setOpportunityId(""); setOpportunityOptions([]); setOpportunityError(null); setOpportunityLoading(option.value === "existing" && Boolean(selectedClientId)); }} />{option.label}</label>)}</div>
           {opportunityMode === "new" ? <p className="text-sm text-zinc-700">Se creará al guardar esta cotización. No necesitas llenar el alta ahora: quedará un aviso para completar nombre, necesidad y origen después.</p> :
-            !selectedClientId ? <p className="text-sm text-zinc-700">Selecciona un cliente del catálogo para ver sus oportunidades abiertas.</p> :
+            !selectedClientId ? <p className="text-sm text-zinc-700">Selecciona una cuenta del catálogo para ver sus oportunidades abiertas.</p> :
             <label className="grid min-w-0 gap-1 text-sm font-medium">Oportunidad abierta<select className="w-full min-w-0 max-w-full rounded-lg border border-zinc-400 bg-white px-3 py-2 text-zinc-900" value={opportunityId} disabled={opportunityLoading}
               onChange={event => setOpportunityId(event.target.value)}><option value="">{opportunityLoading ? "Consultando…" : "Seleccionar oportunidad"}</option>
               {opportunityOptions.map(option => <option key={option.opportunityId} value={option.opportunityId}>{option.opportunityNumber} · {option.title}</option>)}</select>
@@ -803,7 +803,7 @@ export function QuoteShell({
                 <input
                   className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900"
                   onChange={(event) => setQuoteSearch(event.target.value)}
-                  placeholder="Buscar por cliente, propuesta o folio"
+                  placeholder="Buscar por cuenta, propuesta o folio"
                   value={quoteSearch}
                 />
                 <select
@@ -813,7 +813,7 @@ export function QuoteShell({
                 >
                   <option value="date_desc">Mas recientes</option>
                   <option value="date_asc">Mas antiguas</option>
-                  <option value="client_asc">Cliente A-Z</option>
+                  <option value="client_asc">Cuenta A-Z</option>
                   <option value="revenue_desc">Mayor revenue</option>
                 </select>
               </div>
@@ -824,7 +824,7 @@ export function QuoteShell({
               <table className="min-w-full divide-y divide-zinc-200 text-sm">
                 <thead className="bg-zinc-50 text-left text-zinc-600">
                   <tr>
-                    <th className="px-4 py-3 font-medium">Cliente</th>
+                    <th className="px-4 py-3 font-medium">Cuenta</th>
                     <th className="px-4 py-3 font-medium">Nombre de la cotización</th>
                     <th className="px-4 py-3 font-medium">Folio</th>
                     <th className="px-4 py-3 font-medium">Estado</th>

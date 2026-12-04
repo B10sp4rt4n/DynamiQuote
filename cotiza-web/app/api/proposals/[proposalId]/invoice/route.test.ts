@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
-vi.mock("@/lib/db/invoice-preparations", () => ({ recoverInvoicePreparation: async () => null }));
+vi.mock("@/lib/db/invoice-preparations", () => ({ recoverInvoicePreparation: async () => null,
+  getCommittedCommercialBinding: mocks.bindingEvidence }));
 vi.mock("@/lib/db/fiscal-classifications", () => ({ verifyClassification: mocks.verify }));
 
 const mocks = vi.hoisted(() => ({
+  bindingEvidence: vi.fn(),
+  confirmOrigin: vi.fn(),
   validate: vi.fn(),
   verify: vi.fn(),
   visible: vi.fn(),
@@ -20,6 +23,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/auth/tenant-context", () => ({ getCurrentTenantContext: mocks.tenant }));
 vi.mock("@/lib/integrations/digestor-fiscal", () => ({
+  confirmBillingDraftOrigin: mocks.confirmOrigin,
   isDigestorFiscalEnabledForTenant: mocks.enabled,
   createBillingDraft: mocks.createDraft,
   validateSatClassifications: mocks.validate,
@@ -59,6 +63,7 @@ const request = (overrides: Record<string, unknown> = {}) => new Request("http:/
 });
 
 describe("no regenerar prefacturas timbradas", () => {
+  afterEach(() => vi.unstubAllEnvs());
   beforeEach(() => {
     vi.resetAllMocks();
     mocks.validate.mockResolvedValue({ valid: true });
@@ -71,6 +76,44 @@ describe("no regenerar prefacturas timbradas", () => {
     mocks.getTenantProfile.mockResolvedValue({ rfc: "AAA010101AAA", razonSocial: "Emisor", fiscalRegime: "601", fiscalZipCode: "06100" });
     mocks.createDraft.mockResolvedValue({ id: "d2" });
     mocks.saveDraft.mockResolvedValue(true);
+  });
+
+  it('sends structured origin only for the enabled authenticated company', async () => {
+    vi.stubEnv('DIGESTOR_CDC_ORIGIN_ENABLED', 'true');
+    vi.stubEnv('DIGESTOR_FISCAL_TENANT_ID', 't1');
+    expect((await POST(request(), ctx)).status).toBe(201);
+    expect(mocks.createDraft.mock.calls[0][0].commercialOrigin).toEqual({
+      cotiza_tenant_id: 't1', proposal_id: 'p1', revision_fingerprint: invoiceBasisFingerprint(proposalFixture),
+    });
+    mocks.createDraft.mockClear();
+    vi.stubEnv('DIGESTOR_FISCAL_TENANT_ID', 'another');
+    await POST(request(), ctx);
+    expect(mocks.createDraft.mock.calls[0][0].commercialOrigin).toBeUndefined();
+  });
+
+  it('confirms only after the local save and leaves a lost response recoverable', async () => {
+    vi.stubEnv('DIGESTOR_CDC_ORIGIN_ENABLED', 'true');vi.stubEnv('DIGESTOR_FISCAL_TENANT_ID', 't1');
+    const evidence={event_id:'ipr_'+'a'.repeat(64),event_sha256:'a'.repeat(64),
+      event_payload:JSON.stringify({input:{itemsFingerprint:invoiceBasisFingerprint(proposalFixture)}})};
+    mocks.bindingEvidence.mockResolvedValue(evidence);
+    mocks.confirmOrigin.mockRejectedValueOnce(new Error('response lost'));
+    const first=await POST(request(),ctx);
+    expect(first.status).toBe(201);
+    expect((await first.json()).deliveryBinding.state).toBe('pending');
+    expect(mocks.bindingEvidence.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.saveDraft.mock.invocationCallOrder[0]);
+    mocks.confirmOrigin.mockResolvedValue({confirmed:true,draft_id:'d2',event_id:evidence.event_id,
+      event_sha256:evidence.event_sha256,commercial_origin:{cotiza_tenant_id:'t1',proposal_id:'p1',
+        revision_fingerprint:invoiceBasisFingerprint(proposalFixture)}});
+    const second=await POST(request(),ctx);
+    expect((await second.json()).deliveryBinding.state).toBe('confirmed');
+    expect(mocks.confirmOrigin).toHaveBeenNthCalledWith(2,'d2',evidence);
+  });
+
+  it('never confirms a draft when the local compare-and-set loses', async () => {
+    vi.stubEnv('DIGESTOR_CDC_ORIGIN_ENABLED','true');vi.stubEnv('DIGESTOR_FISCAL_TENANT_ID','t1');
+    mocks.saveDraft.mockResolvedValue(false);
+    expect((await POST(request(),ctx)).status).toBe(409);
+    expect(mocks.bindingEvidence).not.toHaveBeenCalled();expect(mocks.confirmOrigin).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -140,6 +183,26 @@ describe("no regenerar prefacturas timbradas", () => {
   it("does not relabel a USD proposal as MXN for billing", async () => {
     mocks.getProposal.mockResolvedValue({ ...proposalFixture, formal: { currency: "USD" } });
     expect((await POST(request(), ctx)).status).toBe(422);
+    expect(mocks.createDraft).not.toHaveBeenCalled();
+  });
+  it.each([
+    ['USD', 'MXN', 'Importes en USD, pagaderos en pesos mexicanos al tipo de cambio del día del depósito.'],
+    ['USD', 'USD', 'Importes en USD, pagaderos en dólares estadounidenses.'],
+    ['MXN', 'MXN', 'Importes en MXN, pagaderos en pesos mexicanos.'],
+  ])('uses a fixed note for invoice %s paid in %s and records the choice', async (currency, paymentNoteCurrency, note) => {
+    const proposal = { ...proposalFixture, formal: { currency } };
+    mocks.getProposal.mockResolvedValue(proposal);
+    expect((await POST(request({ itemsFingerprint: invoiceBasisFingerprint(proposal), paymentNoteCurrency,
+      exchangeRate: currency === 'USD' ? '19.7268' : undefined, notes: 'Referencia existente' }), ctx)).status).toBe(201);
+    expect(mocks.createDraft).toHaveBeenCalledWith(expect.objectContaining({ currency, notes: `${note}\n\nReferencia existente` }));
+    expect(mocks.saveDraft.mock.calls[0][4].input).toMatchObject({ paymentNoteCurrency, notes: 'Referencia existente' });
+  });
+  it('omits the optional note by default and preserves existing text', async () => {
+    expect((await POST(request({ notes: 'Condición comercial anterior' }), ctx)).status).toBe(201);
+    expect(mocks.createDraft).toHaveBeenCalledWith(expect.objectContaining({ notes: 'Condición comercial anterior' }));
+  });
+  it('rejects a USD payment note for a MXN invoice before creating a draft', async () => {
+    expect((await POST(request({ paymentNoteCurrency: 'USD' }), ctx)).status).toBe(422);
     expect(mocks.createDraft).not.toHaveBeenCalled();
   });
   it("rejects nonexistent codes and changed catalog versions before generating a draft", async () => {

@@ -8,8 +8,9 @@ import { closeDateInstant, earliestCommercialStart, isValidCloseDate, mexicoCale
 import { procurementEligibility, validateProcurementBasis, type ProcurementAction, type ProcurementBasis, type ProcurementView } from "@/lib/domain/procurement-draft";
 import { invalidateProcurementInTransaction, prepareProcurementInTransaction, procurementClosureKey, procurementTablesReady, readProcurementDrafts, updateProcurementInTransaction } from "./procurement-store";
 import { isCustomerEvidencePending } from "@/lib/domain/customer-confirmation";
-import { readCustomerEvidence, storeCustomerEvidence, type CustomerEvidenceUpload } from "./customer-evidence";
+import { MAX_CUSTOMER_EVIDENCE_TOTAL_BYTES, readCustomerEvidence, storeCustomerEvidence, type CustomerEvidenceUpload } from "./customer-evidence";
 import { parseCustomerEmail } from "@/lib/customer-email";
+import { approvalProjectName, type ApprovalCaseSummary } from "@/lib/domain/approval-worklist";
 
 type Tx = Prisma.TransactionClient;
 export class WinError extends Error {
@@ -57,6 +58,7 @@ async function liveActor(tx: Tx, tenantId: string, actor: WinActor): Promise<Win
   if (!["owner", "admin", "user", "superadmin"].includes(user.role)) throw new WinError("Rol no autorizado", 403);
   return { userId: actor.userId, userRole: user.role as WinActor["userRole"], isSuperAdmin: actor.isSuperAdmin && user.role === "superadmin" };
 }
+export function getLiveApprovalActor(tenantId: string, actor: WinActor) { return liveActor(prisma, tenantId, actor); }
 function canManage(actor: WinActor) { return actor.isSuperAdmin || actor.userRole === "owner"; }
 function canSeeAll(actor: WinActor) { return canManage(actor) || actor.userRole === "admin"; }
 async function document(tx: Tx, tenantId: string, proposalId: string, actor: WinActor) {
@@ -77,17 +79,49 @@ async function document(tx: Tx, tenantId: string, proposalId: string, actor: Win
     owner: proposal.created_by_user_id, items, formal, total: integrated?.total_price ?? null })).digest("hex");
   return { proposal, fingerprint, items, formal, amount: integrated?.total_price === null || integrated?.total_price === undefined ? null : Number(integrated.total_price), currency: formal[0]?.currency ?? null };
 }
-export async function listWinCases(tenantId: string, inputActor: WinActor) {
+export async function listWinCases(tenantId: string, inputActor: WinActor): Promise<ApprovalCaseSummary[]> {
   return prisma.$transaction(async tx => {
     const actor = await liveActor(tx, tenantId, inputActor);
-    const rows = await tx.$queryRaw<{ proposal_id: string; snapshot: WinCase; created_by_user_id: string | null; outcome: string | null }[]>`
-      SELECT c.proposal_id,c.snapshot,p.created_by_user_id,p.outcome FROM win_cases c
+    const rows = await tx.$queryRaw<{ proposal_id: string; snapshot: WinCase; created_by_user_id: string | null; outcome: string | null;
+      proposal_number: string | null; recipient_company: string | null; subject: string | null; title: string | null; opportunity_number: string | null;
+      proposal_name: string | null; total_price: Prisma.Decimal | null; currency: string | null }[]>`
+      SELECT c.proposal_id,c.snapshot,p.created_by_user_id,p.outcome,f.proposal_number,f.recipient_company,f.subject,
+        o.title,o.opportunity_number,q.proposal_name,COALESCE(n.total_price,i.subtotal) AS total_price,f.currency FROM win_cases c
       JOIN proposals p ON p.tenant_id=c.tenant_id AND p.proposal_id=c.proposal_id
-      WHERE c.tenant_id=${tenantId} ORDER BY (c.snapshot->>'acceptedAt') DESC`;
-    return rows.filter(row => canSeeAll(actor) || row.created_by_user_id === actor.userId || row.snapshot.rules.some(rule => mayApprove(rule, actor, row.created_by_user_id)))
-      .map(row => ({ proposalId: row.proposal_id, acceptedOn: row.snapshot.acceptedOn,
-        state: row.outcome === "won" ? "Ganada consolidada" : row.snapshot.cancelledAt ? "Aceptación retirada" : isCustomerEvidencePending(row.snapshot) ? "Respaldo escrito pendiente" : "Pendiente de consolidación" }));
-  });
+      LEFT JOIN LATERAL (SELECT proposal_number,recipient_company,subject,currency,quote_id FROM formal_proposals f
+        WHERE f.tenant_id=p.tenant_id AND f.proposal_id=p.proposal_id ORDER BY created_at DESC,proposal_doc_id LIMIT 1) f ON true
+      LEFT JOIN quotes q ON q.tenant_id=p.tenant_id AND q.quote_id=f.quote_id
+      LEFT JOIN opportunities o ON o.tenant_id=p.tenant_id AND o.opportunity_id=p.opportunity_id
+      LEFT JOIN proposal_integrated_node n ON n.tenant_id=p.tenant_id AND n.proposal_id=p.proposal_id
+      LEFT JOIN LATERAL (SELECT SUM(subtotal_price) AS subtotal FROM proposal_items i
+        WHERE i.tenant_id=p.tenant_id AND i.proposal_id=p.proposal_id AND i.status<>'deleted') i ON true
+      WHERE c.tenant_id=${tenantId} ORDER BY (c.snapshot->>'acceptedAt') DESC,c.proposal_id`;
+    const visible = rows.filter(row => canSeeAll(actor) || row.created_by_user_id === actor.userId || row.snapshot.rules.some(rule => mayApprove(rule, actor, row.created_by_user_id)));
+    const ids = [...new Set(visible.flatMap(row => [row.snapshot.acceptedBy, ...row.snapshot.rules.flatMap(rule => rule.approverUserIds), ...Object.values(row.snapshot.decisions).map(decision => decision.actorId)]))];
+    const users = ids.length ? await tx.app_users.findMany({ where: { tenant_id: tenantId, user_id: { in: ids } }, select: { user_id: true, first_name: true, last_name: true } }) : [];
+    const names = new Map(users.map(user => [user.user_id, `${user.first_name} ${user.last_name}`.trim() || "Responsable por confirmar"]));
+    const roles = { owner: "Propietario de la empresa", admin: "Administrador", user: "Usuario autorizado", superadmin: "Superadministrador" };
+    return Promise.all(visible.map(async row => {
+      const current = row.snapshot;
+      let state: WinView["state"] = row.outcome === "won" ? current.consolidatedAt ? "consolidated" : "legacy" : current.cancelledAt ? "cancelled" : "pending";
+      if (state === "pending") {
+        const doc = await document(tx, tenantId, row.proposal_id, actor);
+        state = project(tenantId, row.proposal_id, { revision: current.policyRevision, rules: current.rules }, current, doc, actor).state;
+      }
+      return { proposalId: row.proposal_id, proposalNumber: row.proposal_number, customer: row.recipient_company,
+        phase: "consolidation" as const, sentByMe: row.created_by_user_id === actor.userId || current.acceptedBy === actor.userId,
+        receivedByMe: current.rules.some(rule => mayApprove(rule, actor, row.created_by_user_id)), requestedAt: current.acceptedAt, requesterName: names.get(current.acceptedBy) ?? "Responsable registrado",
+        decisions: current.rules.flatMap(rule => { const decision = current.decisions[rule.id]; return decision ? [{ id: `${current.acceptedAt}:${rule.id}:${decision.actorId}:${decision.decision}:${decision.recordedAt}`, label: rule.label, decision: decision.decision,
+          actorName: names.get(decision.actorId) ?? "Responsable registrado", recordedAt: decision.recordedAt, reason: decision.evidence || "Sin motivo registrado", current: true }] : []; }),
+        projectName: approvalProjectName(row.title, row.proposal_name, row.subject), opportunityNumber: row.opportunity_number,
+        amount: row.total_price === null ? null : Number(row.total_price), currency: row.currency,
+        acceptedOn: current.acceptedOn, acceptedByName: names.get(current.acceptedBy) ?? "Responsable registrado", state,
+        completed: current.rules.filter(rule => isSatisfied(current.decisions[rule.id])).length, required: current.rules.length,
+        pendingRequirements: current.rules.filter(rule => !isSatisfied(current.decisions[rule.id])).map(rule => ({ label: rule.label,
+          responsible: [...new Set([...rule.approverUserIds.map(id => names.get(id) ?? "Responsable por confirmar"), ...rule.approverRoles.map(role => roles[role])])].join(" o "),
+          observed: current.decisions[rule.id]?.decision === "rejected" })) };
+    }));
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
 }
 function project(tenantId: string, proposalId: string, policy: WinPolicyVersion, current: WinCase | null, doc: Awaited<ReturnType<typeof document>>, actor: WinActor): WinView {
   const seller = doc.proposal.created_by_user_id;
@@ -104,6 +138,7 @@ function project(tenantId: string, proposalId: string, policy: WinPolicyVersion,
   }));
   return { tenantId, proposalId, policy, case: current, state, requirements,
     canRecordAcceptance: owns && doc.proposal.status === "approved" && !doc.proposal.outcome && ["not_accepted", "cancelled", "stale", "evidence_pending"].includes(state),
+    canAttachPurchaseOrder: owns && !stale && (!doc.proposal.outcome || doc.proposal.outcome === "won") && current !== null && !current.cancelledAt && ["pending", "blocked", "evidence_pending", "consolidated"].includes(state),
     canCancel: owns && current !== null && !current.cancelledAt && !current.consolidatedAt,
     canConsolidate: owns && state === "pending" && requirements.every(r => isSatisfied(r.decision)),
   };
@@ -117,13 +152,15 @@ export async function getWinView(tenantId: string, proposalId: string, inputActo
   return prisma.$transaction(async tx => {
     const actor = await liveActor(tx, tenantId, inputActor);
     const [policy, current, doc] = await Promise.all([readWinPolicy(tx, tenantId), readCase(tx, tenantId, proposalId), document(tx, tenantId, proposalId, actor)]);
-    const [number, quote] = await Promise.all([
+    const [number, quote, opportunity] = await Promise.all([
       doc.formal[0] ? tx.formal_proposals.findUnique({ where: { proposal_doc_id: doc.formal[0].proposal_doc_id }, select: { proposal_number: true } }) : null,
       doc.formal[0]?.quote_id ? tx.quote.findFirst({ where: { tenantId, quote_id: doc.formal[0].quote_id }, select: { proposal_name: true, version: true } }) : null,
+      doc.proposal.opportunity_id ? tx.opportunities.findFirst({ where: { tenant_id: tenantId, opportunity_id: doc.proposal.opportunity_id }, select: { title: true, opportunity_number: true } }) : null,
     ]);
     return withPeople(tx, tenantId, { ...project(tenantId, proposalId, policy, current, doc, actor),
       document: { proposalNumber: number?.proposal_number ?? null, quoteId: doc.formal[0]?.quote_id ?? null, quoteName: quote?.proposal_name ?? null, quoteVersion: quote?.version ?? null,
-        customer: doc.formal[0]?.recipient_company ?? null, amount: doc.amount, currency: doc.currency } });
+        projectName: approvalProjectName(opportunity?.title, quote?.proposal_name, doc.formal[0]?.subject), opportunityNumber: opportunity?.opportunity_number ?? null,
+        customer: doc.formal[0]?.recipient_company ?? null, amount: doc.amount ?? (doc.items.length ? doc.items.reduce((sum, item) => sum + Number(item.subtotal_price ?? 0), 0) : null), currency: doc.currency } });
   }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
 }
 export async function saveWinPolicy(tenantId: string, inputActor: WinActor, policy: unknown, expectedRevision: number): Promise<WinPolicyVersion> {
@@ -148,6 +185,7 @@ export async function saveWinPolicy(tenantId: string, inputActor: WinActor, poli
 }
 export type ApprovalNotice = {
   key: string; proposalId: string; proposalNumber: string; recipientCompany: string;
+  projectName?: string;
   kind: "internal" | "consolidation"; requirements: string[]; href: string; requestKey: string;
 };
 // Pending work is the notification source: it survives sign-out and never approves anything.
@@ -160,9 +198,10 @@ export async function getApprovalNotices(tenantId: string, inputActor: WinActor)
     const isReviewRecipient = (!policy.reviewNoticeUserIds?.length || policy.reviewNoticeUserIds.includes(actor.userId))
       && (actor.userRole === "owner" || actor.isSuperAdmin);
     if (isReviewRecipient) {
-      const rows = await tx.$queryRaw<{ proposal_id: string; proposal_number: string | null; recipient_company: string | null; request_event: string | null }[]>`
-        SELECT p.proposal_id,f.proposal_number,f.recipient_company,e.event_id AS request_event FROM proposals p
-        LEFT JOIN LATERAL (SELECT proposal_number,recipient_company FROM formal_proposals f
+      const rows = await tx.$queryRaw<{ proposal_id: string; proposal_number: string | null; recipient_company: string | null; request_event: string | null; title: string | null; subject: string | null }[]>`
+        SELECT p.proposal_id,f.proposal_number,f.recipient_company,f.subject,o.title,e.event_id AS request_event FROM proposals p
+        LEFT JOIN opportunities o ON o.tenant_id=p.tenant_id AND o.opportunity_id=p.opportunity_id
+        LEFT JOIN LATERAL (SELECT proposal_number,recipient_company,subject FROM formal_proposals f
           WHERE f.tenant_id=p.tenant_id AND f.proposal_id=p.proposal_id ORDER BY created_at DESC,proposal_doc_id LIMIT 1) f ON true
         LEFT JOIN LATERAL (SELECT event_id FROM proposal_audit_events e WHERE e.tenant_id=p.tenant_id AND e.proposal_id=p.proposal_id
           AND e.event_type='status_change_requested' AND e.payload LIKE '%"ok":true%' AND e.payload LIKE '%"resultStatus":"in_review"%'
@@ -173,12 +212,14 @@ export async function getApprovalNotices(tenantId: string, inputActor: WinActor)
         ORDER BY p.created_at DESC,p.proposal_id LIMIT 100`;
       notices.push(...rows.map(row => ({ key: `internal:${row.proposal_id}`, proposalId: row.proposal_id,
         proposalNumber: row.proposal_number ?? "Propuesta por revisar", recipientCompany: row.recipient_company ?? "Cliente por confirmar",
+        projectName: approvalProjectName(row.title, row.subject),
         kind: "internal" as const, requestKey: row.request_event ?? `legacy:${row.proposal_id}`, requirements: ["Autorización interna del owner"], href: `/propuestas?proposalId=${encodeURIComponent(row.proposal_id)}` })));
     }
-    const cases = await tx.$queryRaw<{ proposal_id: string; snapshot: WinCase; created_by_user_id: string | null; proposal_number: string | null; recipient_company: string | null }[]>`
-      SELECT c.proposal_id,c.snapshot,p.created_by_user_id,f.proposal_number,f.recipient_company FROM win_cases c
+    const cases = await tx.$queryRaw<{ proposal_id: string; snapshot: WinCase; created_by_user_id: string | null; proposal_number: string | null; recipient_company: string | null; title: string | null; subject: string | null }[]>`
+      SELECT c.proposal_id,c.snapshot,p.created_by_user_id,f.proposal_number,f.recipient_company,f.subject,o.title FROM win_cases c
       JOIN proposals p ON p.tenant_id=c.tenant_id AND p.proposal_id=c.proposal_id
-      LEFT JOIN LATERAL (SELECT proposal_number,recipient_company FROM formal_proposals f
+      LEFT JOIN opportunities o ON o.tenant_id=p.tenant_id AND o.opportunity_id=p.opportunity_id
+      LEFT JOIN LATERAL (SELECT proposal_number,recipient_company,subject FROM formal_proposals f
         WHERE f.tenant_id=p.tenant_id AND f.proposal_id=p.proposal_id ORDER BY created_at DESC,proposal_doc_id LIMIT 1) f ON true
       WHERE c.tenant_id=${tenantId} AND p.status='approved' AND p.outcome IS NULL
         AND c.snapshot->>'cancelledAt' IS NULL AND c.snapshot->>'consolidatedAt' IS NULL
@@ -191,6 +232,7 @@ export async function getApprovalNotices(tenantId: string, inputActor: WinActor)
       const doc = await document(tx, tenantId, item.proposal_id, actor);
       if (doc.fingerprint !== item.snapshot.fingerprint) continue;
       notices.push({ key: `consolidation:${item.proposal_id}`, proposalId: item.proposal_id, proposalNumber: item.proposal_number ?? "Propuesta aceptada",
+        projectName: approvalProjectName(item.title, item.subject),
         recipientCompany: item.recipient_company ?? "Cliente por confirmar", kind: "consolidation", requirements: rules.map(r => r.label), href: `/autorizaciones/${encodeURIComponent(item.proposal_id)}`,
         requestKey: createHash("sha256").update(JSON.stringify({ acceptedAt: item.snapshot.acceptedAt,
           rules: rules.map(r => ({ id: r.id, dependencies: r.dependsOn.map(id => item.snapshot.decisions[id]?.recordedAt) })) })).digest("hex") });
@@ -198,7 +240,7 @@ export async function getApprovalNotices(tenantId: string, inputActor: WinActor)
     return notices;
   }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
 }
-export async function actOnWin(tenantId: string, proposalId: string, inputActor: WinActor, input: WinAction, file?: CustomerEvidenceUpload): Promise<WinView> {
+export async function actOnWin(tenantId: string, proposalId: string, inputActor: WinActor, input: WinAction, file?: CustomerEvidenceUpload, purchaseOrderFile?: CustomerEvidenceUpload): Promise<WinView> {
   return prisma.$transaction(async tx => {
     // Same lock order as the legacy outcome writer. No external side effects in this transaction.
     await lockWinPolicy(tx, tenantId);
@@ -211,7 +253,12 @@ export async function actOnWin(tenantId: string, proposalId: string, inputActor:
     let view = project(tenantId, proposalId, policy, current, doc, actor);
     if (input.expectedRevision !== (current?.revision ?? 0)) throw new WinError("El circuito cambió. Recarga antes de continuar");
     const now = new Date();
+    if ((file?.bytes.length ?? 0) + (purchaseOrderFile?.bytes.length ?? 0) > MAX_CUSTOMER_EVIDENCE_TOTAL_BYTES) throw new WinError("Los archivos juntos deben ocupar como máximo 4 MB. Puedes agregar la PO después de registrar la aceptación.", 413);
     if (file && (input.action !== "accept" || !input.confirmation || input.confirmation.channel === "verbal")) throw new WinError("Selecciona el medio escrito al que corresponde el archivo", 422);
+    if (purchaseOrderFile && !["accept", "attach-purchase-order"].includes(input.action)) throw new WinError("La PO solo puede adjuntarse a la evidencia del cliente", 422);
+    if (purchaseOrderFile && !["application/pdf", "image/png", "image/jpeg"].includes(purchaseOrderFile.mimeType)) throw new WinError("Adjunta la orden de compra en PDF, PNG o JPG de hasta 3 MB", 422);
+    if ((input.action === "attach-purchase-order" || (input.action === "accept" && input.purchaseOrder)) && !purchaseOrderFile) throw new WinError("Adjunta el archivo de la orden de compra", 422);
+    if (purchaseOrderFile && input.action === "accept" && !input.purchaseOrder) throw new WinError("Faltan los datos de la orden de compra", 422);
     if (input.action === "accept") {
       if (!view.canRecordAcceptance) throw new WinError("La propuesta debe estar autorizada, sin desenlace y sin un circuito vigente");
       if (input.expectedPolicyRevision !== policy.revision) throw new WinError("La política cambió. Recarga antes de registrar la aceptación");
@@ -226,20 +273,29 @@ export async function actOnWin(tenantId: string, proposalId: string, inputActor:
       try { rules = continuing?.rules ?? applicableRules(policy, doc.amount ?? 0, doc.currency); } catch (e) { throw new WinError((e as Error).message, 422); }
       const customerEvidenceRequired = continuing ? continuing.customerEvidenceRequired === true : policy.customerEvidenceRequired === true;
       if (customerEvidenceRequired && !input.confirmation) throw new WinError("Indica el medio y quién confirmó por parte del cliente", 422);
-      if ((!input.confirmation || input.confirmation.channel !== "verbal") && input.evidence.trim().length < 3 && !file) throw new WinError("Pega la confirmación escrita o adjunta el respaldo", 422);
+      if ((!input.confirmation || input.confirmation.channel !== "verbal") && input.evidence.trim().length < 3 && !file && !(input.confirmation?.channel === "purchase_order" && purchaseOrderFile)) throw new WinError("Pega la confirmación escrita o adjunta el respaldo", 422);
       const email = file?.mimeType === "message/rfc822" && input.confirmation?.channel === "email" ? (await parseCustomerEmail(file.bytes)).email : undefined;
       if (input.confirmation?.emailSourceHash && input.confirmation.emailSourceHash !== email?.sha256) throw new WinError("El correo cambió. Adjunta de nuevo el archivo y revisa los datos leídos");
       // Parsed source fields are server-owned; manual corrections remain separately visible.
       const confirmation = input.confirmation ? { channel: input.confirmation.channel, confirmedBy: input.confirmation.confirmedBy, contact: input.confirmation.contact } : undefined;
-      const attachment = file ? await storeCustomerEvidence(tx, tenantId, proposalId, actor.userId, file) : undefined;
+      const purchaseOrder = purchaseOrderFile && input.purchaseOrder ? { ...input.purchaseOrder,
+        attachment: await storeCustomerEvidence(tx, tenantId, proposalId, actor.userId, purchaseOrderFile), recordedAt: now.toISOString(), recordedBy: actor.userId } : continuing?.purchaseOrder;
+      const attachment = file ? await storeCustomerEvidence(tx, tenantId, proposalId, actor.userId, file) : input.confirmation?.channel === "purchase_order" ? purchaseOrder?.attachment : undefined;
       current = { revision: (current?.revision ?? 0) + 1, policyRevision: continuing?.policyRevision ?? policy.revision, rules, fingerprint: doc.fingerprint,
         acceptedOn: input.acceptedOn, acceptedAt: now.toISOString(), acceptedBy: actor.userId, acceptanceEvidence: input.evidence,
         ...(confirmation ? { customerConfirmation: { ...confirmation, ...(attachment ? { attachment } : {}), ...(email ? { email } : {}) } } : {}),
+        ...(purchaseOrder ? { purchaseOrder } : {}),
         customerEvidenceRequired, decisions: {}, consolidatedAt: null, cancelledAt: null,
         procurementDraftsEnabled: continuing ? continuing.procurementDraftsEnabled : policy.procurementDraftsEnabled === true };
     } else {
       if (!current) throw new WinError("Registra primero la aceptación");
-      if (input.action === "cancel") {
+      if (input.action === "attach-purchase-order") {
+        if (!view.canAttachPurchaseOrder) throw new WinError("No puedes adjuntar una PO a esta aceptación", 403);
+        const attachment = await storeCustomerEvidence(tx, tenantId, proposalId, actor.userId, purchaseOrderFile!);
+        // Supplemental evidence advances concurrency without changing the closure used by Compras.
+        current = { ...current, ...(current.consolidatedAt ? { consolidatedRevision: current.consolidatedRevision ?? current.revision } : {}),
+          revision: current.revision + 1, purchaseOrder: { ...input.purchaseOrder, attachment, recordedAt: now.toISOString(), recordedBy: actor.userId } };
+      } else if (input.action === "cancel") {
         if (!view.canCancel) throw new WinError("No puedes retirar este circuito", 403);
         current = { ...current, cancelledAt: now.toISOString(), revision: current.revision + 1 };
       } else {
@@ -270,11 +326,11 @@ export async function actOnWin(tenantId: string, proposalId: string, inputActor:
       await tx.proposals.update({ where: { proposal_id: proposalId }, data: { outcome: "won", outcome_at: outcomeAt } });
       await audit(tx, tenantId, proposalId, actor.userId, "outcome_changed", { fromOutcome: doc.proposal.outcome, toOutcome: "won", outcomeAt: outcomeAt.toISOString(),
         acceptedOn: current.acceptedOn, consolidatedAt, policyRevision: current.policyRevision, datePrecision: "day", recordedAt: consolidatedAt });
-      current = { ...current, consolidatedAt };
+      current = { ...current, consolidatedAt, consolidatedRevision: current.revision };
       doc.proposal.outcome = "won";
     }
     await saveCase(tx, tenantId, proposalId, current, actor.userId, input.action);
-    if (current.consolidatedAt && !current.cancelledAt && current.procurementDraftsEnabled && policy.procurementDraftsEnabled) {
+    if (input.action !== "attach-purchase-order" && current.consolidatedAt && !current.cancelledAt && current.procurementDraftsEnabled && policy.procurementDraftsEnabled) {
       await prepareProcurementInTransaction(tx,await procurementBasis(tx,tenantId,current,doc),actor.userId);
     }
     view = project(tenantId, proposalId, policy, current, doc, actor);
@@ -300,7 +356,7 @@ async function procurementBasis(tx: Tx, tenantId: string, current: WinCase, doc:
       proposalNumber:number?.proposal_number,formalDocId:formal?.proposal_doc_id,quoteId:formal?.quote_id??null,
       opportunityId:doc.proposal.opportunity_id,customer:formal?.recipient_company,subject:formal?.subject??"",
       currency:doc.currency,terms:formal?.terms_and_conditions??"",fingerprint:doc.fingerprint,
-      winRevision:current.revision,policyRevision:current.policyRevision,acceptedAt:current.acceptedAt,consolidatedAt:current.consolidatedAt,
+      winRevision:current.consolidatedRevision??current.revision,policyRevision:current.policyRevision,acceptedAt:current.acceptedAt,consolidatedAt:current.consolidatedAt,
       acceptedBy:current.acceptedBy,acceptanceEvidence:current.acceptanceEvidence,
       ...(current.customerConfirmation ? { customerConfirmation: current.customerConfirmation } : {}),
       approvals:current.rules.map(rule=>({ruleId:rule.id,label:rule.label,...current.decisions[rule.id]})),
@@ -326,12 +382,12 @@ async function procurementProjection(tx:Tx,tenantId:string,source:Awaited<Return
   const key=current?.consolidatedAt?procurementClosureKey({tenantId,proposalId,acceptedAt:current.acceptedAt,consolidatedAt:current.consolidatedAt}):null;
   const drafts=enabled?(await readProcurementDrafts(tx,tenantId,proposalId)).map(draft=>{
     const fresh=!procurementEligibility(current,doc.proposal.outcome,doc.proposal.status,doc.fingerprint)
-      && key===draft.closureKey && draft.basis.fingerprint===doc.fingerprint && draft.basis.winRevision===current?.revision;
+      && key===draft.closureKey && draft.basis.fingerprint===doc.fingerprint && draft.basis.winRevision===(current?.consolidatedRevision??current?.revision);
     return {...draft,current:fresh&&draft.state==="draft",state:!fresh?"review_required" as const:draft.state,
       reason:!fresh?"El cierre o su documento cambiaron; esta requisición conserva la versión anterior.":draft.reason};
   }):[];
   return {tenantId,proposalId,enabled,canPrepare:enabled&&!reason&&!drafts.some(d=>d.closureKey===key),reason,
-    winRevision:current?.revision??null,fingerprint:current?.fingerprint??null,drafts};
+    winRevision:current?.consolidatedRevision??current?.revision??null,fingerprint:current?.fingerprint??null,drafts};
 }
 export function getProcurementView(tenantId:string,proposalId:string,actor:WinActor) {
   return prisma.$transaction(async tx=>procurementProjection(tx,tenantId,await procurementAccess(tx,tenantId,proposalId,actor)),

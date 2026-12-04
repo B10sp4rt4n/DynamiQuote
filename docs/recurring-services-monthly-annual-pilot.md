@@ -1,6 +1,7 @@
 # Suscripciones CDC: piloto mensual y anual
 
-Actualización del 1 de diciembre de 2026. Integración para revisión; producción apagada.
+Historial del piloto hasta el 1 de diciembre de 2026. La salida operativa y el
+previo por periodo se documentan en `recurring-services-production-release.md`.
 
 ## Alcance
 

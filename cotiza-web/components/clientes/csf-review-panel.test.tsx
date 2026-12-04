@@ -76,7 +76,7 @@ it("integrates with Clients and saves only after review and a separate Guardar",
     return { ok: true, json: async () => ({ clients: [] }) };
   });
   await act(async () => root.render(<ClientShell csfEnabled clientLogos={[]} initialClients={[]} />));
-  await act(async () => button("Nuevo cliente").click());
+  await act(async () => button("Nueva cuenta").click());
   const input = container.querySelector<HTMLInputElement>('input[type="file"][accept=".pdf,application/pdf"]')!;
   Object.defineProperty(input, "files", { configurable: true, value: [new File(["%PDF-1.7"], "csf.pdf")] });
   await act(async () => input.dispatchEvent(new Event("change", { bubbles: true })));

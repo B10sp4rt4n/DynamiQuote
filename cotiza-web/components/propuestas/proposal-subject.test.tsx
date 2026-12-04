@@ -2,10 +2,10 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { ProposalListCounts, ProposalSummary } from "@/lib/db/proposals";
+import type { ProposalSummary } from "@/lib/db/proposals";
 import { assertProposalWorkflowGuard, shouldClearProposalApprovals } from "@/lib/domain/proposal-workflow-guard";
 import { updateProposalWorkflowSchema, type ProposalStatus } from "@/lib/validations/proposals";
-import { ProposalShell } from "./proposal-shell";
+import { ProposalEditor } from "./proposal-shell";
 
 const m = vi.hoisted(() => ({ fetch: vi.fn(), replace: vi.fn(), refresh: vi.fn() }));
 vi.mock("next/navigation", () => ({
@@ -34,9 +34,7 @@ function summary(status: ProposalStatus): ProposalSummary {
 
 async function render(status: ProposalStatus) {
   saved = summary(status);
-  await act(async () => root.render(<ProposalShell canForceIssuance={false} counts={{} as ProposalListCounts} hasMore={false}
-    initialBlockedMarginFilter={false} initialOutcomeFilter="all" initialStatusFilter="all"
-    tenantName="Prueba" proposals={[saved]} />));
+  await act(async () => root.render(<ProposalEditor canForceIssuance={false} tenantName="Prueba" proposal={saved} />));
 }
 function subjectInput() { return container.querySelector<HTMLInputElement>("#proposal-subject")!; }
 async function changeSubject(value: string) {
@@ -99,9 +97,7 @@ it.each<ProposalStatus>(["draft", "approved", "in_review", "sent", "rejected", "
     expect(container.textContent).toContain("Cambios guardados correctamente.");
     // Reload through the detail endpoint: the form must retain the saved subject.
     await act(async () => root.unmount()); root = createRoot(container);
-    await act(async () => root.render(<ProposalShell canForceIssuance={false} counts={{} as ProposalListCounts} hasMore={false}
-      initialBlockedMarginFilter={false} initialOutcomeFilter="all" initialStatusFilter="all"
-      tenantName="Prueba" proposals={[saved]} />));
+    await act(async () => root.render(<ProposalEditor canForceIssuance={false} tenantName="Prueba" proposal={saved} />));
     expect(subjectInput().value).toBe("Asunto corregido");
     await save();
     expect(writes()).toHaveLength(1);

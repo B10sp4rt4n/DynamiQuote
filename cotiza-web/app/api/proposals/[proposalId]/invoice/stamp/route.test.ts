@@ -2,6 +2,8 @@ import { INVOICE_UUID, INVOICE_BASE64 } from "@/tests/fixtures/synthetic-invoice
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+  rateCurrent: vi.fn(),
+  binding: vi.fn(),
   visible: vi.fn(),
   getCurrentTenantContext: vi.fn(),
   enabled: vi.fn(),
@@ -11,6 +13,8 @@ const mocks = vi.hoisted(() => ({
   markStamped: vi.fn(),
   markRejected: vi.fn(),
 }));
+vi.mock('@/lib/db/invoice-preparations', () => ({ invoiceExchangeRateIsCurrent: mocks.rateCurrent }));
+vi.mock('@/lib/integrations/commercial-origin-binding', () => ({ confirmSavedCommercialOrigin: mocks.binding }));
 
 vi.mock("@/lib/auth/tenant-context", () => ({
   getCurrentTenantContext: mocks.getCurrentTenantContext,
@@ -39,10 +43,24 @@ describe("timbrado: nunca emitir dos veces", () => {
     mocks.visible.mockResolvedValue(true);
     mocks.getCurrentTenantContext.mockResolvedValue({ id: "t1", userId: "seller-1", userRole: "user", isSuperAdmin: false });
     mocks.enabled.mockReturnValue(true);
+    mocks.rateCurrent.mockResolvedValue(true);
     mocks.getInvoice.mockResolvedValue({ draftId: "d1", status: "draft", outcome: "won" });
     mocks.claim.mockResolvedValue(true);
     mocks.markStamped.mockResolvedValue(true);
     mocks.markRejected.mockResolvedValue(true);
+    mocks.binding.mockResolvedValue({ state: 'confirmed' });
+  });
+
+  it('retries the saved linkage before claiming or calling the PAC', async () => {
+    mocks.binding.mockRejectedValueOnce(new Error('lost confirmation response'));
+    expect((await POST(req(), ctx)).status).toBe(503);
+    expect(mocks.claim).not.toHaveBeenCalled();
+    expect(mocks.stamp).not.toHaveBeenCalled();
+    mocks.stamp.mockResolvedValue({ ok: true, uuid: INVOICE_UUID, xmlBase64: INVOICE_BASE64 });
+    expect((await POST(req(), ctx)).status).toBe(200);
+    expect(mocks.binding).toHaveBeenCalledTimes(2);
+    expect(mocks.stamp).toHaveBeenCalledTimes(1);
+    expect(mocks.binding.mock.invocationCallOrder[1]).toBeLessThan(mocks.claim.mock.invocationCallOrder[0]);
   });
 
   it("bloquea otro timbrado si la propuesta ya esta timbrada", async () => {
@@ -61,6 +79,12 @@ describe("timbrado: nunca emitir dos veces", () => {
     mocks.claim.mockResolvedValue(false);
     expect((await POST(req(), ctx)).status).toBe(409);
     expect(mocks.stamp).not.toHaveBeenCalled();
+  });
+
+  it('requires a new issue-day rate before claiming or calling the PAC', async () => {
+    mocks.rateCurrent.mockResolvedValue(false);
+    expect((await POST(req(), ctx)).status).toBe(409);
+    expect(mocks.claim).not.toHaveBeenCalled(); expect(mocks.stamp).not.toHaveBeenCalled();
   });
 
   it.each([null, "lost", "discarded"])("no emite una prefactura anterior si el desenlace actual es %s", async outcome => {
