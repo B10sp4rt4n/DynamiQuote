@@ -8,7 +8,7 @@ const button="min-h-11 rounded-lg border border-zinc-400 px-4 py-2 text-sm font-
 const input="mt-1 min-h-11 w-full rounded-lg border border-zinc-400 bg-white px-3 py-2 text-zinc-950";
 const labels:Record<InvoiceFiscalState,string>={unverified:"Factura vinculada · vigencia por verificar",current:"Factura vinculada · vigente según última consulta",cancelled:"Factura cancelada · revisar reemplazo",cancellation_pending:"Cancelación pendiente · revisar",unavailable:"Vigencia no disponible · revisar"};
 const day=(value:string)=>value.slice(0,10).split('-').reverse().join('/');
-export function RecurringBillingPanel({tenantId,agreementId,revision,locked}:{tenantId:string;agreementId:string;revision:number;locked:boolean}) {
+export function RecurringBillingPanel({tenantId,agreementId,revision,locked,initialPeriodStart,onPendingChange}:{tenantId:string;agreementId:string;revision:number;locked:boolean;initialPeriodStart?:string;onPendingChange?:(pending:boolean)=>void}) {
   const [data,setData]=useState<RecurringBillingWorkspace|null>(null),[busy,setBusy]=useState(false),[uncertain,setUncertain]=useState(false);
   const [error,setError]=useState<string|null>(null),[notice,setNotice]=useState<string|null>(null),[search,setSearch]=useState('');
   const [periodStart,setPeriodStart]=useState(''),[candidateId,setCandidateId]=useState(''),[evidence,setEvidence]=useState('');
@@ -35,8 +35,9 @@ export function RecurringBillingPanel({tenantId,agreementId,revision,locked}:{te
   const period=data?.periods.find(p=>p.start===periodStart),candidate=data?.candidates.find(c=>c.proposalId===candidateId);
   const canLink=period&&(!period.invoice||period.invoice.fiscalState==='cancelled')&&candidate&&candidate.currency===period.currency&&candidate.subtotal===period.subtotal;
   return <section className="space-y-4 rounded-xl border border-zinc-300 bg-white p-4 text-zinc-950">
-    <RecurringPreparationPanel tenantId={tenantId} agreementId={agreementId} revision={revision} locked={locked}/>
-    <h2 className="text-xl font-semibold">Facturación por periodo</h2>
+    <RecurringPreparationPanel tenantId={tenantId} agreementId={agreementId} revision={revision} locked={locked} initialPeriodStart={initialPeriodStart} onPendingChange={onPendingChange}/>
+    <details className="space-y-4"><summary className="min-h-11 cursor-pointer py-2 font-semibold">Vincular factura ya emitida (opcional)</summary>
+    <h2 className="text-xl font-semibold">Conciliar facturas existentes</h2>
     <p className="text-sm text-zinc-700">Relaciona facturas ya emitidas con el mes que cubren. La fecha de emisión no determina el periodo. Esta conciliación conserva la venta original y no emite documentos ni envía correo.</p>
     <button type="button" className={button} disabled={busy} onClick={()=>void load()}>{uncertain?'Consultar resultado antes de repetir':data?'Actualizar facturación':'Ver facturación por periodo'}</button>
     {error?<p role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3">{error}</p>:null}
@@ -61,6 +62,6 @@ export function RecurringBillingPanel({tenantId,agreementId,revision,locked}:{te
         <label className="block">Evidencia del periodo que cubre la factura<textarea className={input} rows={2} maxLength={2000} value={evidence} onChange={e=>setEvidence(e.target.value)}/></label>
         <button type="button" className={`${button} bg-zinc-900 text-white`} disabled={!canLink||evidence.trim().length<3} onClick={()=>{if(candidate)void act({action:'link',expectedRevision:revision,start:period.start,end:period.end,proposalId:candidate.proposalId,expectedUuid:candidate.uuid,replacesId:period.invoice?.id??null,evidence});}}>Guardar vínculo de factura</button>
       </fieldset>:null}
-    </>:null}
+    </>:null}</details>
   </section>;
 }

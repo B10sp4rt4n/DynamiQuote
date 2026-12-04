@@ -16,6 +16,31 @@ async function change(label:string,value:string){await act(async()=>{const eleme
 beforeEach(()=>{window.history.replaceState(null,'','/servicios-recurrentes');vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);vi.stubGlobal('fetch',fetcher);fetcher.mockReset();host=document.createElement('div');document.body.append(host);root=createRoot(host);});
 afterEach(async()=>{await act(async()=>root.unmount());host.remove();vi.unstubAllGlobals();vi.useRealTimers();});
 async function open(){await act(async()=>root.render(<RecurringServicesPanel tenantId="synthetic" initialWorkspace={workspace()}/>));await act(async()=>button('Abrir acuerdo').click());}
+it('takes an incomplete saved agreement to its missing field rather than an unusable calendar',async()=>{
+ const view=agreement();view.status='draft';view.terms={...view.terms,basis:null,anchorDay:null,dueDays:null};view.missing=['Adelantado o vencido','Día ancla','Días de pago'];
+ await act(async()=>root.render(<RecurringServicesPanel tenantId="synthetic" initialWorkspace={{...workspace(),agreements:[view]}}/>));
+ await act(async()=>button('Facturar periodos').click());
+ expect(window.location.hash).toBe('#detalle-acuerdo');expect(host.textContent).toContain('Completa estos 3 datos');
+ expect(button('Registrar y continuar a factura')).toBeUndefined();expect(host.querySelector('#facturacion-periodos')).toBeNull();
+ await act(async()=>button('Cuándo se factura: al inicio o al terminar el mes').click());
+ expect(document.activeElement).toBe(host.querySelector('[aria-label="Momento del cobro"]'));
+ await change('Motivo y evidencia de esta decisión','Confirmado');expect(button('Activar con evidencia').disabled).toBe(true);expect(fetcher).not.toHaveBeenCalled();
+});
+it('explains inconsistent saved dates before activation instead of waiting for a server rejection',async()=>{
+ const view=agreement();view.status='draft';view.terms={...view.terms,effectiveFrom:'2030-02-28'};
+ await act(async()=>root.render(<RecurringServicesPanel tenantId="synthetic" initialWorkspace={{...workspace(),agreements:[view]}}/>));await act(async()=>button('Abrir acuerdo').click());
+ expect(host.textContent).toContain('La primera revisión debe empezar');await act(async()=>button('Revisar fechas del acuerdo').click());
+ expect(document.activeElement).toBe(input('Condiciones vigentes desde'));expect(fetcher).not.toHaveBeenCalled();
+});
+it('registers only one period by default and opens its invoice preparation without issuing a document',async()=>{
+ await open();expect(input('Número de periodos').value).toBe('1');
+ const view=agreement();view.periods=[{start:'2030-01-31',end:'2030-02-28',prepareOn:'2030-01-31',dueOn:'2030-02-10',termsRevision:2,state:'planned'}];
+ fetcher.mockResolvedValueOnce({ok:true,json:async()=>({agreement:view})});
+ await act(async()=>button('Registrar y continuar a factura').click());
+ expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({action:'generate',from:'2030-01-31',count:1});
+ expect(window.location.hash).toBe('#facturacion-periodos');expect(document.activeElement).toBe(host.querySelector('#facturacion-periodos'));
+ expect(host.textContent).toContain('Meses a facturar');expect(host.querySelector('[aria-label="Preparar factura de enero de 2030"]')).not.toBeNull();expect(fetcher).toHaveBeenCalledTimes(1);
+});
 it('opens period invoicing directly from the agreement card without creating or issuing a document',async()=>{
  await act(async()=>root.render(<RecurringServicesPanel tenantId="synthetic" initialWorkspace={workspace()}/>));
  await act(async()=>button('Facturar periodos').click());
@@ -44,7 +69,7 @@ it('shows the saved service identity and keeps provenance fixed on active agreem
  expect(host.textContent).toContain('Servicio existente · SERVICIO-001');
  await act(async()=>button('Abrir acuerdo').click());
  expect(input('Referencia estable del servicio').closest('fieldset')!.disabled).toBe(true);
- expect(button('Registrar periodos').disabled).toBe(false);expect(fetcher).not.toHaveBeenCalled();
+ expect(button('Registrar y continuar a factura').disabled).toBe(false);expect(fetcher).not.toHaveBeenCalled();
 });
 it('saves a historical bound and the tracking cutoff with the exact start left empty',async()=>{
  await act(async()=>root.render(<RecurringServicesPanel tenantId="synthetic" initialWorkspace={workspace()}/>));
@@ -63,11 +88,11 @@ it('clears the prior customer service identity and historical assertions when a 
  expect(input('Referencia estable del servicio').value).toBe('');expect(input('Inicio del seguimiento en Cotiza').value).toBe('');expect(input('Servicio iniciado antes de').value).toBe('');
  expect(view.terms.serviceHistory?.evidence).toBe('Antecedente del cliente original');expect(fetcher).not.toHaveBeenCalled();
 });
-it('uses server-loaded data and prevents planning over unsaved terms',async()=>{await open();expect(fetcher).not.toHaveBeenCalled();expect(button('Registrar periodos').disabled).toBe(false);await change('Nombre del servicio','Revisión sin guardar');expect(button('Registrar periodos').disabled).toBe(true);expect(host.textContent).toContain('Guarda los cambios');expect(input('Precio unitario').value).toBe('125.2500');});
+it('uses server-loaded data and prevents planning over unsaved terms',async()=>{await open();expect(fetcher).not.toHaveBeenCalled();expect(button('Registrar y continuar a factura').disabled).toBe(false);await change('Nombre del servicio','Revisión sin guardar');expect(button('Registrar y continuar a factura').disabled).toBe(true);expect(host.textContent).toContain('Guarda los cambios');expect(input('Precio unitario').value).toBe('125.2500');});
 it('keeps receipts and notices optional for legacy agreements without changing their saved terms',async()=>{
  await open();
  expect([...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].map(c=>c.checked)).toEqual([false,false,false]);
- expect(button('Registrar periodos').disabled).toBe(false);
+ expect(button('Registrar y continuar a factura').disabled).toBe(false);
  expect(host.textContent).toContain('El recibo es opcional');expect(fetcher).not.toHaveBeenCalled();
 });
 it('saves invoice-only delivery to the explicitly assigned client administrator with commercial notes',async()=>{
@@ -87,8 +112,8 @@ it('saves invoice-only delivery to the explicitly assigned client administrator 
  expect(submitted.terms.commercialNotes).toContain('Los precios están sujetos a cambios');
  expect(fetcher).toHaveBeenCalledTimes(2);
 });
-it('blocks writes after an uncertain result and recovers the committed state',async()=>{await open();fetcher.mockRejectedValueOnce(new TypeError('Network interrupted'));await act(async()=>button('Registrar periodos').click());expect(button('Registrar periodos').disabled).toBe(true);expect(button('Nuevo acuerdo').disabled).toBe(true);fetcher.mockResolvedValueOnce({ok:true,json:async()=>({agreement:{...agreement(),status:'paused',revision:3}})});await act(async()=>button('Consultar resultado antes de continuar').click());expect(host.textContent).toContain('SR-0000000001 · Pausado');expect(button('Registrar periodos').disabled).toBe(true);expect(button('Nuevo acuerdo').disabled).toBe(false);expect(fetcher.mock.calls[0][0]).toBe('/api/recurring-services');expect(JSON.parse(fetcher.mock.calls[0][1].body).action).toBe('generate');expect(fetcher.mock.calls[1][1].headers['X-Tenant-Context']).toBe('synthetic');});
-it('clears displayed customer terms after access is revoked',async()=>{await open();fetcher.mockResolvedValueOnce({ok:false,status:404,json:async()=>({error:'Piloto no disponible'})});await act(async()=>button('Registrar periodos').click());expect(input('Nombre del servicio').value).toBe('');expect(button('Guardar borrador').disabled).toBe(true);expect(host.textContent).not.toContain('Cliente sintético');});
+it('blocks writes after an uncertain result and recovers the committed state',async()=>{await open();fetcher.mockRejectedValueOnce(new TypeError('Network interrupted'));await act(async()=>button('Registrar y continuar a factura').click());expect(button('Registrar y continuar a factura').disabled).toBe(true);expect(button('Nuevo acuerdo').disabled).toBe(true);fetcher.mockResolvedValueOnce({ok:true,json:async()=>({agreement:{...agreement(),status:'paused',revision:3}})});await act(async()=>button('Consultar resultado antes de continuar').click());expect(host.textContent).toContain('SR-0000000001 · Pausado');expect(button('Registrar y continuar a factura').disabled).toBe(true);expect(button('Nuevo acuerdo').disabled).toBe(false);expect(fetcher.mock.calls[0][0]).toBe('/api/recurring-services');expect(JSON.parse(fetcher.mock.calls[0][1].body).action).toBe('generate');expect(fetcher.mock.calls[1][1].headers['X-Tenant-Context']).toBe('synthetic');});
+it('clears displayed customer terms after access is revoked',async()=>{await open();fetcher.mockResolvedValueOnce({ok:false,status:404,json:async()=>({error:'Piloto no disponible'})});await act(async()=>button('Registrar y continuar a factura').click());expect(input('Nombre del servicio').value).toBe('');expect(button('Guardar borrador').disabled).toBe(true);expect(host.textContent).not.toContain('Cliente sintético');});
 it('shows saved contractual renewal dates and the existing customer route without a write',async()=>{await open();expect(host.textContent).toContain('Renovación · próximos 30 días');expect(host.textContent).toContain('Último día del contrato: 30/01/2031');expect(host.textContent).toContain('Preaviso: 01/01/2031');expect(host.textContent).toContain('America/Mexico_City');expect(host.querySelector('a[href="/clientes/synthetic-client"]')?.textContent).toBe('Ver ficha del cliente');expect(fetcher).not.toHaveBeenCalled();await change('Fin exclusivo (primer día fuera del contrato)','2035-01-31');expect(host.textContent).toContain('Último día del contrato: 30/01/2031');});
 it('keeps expired contracts visible and does not claim automatic extension',async()=>{const view=agreement();view.terms={...view.terms,autoRenew:true};view.renewalReview=reviewRecurringRenewal(view.terms,view.status,new Date('2031-02-01T18:00:00Z'));await act(async()=>root.render(<RecurringServicesPanel tenantId="synthetic" initialWorkspace={{...workspace(),agreements:[view]}}/>));expect(host.textContent).toContain('Vigencia contractual cumplida · revisar continuidad');expect(host.textContent).toContain('Renovación automática pactada; confirmar continuidad y condiciones.');expect(button('Abrir acuerdo')).toBeTruthy();expect(fetcher).not.toHaveBeenCalled();});
 it('submits the annual contract and invoice frequency as explicit independent choices',async()=>{
@@ -127,7 +152,7 @@ it('does not infer invoice frequency from a month-to-month term and keeps active
  await act(async()=>button('Abrir acuerdo').click());
  expect((host.querySelector('select[aria-label="Plazo contractual"]') as HTMLSelectElement).disabled).toBe(true);
  expect((host.querySelector('select[aria-label="Frecuencia de facturación"]') as HTMLSelectElement).disabled).toBe(true);
- expect(button('Registrar periodos').disabled).toBe(false);expect(fetcher).not.toHaveBeenCalled();
+ expect(button('Registrar y continuar a factura').disabled).toBe(false);expect(fetcher).not.toHaveBeenCalled();
 });
 it('resumes annual planning with today in the agreement zone and explains unchanged coverage',async()=>{
  vi.useFakeTimers({toFake:['Date']});vi.setSystemTime(new Date('2030-06-15T18:00:00Z'));
@@ -165,5 +190,5 @@ it('shows the server-authorized linked agreement even outside the first portfoli
  expect(host.querySelector('#detalle-acuerdo')?.textContent).toBe('SR-0000000001 · Activo · Servicio sintético');
  expect(input('Nombre del servicio').value).toBe(view.terms.title);
  expect(input('Inicio de periodo o reanudación').value).toBe('2030-01-31');
- expect(button('Registrar periodos').disabled).toBe(false);expect(fetcher).not.toHaveBeenCalled();
+ expect(button('Registrar y continuar a factura').disabled).toBe(false);expect(fetcher).not.toHaveBeenCalled();
 });

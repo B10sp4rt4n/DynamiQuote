@@ -6,13 +6,14 @@ const button='min-h-11 rounded-lg border border-zinc-400 px-4 py-2 text-sm font-
 const input='mt-1 min-h-11 w-full rounded-lg border border-zinc-400 bg-white px-3 py-2 text-zinc-950';
 const day=(v:string)=>v.split('-').reverse().join('/');
 const forms=[['03','03 · Transferencia electrónica'],['01','01 · Efectivo'],['04','04 · Tarjeta de crédito'],['28','28 · Tarjeta de débito'],['99','99 · Por definir']];
-export function RecurringPreparationPanel({tenantId,agreementId,revision,locked}:{tenantId:string;agreementId:string;revision:number;locked:boolean}){
- const [data,setData]=useState<PreparationWorkspace|null>(null),[selected,setSelected]=useState(''),[edit,setEdit]=useState<PreparedPeriod|null>(null);
+export function RecurringPreparationPanel({tenantId,agreementId,revision,locked,initialPeriodStart,onPendingChange}:{tenantId:string;agreementId:string;revision:number;locked:boolean;initialPeriodStart?:string;onPendingChange?:(pending:boolean)=>void}){
+ const [data,setData]=useState<PreparationWorkspace|null>(null),[selected,setSelected]=useState(initialPeriodStart??''),[edit,setEdit]=useState<PreparedPeriod|null>(null);
  const [method,setMethod]=useState<PreparationPolicy['paymentMethod']>(null),[form,setForm]=useState<PreparationPolicy['paymentForm']>(null);
  const [enabled,setEnabled]=useState(false),[rate,setRate]=useState<'0'|'0.16'>('0.16'),[busy,setBusy]=useState(false),[dirty,setDirty]=useState(false),[uncertain,setUncertain]=useState(false);
  const [error,setError]=useState<string|null>(null),[notice,setNotice]=useState<string|null>(null),[preview,setPreview]=useState<string|null>(null);
  const endpoint=`/api/recurring-services/${encodeURIComponent(agreementId)}/preparation`,headers={'X-Tenant-Context':tenantId};
  useEffect(()=>()=>{if(preview)URL.revokeObjectURL(preview);},[preview]);
+ useEffect(()=>{onPendingChange?.(dirty||busy||uncertain);return()=>onPendingChange?.(false);},[dirty,busy,uncertain,onPendingChange]);
  function accept(next:PreparationWorkspace){setData(next);setEnabled(next.policy?.enabled??false);setRate(next.policy?.vatRate??'0.16');setMethod(next.policy?.paymentMethod??null);setForm(next.policy?.paymentForm??null);setUncertain(false);
   const start=next.periods.some(p=>p.start===selected)?selected:next.periods.find(p=>p.draft&&!p.invoiceLinked)?.start??next.periods[0]?.start??'';
   setSelected(start);setEdit(next.periods.find(p=>p.start===start)?.draft??null);setDirty(false);setPreview(null);}
@@ -42,7 +43,8 @@ export function RecurringPreparationPanel({tenantId,agreementId,revision,locked}
   {error?<p role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3">{error}</p>:null}
   {notice?<p role="status" className="rounded-lg border border-emerald-300 bg-emerald-50 p-3">{notice}</p>:null}
   {data?<>
-   <fieldset disabled={blocked||dirty} className="space-y-2 rounded-lg border border-blue-200 bg-white p-3"><legend className="font-semibold">Configuración del acuerdo</legend>
+   {!data.periods.length?<p className="font-semibold">Primero registra un mes en «Meses a facturar». Aquí aparecerá su borrador para generar la prefactura. <a className="inline-flex min-h-11 items-center text-blue-900 underline" href="#meses-facturar">Elegir mes a facturar</a></p>:null}
+   <details><summary className="min-h-11 cursor-pointer py-2 font-semibold">Preparación automática (opcional)</summary><fieldset disabled={blocked||dirty} className="space-y-2 rounded-lg border border-blue-200 bg-white p-3"><legend className="font-semibold">Configuración del acuerdo</legend>
     <label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={enabled} onChange={e=>setEnabled(e.target.checked)}/>Preparar automáticamente cuando corresponda cada periodo</label>
     <label className="block">IVA habitual<select className={input} aria-label="IVA habitual" value={rate} onChange={e=>setRate(e.target.value as '0'|'0.16')}><option value="0.16">IVA 16%</option><option value="0">IVA 0%</option></select></label>
     <div className="grid gap-3 md:grid-cols-2"><label>Método de pago habitual<select aria-label="Método de pago habitual" className={input} value={method??''} onChange={e=>setMethod(e.target.value as PreparationPolicy['paymentMethod']||null)}><option value="">Pendiente de definir</option><option value="PUE">PUE</option><option value="PPD">PPD</option></select></label>
@@ -50,7 +52,7 @@ export function RecurringPreparationPanel({tenantId,agreementId,revision,locked}
     <p className="text-sm">La preparación conserva los borradores existentes, tus ajustes y tus validaciones. El envío automático permanece deshabilitado.</p>
     {!data.schedulerEnabled?<p className="text-sm text-amber-950">La ejecución programada está pendiente de habilitación; al guardar se preparan los periodos que ya correspondan.</p>:null}
     <button type="button" className={button} onClick={()=>void act({action:'policy',expectedAgreementRevision:revision,expectedPolicyRevision:data.policyRevision,policy:{enabled,vatRate:rate,paymentMethod:method,paymentForm:form}})}>Guardar preparación automática</button>
-   </fieldset>
+   </fieldset></details>
    <label className="block font-semibold">Periodo a revisar<select className={input} aria-label="Periodo a revisar" value={selected} disabled={busy||dirty} onChange={e=>{setSelected(e.target.value);setEdit(data.periods.find(p=>p.start===e.target.value)?.draft??null);setPreview(null);}}>
     <option value="">Seleccionar periodo</option>{data.periods.map(p=><option key={p.start} value={p.start}>{day(p.start)} a {day(p.end)} · {p.invoiceLinked?'Factura vinculada':p.sourceChanged?'Origen cambió · revisar':p.draft?.status==='approved'?'Previo validado':p.draft?.mode==='manual'?'Control manual':p.draft?'Preparado · pendiente de revisión':'Sin preparar'}</option>)}
    </select></label>
@@ -59,7 +61,8 @@ export function RecurringPreparationPanel({tenantId,agreementId,revision,locked}
     {edit?<p className="text-sm">Revisión {edit.revision} · Última actualización: {new Date(edit.updatedAt).toLocaleString('es-MX',{timeZone:'America/Mexico_City'})}</p>:null}
     {period.sourceChanged?<p className="text-amber-950">Las condiciones o datos fiscales de origen cambiaron. El sistema conserva tus ajustes; rehace el borrador desde el acuerdo para revisar la nueva base.</p>:null}
     {period.invoiceLinked?<p>La factura se conserva. Para cambiar un documento ya emitido usa el flujo de corrección fiscal.</p>:<div className="flex flex-wrap gap-2">
-     <button type="button" className={button} disabled={periodBlocked||dirty||editable} onClick={()=>void act({action:'takeover',start:selected,expectedRevision:edit?.revision??0})}>{edit?.status==='approved'?'Tomar control y volver a editar':'Tomar control'}</button>
+     {!edit?<p className="w-full">Siguiente paso: prepara el borrador de este mes con los conceptos del acuerdo. Después revisa los datos fiscales y valida el previo para generar la prefactura.</p>:null}
+     <button type="button" className={`${button} ${!edit?'bg-blue-900 text-white':''}`} disabled={periodBlocked||dirty||editable} onClick={()=>void act({action:'takeover',start:selected,expectedRevision:edit?.revision??0})}>{!edit?'Preparar borrador de este mes':edit.status==='approved'?'Tomar control y volver a editar':'Tomar control'}</button>
      {edit?<button type="button" className={button} disabled={periodBlocked||dirty} onClick={()=>void act({action:'reset',start:selected,expectedRevision:edit.revision})}>Rehacer desde el acuerdo</button>:null}
     </div>}
     {edit?<>
