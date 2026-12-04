@@ -1,5 +1,7 @@
 # Cotiza + AUP + Recordia: piloto SynAppsSys
 
+Actualización en rama de revisión: consultar [contrato UPL](bio-asa-upl-contract.md) y [política temporal](bio-asa-time-policy.md). Las nuevas solicitudes incluyen una ventana de inicio de ejecución de veinte segundos tras aprobar, limitada por la vigencia original. Las solicitudes históricas conservan sus condiciones. Esto no implica activación ni despliegue.
+
 ## Alcance implementado
 
 Capacidad premium `verified_authorization_pilot`, apagada por defecto. El primer modelo es exclusivamente el tenant existente SynAppsSys (`slug=sys`). La consulta de preparación confirmó una cuenta activa de Salvador con rol superadmin y vínculo por ID Clerk. No se copiaron usuarios, sesiones ni compras de producción a las pruebas.

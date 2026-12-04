@@ -54,12 +54,13 @@ function ConfirmationSession({ id }: { id: string }) {
     {request ? <>
       <SnapshotCard value={request.snapshot} hash={request.payloadHash} />
       <p className="text-sm">Vigencia: {localTime(request.expiresAt)} · CDMX</p>
+      {request.executionWindowSeconds ? <p className="text-sm">Al autorizar, el solicitante tendrá hasta {request.executionWindowSeconds} segundos para aplicar la operación una sola vez, sin superar la vigencia de la solicitud.</p> : null}
       <p className="text-sm">{request.kind === "purchase" ? "Esta compra es de ensayo y no genera cargos ni órdenes reales." : "Esta autorización administra las credenciales del piloto."}</p>
       {request.state === "pending" ? <><p className="text-sm">Confirma únicamente si reconoces el contenido. Tu credencial verificará esta decisión.</p><div className="flex flex-wrap gap-3">
         <button className={primary} disabled={pending} onClick={() => decide("approved")}>Autorizar {request.kind === "purchase" ? "ensayo" : "operación"}</button>
         <button className={control} disabled={pending} onClick={() => decide("rejected")}>Rechazar</button></div></>
         : <p role="status" className="rounded-lg border border-zinc-300 bg-white p-4">{request.state === "approved" ? "Autorización recibida. El solicitante ya puede aplicar esta decisión una sola vez." : `Estado: ${request.state}`}</p>}
     </> : !error && token ? <p role="status">Consultando solicitud…</p> : null}
-    <Link href="/autorizacion-verificable" className="block text-sm underline">Mis credenciales y solicitudes</Link>
+    <Link href="/autorizacion-verificable" className={request?.state === "approved" ? primary : "block text-sm underline"}>{request?.state === "approved" ? "Volver al paso 3 y ejecutar ensayo" : "Volver a los pasos del ensayo"}</Link>
   </section>;
 }

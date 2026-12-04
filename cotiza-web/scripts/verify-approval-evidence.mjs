@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { verifyAuthenticationResponse } from "@simplewebauthn/server";
+import { buildApprovalUPL } from "./approval-upl.mjs";
 
 export function canonical(value) {
   if (value === null || typeof value === "string" || typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))) return JSON.stringify(value);
@@ -46,7 +47,10 @@ export async function verifyApprovalEvidence(bundle) {
   }
   check(proofs <= 1 && executions <= 1, "Duplicate decision or execution");
   check(previous === bundle.integrity.head_hash && sequence === bundle.integrity.events, "Manifest head mismatch");
+  const upl = buildApprovalUPL(bundle);
+  if (bundle.upl !== undefined) check(digest(bundle.upl) === digest(upl), "UPL projection mismatch");
   return { integrity: "hash_verified", signatures: proofs ? "signature_verified" : "not_applicable", events: sequence, executions,
+    upl: bundle.upl === undefined ? "legacy_history_validated" : "projection_verified", final_state: upl.final_state,
     custody: "prepared_for_custody", external_timestamp: "not_verified", identity_enrollment: "server_recorded_not_independently_attested" };
 }
 

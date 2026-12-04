@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
+import { APPROVAL_TIME_POLICY } from "../../scripts/approval-time.mjs";
 
 export const VERIFIED_AUTHORIZATION = "verified_authorization_pilot";
 export const APPROVAL_POLICY = "synappssys-pilot-v1";
@@ -32,9 +33,9 @@ export const approvalInputSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("revocation"), approverUserId: userId, credentialId: z.string().uuid() }).strict(),
 ]);
 export type ApprovalInput = z.infer<typeof approvalInputSchema>;
-export type ApprovalSnapshot = { tenantId: string; tenantName: string; policy: string; credentialPolicy: "singleDevice" | "registered"; simulated: boolean; input: ApprovalInput };
+export type ApprovalSnapshot = { tenantId: string; tenantName: string; policy: string; temporalPolicy?: typeof APPROVAL_TIME_POLICY; credentialPolicy: "singleDevice" | "registered"; simulated: boolean; input: ApprovalInput };
 export function snapshotFor(tenant: { id: string; name: string }, input: ApprovalInput, singleDevice = true): ApprovalSnapshot {
-  return { tenantId: tenant.id, tenantName: tenant.name, policy: APPROVAL_POLICY, credentialPolicy: singleDevice ? "singleDevice" : "registered", simulated: input.kind === "purchase", input };
+  return { tenantId: tenant.id, tenantName: tenant.name, policy: APPROVAL_POLICY, temporalPolicy: { ...APPROVAL_TIME_POLICY }, credentialPolicy: singleDevice ? "singleDevice" : "registered", simulated: input.kind === "purchase", input };
 }
 export function assertCredentialPolicy(type: string, backedUp: boolean, singleDevice: boolean) {
   if (!["singleDevice", "multiDevice"].includes(type) || (type === "singleDevice" && backedUp)) throw new ApprovalError("Estado de credencial inválido");

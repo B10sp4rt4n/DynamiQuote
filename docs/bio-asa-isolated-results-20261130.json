@@ -1,0 +1,223 @@
+{
+  "code_commit": "f04cddb11544ef66a8498a811a473a98b0732dd8",
+  "started_at_utc": "2026-12-01T05:24:08.882Z",
+  "success": true,
+  "passed": 47,
+  "failed": 0,
+  "pending": 0,
+  "scope": "isolated_existing_pilot",
+  "test_results": [
+    {
+      "file": "lib/auth/verified-authorization.test.ts",
+      "status": "passed",
+      "cases": [
+        {
+          "name": "strict Clerk identity for the SynAppsSys pilot uses exact local user identity and ignores tenant cookies and metadata",
+          "status": "passed"
+        },
+        {
+          "name": "strict Clerk identity for the SynAppsSys pilot denies missing configuration before authentication",
+          "status": "passed"
+        },
+        {
+          "name": "strict Clerk identity for the SynAppsSys pilot denies absent or invalid session",
+          "status": "passed"
+        },
+        {
+          "name": "strict Clerk identity for the SynAppsSys pilot denies absent or invalid session",
+          "status": "passed"
+        },
+        {
+          "name": "strict Clerk identity for the SynAppsSys pilot denies absent or invalid session",
+          "status": "passed"
+        },
+        {
+          "name": "strict Clerk identity for the SynAppsSys pilot denies absent or invalid session",
+          "status": "passed"
+        },
+        {
+          "name": "strict Clerk identity for the SynAppsSys pilot denies unlinked, disabled and cross-tenant users",
+          "status": "passed"
+        },
+        {
+          "name": "strict Clerk identity for the SynAppsSys pilot denies unlinked, disabled and cross-tenant users",
+          "status": "passed"
+        },
+        {
+          "name": "strict Clerk identity for the SynAppsSys pilot denies unlinked, disabled and cross-tenant users",
+          "status": "passed"
+        },
+        {
+          "name": "strict Clerk identity for the SynAppsSys pilot denies unlinked, disabled and cross-tenant users",
+          "status": "passed"
+        },
+        {
+          "name": "strict Clerk identity for the SynAppsSys pilot requires both SynAppsSys and its explicit entitlement",
+          "status": "passed"
+        },
+        {
+          "name": "strict Clerk identity for the SynAppsSys pilot rejects an unstable or insecure relying-party origin",
+          "status": "passed"
+        }
+      ]
+    },
+    {
+      "file": "lib/domain/verified-authorization.test.ts",
+      "status": "passed",
+      "cases": [
+        {
+          "name": "verified authorization policy canonicalizes order without normalizing meaningful content",
+          "status": "passed"
+        },
+        {
+          "name": "verified authorization policy binds company, approver, amount, currency, content and credential policy",
+          "status": "passed"
+        },
+        {
+          "name": "verified authorization policy rejects ambiguous amount 0.00",
+          "status": "passed"
+        },
+        {
+          "name": "verified authorization policy rejects ambiguous amount -1.00",
+          "status": "passed"
+        },
+        {
+          "name": "verified authorization policy rejects ambiguous amount 1",
+          "status": "passed"
+        },
+        {
+          "name": "verified authorization policy rejects ambiguous amount 1.001",
+          "status": "passed"
+        },
+        {
+          "name": "verified authorization policy rejects ambiguous amount 01.00",
+          "status": "passed"
+        },
+        {
+          "name": "verified authorization policy rejects ambiguous amount 1e3",
+          "status": "passed"
+        },
+        {
+          "name": "verified authorization policy rejects ambiguous amount 1,000.00",
+          "status": "passed"
+        },
+        {
+          "name": "verified authorization policy rejects client-supplied tenant and approver identity fields",
+          "status": "passed"
+        },
+        {
+          "name": "verified authorization policy distinguishes backup eligibility from current backup state",
+          "status": "passed"
+        },
+        {
+          "name": "verified authorization policy requires nominated identity, fresh factor, reverification ID and temporary bootstrap window",
+          "status": "passed"
+        },
+        {
+          "name": "verified authorization policy stores link hashes and compares only exact tokens",
+          "status": "passed"
+        },
+        {
+          "name": "verified authorization policy requires same-origin JSON and an exact tenant header",
+          "status": "passed"
+        }
+      ]
+    },
+    {
+      "file": "lib/db/verified-authorization.integration.test.ts",
+      "status": "passed",
+      "cases": [
+        {
+          "name": "SynAppsSys pilot: actual PostgreSQL and signed WebAuthn ceremonies bootstraps exactly once and registers an actual ES256 credential",
+          "status": "passed"
+        },
+        {
+          "name": "SynAppsSys pilot: actual PostgreSQL and signed WebAuthn ceremonies rejects a cookie-equivalent intruder and a forged tenant context",
+          "status": "passed"
+        },
+        {
+          "name": "SynAppsSys pilot: actual PostgreSQL and signed WebAuthn ceremonies does not grant pilot authority from a legacy role increase without explicit Clerk-ID nomination",
+          "status": "passed"
+        },
+        {
+          "name": "SynAppsSys pilot: actual PostgreSQL and signed WebAuthn ceremonies requires the exact account, link, and a registered key",
+          "status": "passed"
+        },
+        {
+          "name": "SynAppsSys pilot: actual PostgreSQL and signed WebAuthn ceremonies rejects invalid cryptographic or origin proof {\"origin\":\"https://evil.example\"}",
+          "status": "passed"
+        },
+        {
+          "name": "SynAppsSys pilot: actual PostgreSQL and signed WebAuthn ceremonies rejects invalid cryptographic or origin proof {\"uv\":false}",
+          "status": "passed"
+        },
+        {
+          "name": "SynAppsSys pilot: actual PostgreSQL and signed WebAuthn ceremonies rejects invalid cryptographic or origin proof {\"wrongKey\":true}",
+          "status": "passed"
+        },
+        {
+          "name": "SynAppsSys pilot: actual PostgreSQL and signed WebAuthn ceremonies binds signed proof to the exact operation and prevents a second decision or execution under concurrency",
+          "status": "passed"
+        },
+        {
+          "name": "SynAppsSys pilot: actual PostgreSQL and signed WebAuthn ceremonies denies replay against a different request",
+          "status": "passed"
+        },
+        {
+          "name": "SynAppsSys pilot: actual PostgreSQL and signed WebAuthn ceremonies detects content tampering and policy changes",
+          "status": "passed"
+        },
+        {
+          "name": "SynAppsSys pilot: actual PostgreSQL and signed WebAuthn ceremonies rejects expiry, cancellation, rejection and removed privileges",
+          "status": "passed"
+        },
+        {
+          "name": "SynAppsSys pilot: actual PostgreSQL and signed WebAuthn ceremonies requires a signed enrollment and blocks a synchronized credential under strict policy",
+          "status": "passed"
+        },
+        {
+          "name": "SynAppsSys pilot: actual PostgreSQL and signed WebAuthn ceremonies revokes a credential and invalidates outstanding authorizations and pending grants",
+          "status": "passed"
+        },
+        {
+          "name": "SynAppsSys pilot: actual PostgreSQL and signed WebAuthn ceremonies protects event history from update and deletion",
+          "status": "passed"
+        },
+        {
+          "name": "SynAppsSys pilot: actual PostgreSQL and signed WebAuthn ceremonies configures the exact tenant and performs explicit out-of-band recovery without fabricating user proof",
+          "status": "passed"
+        },
+        {
+          "name": "SynAppsSys pilot: actual PostgreSQL and signed WebAuthn ceremonies enforces shared database rate limits and refuses a disabled entitlement",
+          "status": "passed"
+        }
+      ]
+    },
+    {
+      "file": "components/autorizacion-verificable/confirm-operation.test.tsx",
+      "status": "passed",
+      "cases": [
+        {
+          "name": "opens directly on mobile, removes the URL secret and displays the exact purchase",
+          "status": "passed"
+        },
+        {
+          "name": "keeps details private before sign-in and preserves the return token in the tab",
+          "status": "passed"
+        },
+        {
+          "name": "does not disclose details when the server rejects the account",
+          "status": "passed"
+        },
+        {
+          "name": "requires an explicit click and a cryptographic assertion before confirmation",
+          "status": "passed"
+        },
+        {
+          "name": "does not fetch or approve a request without its link token",
+          "status": "passed"
+        }
+      ]
+    }
+  ]
+}

@@ -78,6 +78,17 @@ _bbox: for (let i = 0; i < 80; i++) { try { await admin.query("SELECT 1"); ready
   }, 60_000);
   afterAll(async () => { await db?.$disconnect(); await pool?.end(); if (pg) { pg.kill("SIGTERM"); await new Promise<void>(r => pg.once("exit", () => r())); } if (dir) rmSync(dir, { recursive: true, force: true }); vi.unstubAllEnvs(); });
 
+  it("refuses a dead-end request before the approver has a compatible authenticator", async () => {
+    await expect(api.createApproval(seller, purchase)).rejects.toMatchObject({ status: 409 });
+    expect(await db.approvalRequest.count()).toBe(0);
+  });
+  it("does not offer initial registration after its administrative window expires", async () => {
+    const until = process.env.COTIZA_APPROVAL_BOOTSTRAP_UNTIL!;
+    try {
+      vi.stubEnv("COTIZA_APPROVAL_BOOTSTRAP_UNTIL", new Date(0).toISOString());
+      expect((await api.approvalState(owner)).bootstrapConfigured).toBe(false);
+    } finally { vi.stubEnv("COTIZA_APPROVAL_BOOTSTRAP_UNTIL", until); }
+  });
   it("bootstraps exactly once and registers an actual ES256 credential", async () => {
     const intent = await api.prepareBootstrap(owner);
     await expect(api.bootstrapEnrollment(owner, intent.challengeId)).rejects.toMatchObject({ status: 403 });
@@ -129,6 +140,29 @@ _bbox: for (let i = 0; i < 80; i++) { try { await admin.query("SELECT 1"); ready
     expect(proof.data.proof.binding.payload_hash).toBe(bundle.payload_hash);
     const { verifyApprovalEvidence } = await import("../../scripts/verify-approval-evidence.mjs");
     expect(await verifyApprovalEvidence(bundle)).toMatchObject({ signatures: "signature_verified", executions: 1 });
+    expect(bundle.upl).toMatchObject({ contract: "bio-asa-aup-upl/1", final_state: "consumed" });
+    expect(bundle.upl.transitions.map((t: { state_after: string }) => t.state_after)).toEqual(["pending", "approved", "consumed"]);
+    const legacy = structuredClone(bundle) as Partial<typeof bundle>; delete legacy.upl;
+    expect(await verifyApprovalEvidence(legacy)).toMatchObject({ upl: "legacy_history_validated", final_state: "consumed" });
+    const falseProjection = structuredClone(bundle); falseProjection.upl.final_state = "rejected";
+    await expect(verifyApprovalEvidence(falseProjection)).rejects.toThrow("UPL projection mismatch");
+    // Preserve the valid approval signature, insert a cancellation and rehash the
+    // entire transcript: hashes alone cannot establish a legal state sequence.
+    const impossible = structuredClone(legacy);
+    const cancellation = structuredClone(impossible.events![2]);
+    const cancelRecord = cancellation.record as { event_id: string; event_type: string; data: unknown };
+    cancelRecord.event_id = "synthetic-cancellation"; cancelRecord.event_type = "request.cancelled";
+    cancelRecord.data = { payload_hash: bundle.payload_hash };
+    impossible.events!.splice(2, 0, cancellation);
+    const { digest } = await import("../../scripts/verify-approval-evidence.mjs");
+    let previous = "0".repeat(64);
+    impossible.events!.forEach((event, index) => {
+      event.sequence = index + 1; event.previous_hash = previous;
+      event.event_hash = digest({ sequence: event.sequence, previous_hash: previous, record: event.record });
+      previous = event.event_hash;
+    });
+    impossible.integrity!.head_hash = previous; impossible.integrity!.events = impossible.events!.length;
+    await expect(verifyApprovalEvidence(impossible)).rejects.toThrow("UPL: execution without applicable approval");
     const tampered = structuredClone(bundle); (tampered.snapshot as Record<string, unknown>).tenantName = "Otra empresa";
     await expect(verifyApprovalEvidence(tampered)).rejects.toThrow("Snapshot hash mismatch");
   });
@@ -157,6 +191,33 @@ _bbox: for (let i = 0; i < 80; i++) { try { await admin.query("SELECT 1"); ready
     const role = await api.createApproval(seller, purchase); await db.app_users.update({ where: { user_id: owner.userId }, data: { role: "user" } });
     await expect(api.approvalOptions(owner, role.request.id, secret(role.confirmationUrl), "approved")).rejects.toMatchObject({ status: 403 });
     await db.app_users.update({ where: { user_id: owner.userId }, data: { role: "owner" } });
+  });
+  it("enforces the twenty-second execution boundary without waiting or double effects", async () => {
+    const start = Date.now();
+    try {
+      vi.setSystemTime(start);
+      const r = await api.createApproval(seller, purchase), token = secret(r.confirmationUrl);
+      const opts = await api.approvalOptions(owner, r.request.id, token, "approved");
+      const approved = await api.confirmApproval(owner, r.request.id, token, opts.challengeId, key.assert(opts.options.challenge));
+      expect(Date.parse(approved.expiresAt)).toBe(start + 20_000);
+      expect(Date.parse(approved.requestExpiresAt)).toBe(start + 300_000);
+      vi.setSystemTime(start + 19_999);
+      expect((await api.consumeApproval(seller, r.request.id)).replay).toBe(false);
+      vi.setSystemTime(start + 25_000);
+      expect((await api.consumeApproval(seller, r.request.id)).replay).toBe(true);
+      const bundle = await api.exportApproval(seller, r.request.id);
+      const { verifyApprovalEvidence } = await import("../../scripts/verify-approval-evidence.mjs");
+      expect(await verifyApprovalEvidence(bundle)).toMatchObject({ final_state: "consumed", executions: 1 });
+
+      const expired = await api.createApproval(seller, purchase), t = secret(expired.confirmationUrl);
+      const challenge = await api.approvalOptions(owner, expired.request.id, t, "approved");
+      await api.confirmApproval(owner, expired.request.id, t, challenge.challengeId, key.assert(challenge.options.challenge));
+      vi.setSystemTime(start + 45_000);
+      await expect(api.consumeApproval(seller, expired.request.id)).rejects.toMatchObject({ status: 409 });
+      expect((await api.getApproval(seller, expired.request.id, "")).state).toBe("expired");
+      const expiredBundle = await api.exportApproval(seller, expired.request.id);
+      expect(await verifyApprovalEvidence(expiredBundle)).toMatchObject({ final_state: "expired", executions: 0 });
+    } finally { vi.useRealTimers(); }
   });
   it("requires a signed enrollment and blocks a synchronized credential under strict policy", async () => {
     const request = await api.createApproval(owner, { kind: "enrollment", approverUserId: owner.userId, targetUserId: seller.userId });
