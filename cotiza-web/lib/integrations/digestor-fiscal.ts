@@ -168,6 +168,10 @@ export type CreateBillingDraftInput = {
 };
 
 export type DigestorFiscalDraft = {
+  displayFolio?: string | null;
+  numberingManaged?: boolean;
+  folio?: string | null;
+  createdAt?: string | null;
   items?: Array<{sku:string|null;description:string;quantity:number;unitPrice:number}>;
   id: string;
   missingFields: string[];
@@ -180,6 +184,10 @@ export type DigestorFiscalDraft = {
 };
 
 type RawDraft = {
+  display_folio?: string | null;
+  numbering_managed?: boolean;
+  folio?: string | null;
+  created_at?: string | null;
   items?: Array<{sku?:string|null;description:string;quantity:number;unit_price:number}>;
   id: string;
   missing_fields: string[];
@@ -193,6 +201,10 @@ type RawDraft = {
 
 function mapDraft(raw: RawDraft): DigestorFiscalDraft {
   return {
+    ...(raw.display_folio !== undefined ? {displayFolio:raw.display_folio} : {}),
+    ...(raw.numbering_managed !== undefined ? {numberingManaged:raw.numbering_managed} : {}),
+    ...(raw.folio !== undefined ? {folio:raw.folio} : {}),
+    ...(raw.created_at !== undefined ? {createdAt:raw.created_at} : {}),
     ...(Array.isArray(raw.items)?{items:raw.items.map(item=>({sku:item.sku??null,description:item.description,quantity:item.quantity,unitPrice:item.unit_price}))}:{}),
     id: raw.id,
     missingFields: raw.missing_fields ?? [],

@@ -5,10 +5,11 @@ import {authorizeRecurring} from '@/lib/recurring-access';
 import {RecurringError} from '@/lib/domain/recurring-services';
 import {recurringInvoiceView} from '@/lib/domain/recurring-invoice';
 import {actOnRecurringInvoice,getRecurringInvoice} from '@/lib/integrations/recurring-invoices';
-import {fetchBillingDraftPdf} from '@/lib/integrations/digestor-fiscal';
+import {getBillingDraft,getInvoiceNumbering} from '@/lib/integrations/digestor-fiscal';
 import {CfdiDocument} from '@/lib/pdf/cfdi-document';
 import {parseCfdiXml} from '@/lib/pdf/cfdi-xml';
 import {buildCfdiQrDataUrl} from '@/lib/pdf/cfdi-qr';
+import {recurringPrefacturaDocument} from '@/lib/pdf/recurring-prefactura';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
 type Context={params:Promise<{id:string}>};
@@ -35,7 +36,9 @@ export async function GET(request:Request,ctx:Context){try{
  }
  const pdf=record.status==='stamped'&&record.xmlBase64
   ?await (async()=>{const cfdi=parseCfdiXml(record.xmlBase64!);return renderToBuffer(CfdiDocument({cfdi,proposalNumber:`Suscripción · ${record.start}`,qrDataUrl:await buildCfdiQrDataUrl(cfdi),commercialNotes:record.input.notes}));})()
-  :await fetchBillingDraftPdf(record.draftId);
+  :await (async()=>{const remote=await getBillingDraft(record.draftId!);
+   const numbering=remote.numberingManaged&&!remote.folio?await getInvoiceNumbering():null;
+   return renderToBuffer(CfdiDocument(recurringPrefacturaDocument(record,remote,numbering)));})();
  return new NextResponse(new Uint8Array(pdf),{headers:{...headers,'Content-Type':'application/pdf','Content-Disposition':`inline; filename="${record.status==='stamped'?'factura':'prefactura'}_${name}.pdf"`}});
 }catch(error){return failure(error);}}
 export async function POST(request:Request,ctx:Context){try{

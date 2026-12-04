@@ -101,13 +101,17 @@ type CfdiDocumentProps = {
   commercialNotes?: string | null;
   preview?: boolean;
   previewTitle?: string;
+  draft?: boolean;
+  estimatedFolio?: string | null;
 };
 
-export function CfdiDocument({ cfdi, proposalNumber, qrDataUrl, fiscalStatus, commercialNotes, preview = false, previewTitle }: CfdiDocumentProps) {
+export function CfdiDocument({ cfdi, proposalNumber, qrDataUrl, fiscalStatus, commercialNotes, preview = false, previewTitle, draft = false, estimatedFolio }: CfdiDocumentProps) {
+  const unsigned = preview || draft;
+  const reference = cfdi.folio ?? estimatedFolio ?? proposalNumber;
   return (
-    <Document title={`${preview ? 'Previo' : 'CFDI'} ${cfdi.folio ?? proposalNumber}`} author={cfdi.emisor.nombre} creator="Cotiza">
+    <Document title={`${draft ? 'Prefactura' : preview ? 'Previo' : 'CFDI'} ${reference}`} author={cfdi.emisor.nombre} creator="Cotiza">
       <Page size="A4" style={styles.page}>
-        <View style={styles.runningHeader} fixed><Text style={styles.runningText}>{preview ? 'EJEMPLO VISUAL / SIN TIMBRAR / SIN VALIDEZ FISCAL' : `CFDI 4.0 / TIPO ${cfdi.tipoDeComprobante} / REPRESENTACIÓN IMPRESA`}</Text><Text style={styles.runningText}>{cfdi.emisor.rfc}</Text></View>
+        <View style={styles.runningHeader} fixed><Text style={styles.runningText}>{unsigned ? `${draft ? 'PREFACTURA' : 'EJEMPLO VISUAL'} / SIN TIMBRAR / SIN VALIDEZ FISCAL` : `CFDI 4.0 / TIPO ${cfdi.tipoDeComprobante} / REPRESENTACIÓN IMPRESA`}</Text><Text style={styles.runningText}>{cfdi.emisor.rfc}</Text></View>
         {fiscalStatus && !['not_requested', 'not_sent'].includes(fiscalStatus) ? <Text style={{ color: '#9f1239', marginBottom: 8, fontSize: 10 }}>
           {fiscalStatus === 'cancelled' ? 'COMPROBANTE CANCELADO' : fiscalStatus === 'rejected' ? 'Solicitud de cancelación rechazada' : 'Cancelación con seguimiento pendiente'}
         </Text> : null}
@@ -120,11 +124,11 @@ export function CfdiDocument({ cfdi, proposalNumber, qrDataUrl, fiscalStatus, co
             <Text style={styles.mutedLine}>CP de expedición: {cfdi.lugarExpedicion}</Text>
           </View>
           <View style={styles.headerMeta}>
-            <Text style={styles.documentTitle}>{preview ? previewTitle??'FACTURA / EJEMPLO' : cfdi.tipoDeComprobante === 'P' ? 'COMPLEMENTO DE PAGO' : cfdi.tipoDeComprobante === 'I' ? 'FACTURA' : 'COMPROBANTE FISCAL'}</Text>
+            <Text style={styles.documentTitle}>{draft ? 'PREFACTURA' : preview ? previewTitle??'FACTURA / EJEMPLO' : cfdi.tipoDeComprobante === 'P' ? 'COMPLEMENTO DE PAGO' : cfdi.tipoDeComprobante === 'I' ? 'FACTURA' : 'COMPROBANTE FISCAL'}</Text>
             {cfdi.serie ? <Text style={styles.mutedLine}>Serie: {cfdi.serie}</Text> : null}
-            <Text style={styles.metaLabel}>{cfdi.folio ? 'Folio' : 'Referencia'}</Text>
-            <Text style={[styles.folio, { fontSize: (cfdi.folio ?? proposalNumber).length > 22 ? 8.2 : (cfdi.folio ?? proposalNumber).length > 12 ? 12 : 21 }]} hyphenationCallback={noHyphenation}>{folioLines(cfdi.folio ?? proposalNumber)}</Text>
-            <Text style={styles.metaLabel}>{previewTitle?'Fecha del previo':'Fecha de emisión'}</Text>
+            <Text style={styles.metaLabel}>{cfdi.folio ? 'Folio' : estimatedFolio ? 'Próximo folio estimado' : 'Referencia'}</Text>
+            <Text style={[styles.folio, { fontSize: reference.length > 22 ? 8.2 : reference.length > 12 ? 12 : 21 }]} hyphenationCallback={noHyphenation}>{folioLines(reference)}</Text>
+            <Text style={styles.metaLabel}>{draft?'Fecha de preparación':previewTitle?'Fecha del previo':'Fecha de emisión'}</Text>
             <Text style={styles.partyLine}>{formatCfdiDate(cfdi.fecha)}</Text>
           </View>
         </View>
@@ -138,8 +142,8 @@ export function CfdiDocument({ cfdi, proposalNumber, qrDataUrl, fiscalStatus, co
         </View>
         <View style={styles.conditions} wrap={false}>
           <View style={styles.currency}><Text style={styles.partyTitle}>Moneda</Text><Text style={styles.partyLine}>{cfdi.moneda}</Text></View>
-          <View style={styles.condition}><Text style={styles.partyTitle}>Método de pago</Text><Text style={styles.partyLine}>{preview && !cfdi.metodoPago ? 'Por validar' : codeLabel(cfdi.metodoPago, methods)}</Text></View>
-          <View style={styles.condition}><Text style={styles.partyTitle}>Forma de pago</Text><Text style={styles.partyLine}>{preview && !cfdi.formaPago ? 'Por validar' : codeLabel(cfdi.formaPago, forms)}</Text></View>
+          <View style={styles.condition}><Text style={styles.partyTitle}>Método de pago</Text><Text style={styles.partyLine}>{unsigned && !cfdi.metodoPago ? 'Por validar' : codeLabel(cfdi.metodoPago, methods)}</Text></View>
+          <View style={styles.condition}><Text style={styles.partyTitle}>Forma de pago</Text><Text style={styles.partyLine}>{unsigned && !cfdi.formaPago ? 'Por validar' : codeLabel(cfdi.formaPago, forms)}</Text></View>
         </View>
 
         {cfdi.tipoCambio ? <Text style={styles.partyLine}>Tipo de cambio de emisión: {cfdi.tipoCambio} MXN por {cfdi.moneda}</Text> : null}
@@ -213,7 +217,9 @@ export function CfdiDocument({ cfdi, proposalNumber, qrDataUrl, fiscalStatus, co
           <Text style={styles.partyLine} hyphenationCallback={noHyphenation}>{commercialNotes}</Text>
         </View> : null}
 
-        {preview ? (previewTitle ? null : <View style={styles.notesBox} wrap={false}>
+        {draft && estimatedFolio ? <Text style={styles.mutedLine}>El folio estimado puede cambiar; se confirma al iniciar el timbrado.</Text> : null}
+
+        {unsigned ? (draft || previewTitle ? null : <View style={styles.notesBox} wrap={false}>
           <Text style={styles.partyTitle}>Vista de ejemplo - No es una factura emitida</Text>
           <Text style={styles.mutedLine}>El folio fiscal, el código QR y los sellos se incorporan después del timbrado.</Text>
         </View>) : <View style={styles.fiscalBox}>
@@ -245,7 +251,7 @@ export function CfdiDocument({ cfdi, proposalNumber, qrDataUrl, fiscalStatus, co
 
         </View>}
         <View style={styles.pageFooter} fixed>
-          <Text style={styles.pageFooterText}>{preview ? 'Ejemplo visual - Sin validez fiscal - No es un CFDI' : 'Este documento es una representación impresa de un CFDI'}</Text>
+          <Text style={styles.pageFooterText}>{unsigned ? `${draft ? 'Prefactura' : 'Ejemplo visual'} - Sin validez fiscal - No es un CFDI` : 'Este documento es una representación impresa de un CFDI'}</Text>
           <Text style={styles.pageFooterText} render={({ pageNumber, totalPages }) => `Página ${pageNumber} de ${totalPages}`} />
         </View>
       </Page>
