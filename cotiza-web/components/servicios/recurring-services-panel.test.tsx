@@ -115,6 +115,8 @@ it('saves monthly invoicing without inventing a minimum term or renewal clause',
  const saved=agreement();saved.status='draft';saved.terms={...saved.terms,contractKind:null,autoRenew:null,noticeDays:null};
  fetcher.mockResolvedValueOnce({ok:true,json:async()=>({agreement:saved})});await act(async()=>button('Guardar borrador').click());
  expect(JSON.parse(fetcher.mock.calls[0][1].body).terms).toMatchObject({cadence:'monthly',contractKind:null,autoRenew:null,noticeDays:null});
+ expect(input('Preaviso en días (opcional)').value).toBe('');
+ expect(host.textContent).toContain('Completa sólo si existe un plazo pactado; puedes dejarlo vacío.');
  expect(host.textContent).toContain('Plazo contractual pendiente · Facturación mensual');
 });
 it('does not infer invoice frequency from a month-to-month term and keeps active schedules locked',async()=>{

@@ -7,6 +7,13 @@ describe('Recurring contract calendar',()=>{
  it('distinguishes coverage, preparation and expected payment',()=>{const t=syntheticTerms();expect(planPeriods(t,t.startsOn!,1)[0]).toMatchObject({start:'2030-01-31',end:'2030-02-28',prepareOn:'2030-01-31',dueOn:'2030-02-10'});expect(planPeriods({...t,basis:'arrears'},t.startsOn!,1)[0]).toMatchObject({prepareOn:'2030-02-28',dueOn:'2030-03-10'});});
  it('stops at exclusive contract end without prorating',()=>{const t=syntheticTerms();expect(planPeriods(t,'2030-12-31',4)).toHaveLength(1);expect(()=>planPeriods(t,t.endsOn!,1)).toThrow('No hay periodos');expect(()=>assertActivatable({...t,endsOn:'2030-03-15'})).toThrow('periodo completo');});
  it('keeps incomplete drafts but blocks activation',()=>{const t={...syntheticTerms(),clientId:null,unitPrice:null,lines:[]};delete (t as Record<string,unknown>).unitPrice;expect(recurringTermsSchema.safeParse(t).success).toBe(true);expect(missingTerms(t)).toContain('Cliente');expect(()=>assertActivatable(t)).toThrow('Completa');});
+ it('activates without a notice period and preserves absence separately from an explicit zero',()=>{
+  const t={...syntheticTerms(),noticeDays:null};
+  expect(missingTerms(t)).not.toContain('Preaviso');expect(()=>assertActivatable(t)).not.toThrow();
+  expect(recurringTermsSchema.parse(t).noticeDays).toBeNull();
+  expect(reviewRecurringRenewal(t,'active',new Date('2031-01-01T18:00:00Z'))).toMatchObject({noticeOn:null,noticeDue:false,state:'t30'});
+  expect(recurringTermsSchema.parse({...t,noticeDays:0}).noticeDays).toBe(0);
+ });
  it.each([{startsOn:'2030-02-30'},{timezone:'Bad/Zone'},{lines:[{...syntheticTerms().lines[0],quantity:'0'}]},{lines:[{...syntheticTerms().lines[0],unitPrice:'1e5'}]},{lines:[{...syntheticTerms().lines[0],unitPrice:12}]}])('rejects invalid dates, zones and decimal representations %j',patch=>{expect(recurringTermsSchema.safeParse({...syntheticTerms(),...patch}).success).toBe(false);});
  it('rejects duplicate line identities, unsupported fields and invalid boundaries',()=>{const t=syntheticTerms();expect(recurringTermsSchema.safeParse({...t,lines:[...t.lines,...t.lines]}).success).toBe(false);expect(recurringTermsSchema.safeParse({...t,fiscalStatus:'paid'}).success).toBe(false);expect(()=>planPeriods(t,'2030-02-01',1)).toThrow();expect(()=>planPeriods(t,t.startsOn!,25)).toThrow();});
  it('requires initial effective date and original anchor at activation',()=>{expect(()=>assertActivatable({...syntheticTerms(),effectiveFrom:'2030-02-28'})).toThrow('primera revisión');expect(()=>assertActivatable({...syntheticTerms(),anchorDay:15})).toThrow('día ancla');});

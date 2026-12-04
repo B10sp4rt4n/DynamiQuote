@@ -121,6 +121,12 @@ suite('Recurring pilot PostgreSQL and HTTP',()=>{
   }));
   await expect(create()).rejects.toMatchObject({status:503});
  });
+ it('activates and plans a subscription with optional notice left empty',async()=>{
+  const a=await create({...terms(),noticeDays:null});expect(a.missing).not.toContain('Preaviso');
+  const active=await state(a,'activate');expect(active.status).toBe('active');expect(active.terms.noticeDays).toBeNull();
+  const planned=await generate(active,'2030-01-31',1);expect(planned.periods).toHaveLength(1);
+  expect(planned.terms.noticeDays).toBeNull();expect(planned.renewalReview.noticeOn).toBeNull();
+ });
  it('rejects an unrecognized runtime role configuration',async()=>{
   vi.stubEnv('COTIZA_RECURRING_RUNTIME_ROLE','neondb_owner');
   await expect(listRecurring(actor)).rejects.toMatchObject({status:503});
