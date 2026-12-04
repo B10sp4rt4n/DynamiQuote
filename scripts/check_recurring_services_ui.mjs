@@ -138,7 +138,7 @@ try {
   // Display an already-stamped synthetic state; this fixture never submits a stamp or live email.
   const withdrawn=monthlyInvoice;monthlyInvoice={...monthlyInvoice,status:'stamped',draftId:'synthetic-saved-stamp',uuid:invoiceUuid,totals:{subtotal:375.75,taxes:60.12,total:435.87}};
   await page.getByRole('button',{name:'Actualizar estado de factura',exact:true}).click();await page.getByRole('link',{name:'Ver factura PDF',exact:true}).waitFor();
-  await page.getByRole('button',{name:'Enviar factura al contacto',exact:true}).click();await page.getByText('Administradora sintética · admin@example.test',{exact:false}).waitFor();
+  await page.getByRole('button',{name:'Enviar factura al contacto',exact:true}).click();await page.getByRole('region',{name:'Revisar envío de factura',exact:true}).getByText('Administradora sintética · admin@example.test',{exact:false}).waitFor();
   assert.equal(emailWrites.length,0);await capture('invoice-delivery-review');
   await page.getByRole('button',{name:'Confirmar envío',exact:true}).click();await page.getByText('Envío aceptado por el proveedor de correo',{exact:true}).waitFor();
   assert.equal(emailWrites.length,1);await capture('invoice-delivery-accepted');
