@@ -24,12 +24,12 @@ it('takes an incomplete saved agreement to its missing field rather than an unus
  expect(button('Registrar y continuar a factura')).toBeUndefined();expect(host.querySelector('#facturacion-periodos')).toBeNull();
  await act(async()=>button('Cuándo se factura: al inicio o al terminar el mes').click());
  expect(document.activeElement).toBe(host.querySelector('[aria-label="Momento del cobro"]'));
- await change('Nota para el historial','Confirmado');expect(button('Activar acuerdo').disabled).toBe(true);expect(fetcher).not.toHaveBeenCalled();
+ expect(button('Activar acuerdo').disabled).toBe(false);await act(async()=>button('Activar acuerdo').click());expect(host.textContent).toContain('Completa:');expect(fetcher).not.toHaveBeenCalled();
 });
 it('explains inconsistent saved dates before activation instead of waiting for a server rejection',async()=>{
  const view=agreement();view.status='draft';view.terms={...view.terms,effectiveFrom:'2030-02-28'};
  await act(async()=>root.render(<RecurringServicesPanel tenantId="synthetic" initialWorkspace={{...workspace(),agreements:[view]}}/>));await act(async()=>button('Abrir acuerdo').click());
- expect(host.textContent).toContain('La primera revisión debe empezar');await act(async()=>button('Revisar fechas del acuerdo').click());
+ expect(host.textContent).toContain('Las condiciones deben estar vigentes');await act(async()=>button('Revisar fechas del acuerdo').click());
  expect(document.activeElement).toBe(input('Condiciones vigentes desde'));expect(fetcher).not.toHaveBeenCalled();
 });
 it('registers only one period by default and opens its invoice preparation without issuing a document',async()=>{
@@ -40,6 +40,16 @@ it('registers only one period by default and opens its invoice preparation witho
  expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({action:'generate',from:'2030-01-31',count:1});
  expect(window.location.hash).toBe('#facturacion-periodos');expect(document.activeElement).toBe(host.querySelector('#facturacion-periodos'));
  expect(host.textContent).toContain('Meses a facturar');expect(host.querySelector('[aria-label="Preparar factura de enero de 2030"]')).not.toBeNull();expect(fetcher).toHaveBeenCalledTimes(1);
+});
+it('saves draft edits and activates with one request without asking for another history note',async()=>{
+ const view=agreement();view.status='draft';view.terms={...view.terms,effectiveFrom:'2029-01-01',endsOn:null};
+ await act(async()=>root.render(<RecurringServicesPanel tenantId="synthetic" initialWorkspace={{...workspace(),agreements:[view]}}/>));await act(async()=>button('Abrir acuerdo').click());
+ expect(host.textContent).not.toContain('Nota para el historial');
+ await change('Nombre del servicio','Servicio mensual confirmado');
+ fetcher.mockResolvedValueOnce({ok:true,json:async()=>({agreement:{...view,status:'active',revision:3,terms:{...view.terms,title:'Servicio mensual confirmado'}}})});
+ await act(async()=>button('Guardar y activar').click());
+ expect(fetcher).toHaveBeenCalledTimes(1);expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({action:'activate',expectedRevision:2,terms:{title:'Servicio mensual confirmado',effectiveFrom:'2029-01-01'}});
+ expect(JSON.parse(fetcher.mock.calls[0][1].body).evidence).toBeUndefined();expect(window.location.hash).toBe('#meses-facturar');expect(host.textContent).toContain('Acuerdo activo');
 });
 it('opens period invoicing directly from the agreement card without creating or issuing a document',async()=>{
  await act(async()=>root.render(<RecurringServicesPanel tenantId="synthetic" initialWorkspace={workspace()}/>));

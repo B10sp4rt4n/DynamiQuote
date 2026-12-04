@@ -248,7 +248,18 @@ export async function actOnRecurring(actor: RecurringActor, input: RecurringActi
       // Idempotent generation does not change commercial revision or imply a fiscal preparation.
       return view(tx,actor.tenantId,row);
     } else {
-      if(action.action==='activate') {if(row.status!=='draft') throw new RecurringError("Sólo se activa un borrador");assertSubscriptionPilot(row.terms);assertActivatable(row.terms);await checkClient(tx,actor.tenantId,row.terms.clientId);await checkBillingContact(tx,actor.tenantId,row.terms);row.status='active';}
+      if(action.action==='activate') {
+        if(row.status!=='draft') throw new RecurringError("Sólo se activa un borrador");
+        const terms=action.terms??row.terms;
+        assertSubscriptionPilot(terms);assertActivatable(terms);
+        await checkClient(tx,actor.tenantId,terms.clientId);await checkBillingContact(tx,actor.tenantId,terms);
+        await checkCommercialOrigin(tx,actor.tenantId,terms,row.agreement_id);
+        if(JSON.stringify(terms)!==JSON.stringify(row.terms)){
+          row.terms=terms;row.terms_revision++;
+          await version(tx,actor,row.agreement_id,row.terms_revision,row.terms);
+        }
+        row.status='active';
+      }
       if(action.action==='pause') {if(row.status!=='active') throw new RecurringError("Sólo se pausa un acuerdo activo");row.status='paused';}
       if(action.action==='resume') {
         assertSubscriptionPilot(row.terms);
@@ -264,7 +275,9 @@ export async function actOnRecurring(actor: RecurringActor, input: RecurringActi
       status=${row.status},terms=${JSON.stringify(row.terms)}::jsonb,client_id=${row.terms.clientId},generation_floor=${row.generation_floor},updated_at=now()
       WHERE tenant_id=${actor.tenantId} AND agreement_id=${row.agreement_id}::uuid AND revision=${oldRevision} RETURNING *`;
     if(!saved[0]) throw new RecurringError("El acuerdo cambió. Recarga");
-    await event(tx,actor,row.agreement_id,`agreement.${action.action}`,{revision:row.revision,termsRevision:row.terms_revision,...('evidence' in action?{evidence:action.evidence}:{}),...(action.action==='resume'?{resumeOn:action.resumeOn,planningOnly:true}:{})});
+    await event(tx,actor,row.agreement_id,`agreement.${action.action}`,{revision:row.revision,termsRevision:row.terms_revision,
+      ...(action.action==='activate'?{evidence:action.evidence??row.terms.acceptanceEvidence}:('evidence' in action?{evidence:action.evidence}:{})),
+      ...(action.action==='resume'?{resumeOn:action.resumeOn,planningOnly:true}:{})});
     return view(tx,actor.tenantId,saved[0]);
   });
 }
