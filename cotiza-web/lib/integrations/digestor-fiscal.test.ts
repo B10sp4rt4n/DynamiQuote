@@ -12,6 +12,7 @@ describe('folio estimado de la prefactura administrada',()=>{
   // Digestor stores creation timestamps as naive UTC. This crosses midnight in
   // UTC while it is still 4 December in Mexico City.
   const raw={id,folio:id,numbering_managed:true,display_folio:'Por asignar al timbrar',created_at:'2026-12-05T01:49:13.000000',
+   prepared_at_local:'2026-12-04T19:49:13',place_of_issue_timezone:'America/Mexico_City',
    missing_fields:[],ready_to_stamp:true,stamp_status:'not_sent',status:'ready_to_stamp',subtotal:100,taxes:16,total:116};
   const numbering={available:true,year:2030,policy:{prefix:'AF',include_year:false,reset_annually:false,digits:3,next_number:120,revision:4,series:'AF',year:2030,examples:['AF-120','AF-121','AF-122']}};
   const fetchMock=vi.fn().mockResolvedValueOnce(jsonResponse({access_token:'fixture-token',expires_in:3600}))
@@ -20,6 +21,8 @@ describe('folio estimado de la prefactura administrada',()=>{
   const {getBillingDraft,getInvoiceNumbering}=await import('./digestor-fiscal');
   const remote=await getBillingDraft(id);expect(remote.folio).toBeNull();
   expect(remote.createdAt).toBe('2026-12-05T01:49:13.000000Z');
+  expect(remote.preparedAtLocal).toBe('2026-12-04T19:49:13');
+  expect(remote.placeOfIssueTimezone).toBe('America/Mexico_City');
   const next=remote.numberingManaged&&!remote.folio?await getInvoiceNumbering():null;
   global.fetch=originalFetch; // PDF layout loads its bundled WASM, outside the HTTP fixture.
   const {recurringPrefacturaDocument}=await import('@/lib/pdf/recurring-prefactura');
