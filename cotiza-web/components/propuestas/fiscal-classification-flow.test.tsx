@@ -10,7 +10,7 @@ const m = vi.hoisted(() => ({
   tenant: vi.fn(), visible: vi.fn(), proposal: vi.fn(), invoice: vi.fn(), fiscalData: vi.fn(),
   profile: vi.fn(), saveDraft: vi.fn(), updateClient: vi.fn(), enabled: vi.fn(), search: vi.fn(),
   validate: vi.fn(), createDraft: vi.fn(), findMany: vi.fn(), findFirst: vi.fn(), upsert: vi.fn(),
-  officialRate: vi.fn(),
+  officialRate: vi.fn(), getDraft: vi.fn(),
 }));
 vi.mock('@/lib/integrations/exchange-rate', () => ({ getOfficialInvoiceExchangeRate: m.officialRate }));
 vi.mock("@/lib/auth/tenant-context", () => ({ getCurrentTenantContext: m.tenant }));
@@ -21,7 +21,8 @@ vi.mock("@/lib/db/tenants", () => ({ getTenantProfileByTenant: m.profile }));
 vi.mock("@/lib/db/clients", () => ({ updateClientForTenant: m.updateClient }));
 vi.mock("@/lib/db/prisma", () => ({ prisma: { proposal_audit_events: { findMany: m.findMany, findFirst: m.findFirst, upsert: m.upsert } } }));
 vi.mock("@/lib/integrations/digestor-fiscal", () => ({ isDigestorFiscalEnabledForTenant: m.enabled,
-  searchSatCatalog: m.search, validateSatClassifications: m.validate, createBillingDraft: m.createDraft }));
+  searchSatCatalog: m.search, validateSatClassifications: m.validate, createBillingDraft: m.createDraft,
+  getBillingDraft: m.getDraft }));
 vi.mock("@/lib/integrations/proposal-payments", () => ({ isPpdCaptureEnabled: () => false }));
 import { GET as classificationsGet, POST as classificationsPost } from "@/app/api/proposals/[proposalId]/fiscal-classifications/route";
 import { GET as invoiceGet, POST as invoicePost } from "@/app/api/proposals/[proposalId]/invoice/route";
@@ -87,6 +88,7 @@ beforeEach(() => {
   m.fiscalData.mockResolvedValue({ company: "EMPRESA SINTÉTICA", rfc: "AAA010101AAA", fiscalRegime: "601", zipCode: "01000", cfdiUse: "G03" });
   m.profile.mockResolvedValue({ rfc: "AAA010101AAA", fiscalRegime: "601", fiscalZipCode: "01000" });
   m.createDraft.mockResolvedValue({ id: "synthetic-draft", missingFields: [] });
+  m.getDraft.mockResolvedValue({ currency: "USD", placeOfIssue: "01000", placeOfIssueTimezone: "America/Mexico_City" });
   m.saveDraft.mockImplementation(async (tenantId, proposalId, draftId, _previous, preparation) => {
     events.push(preparationEvent(tenantId, proposalId, draftId, preparation));
     m.invoice.mockResolvedValue({ status: "draft", draftId, stampedAt: null, uuid: null }); return true;

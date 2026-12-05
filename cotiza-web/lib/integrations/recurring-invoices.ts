@@ -14,6 +14,7 @@ import {readInvoiceIdentity} from '@/lib/domain/invoice-stamp';
 import {invoiceNetSubtotal} from '@/lib/domain/recurring-billing';
 import {exchangeRateDateIsSafe,mexicoDate} from '@/lib/domain/exchange-rate';
 import {isPpdCaptureEnabled} from './proposal-payments';
+import {DigestorHttpError} from './digestor-error';
 import {createBillingDraft,getBillingDraft,getBillingDraftStampResult,isDigestorFiscalEnabledForTenant,stampBillingDraft,validateSatClassifications} from './digestor-fiscal';
 
 type Tx=Prisma.TransactionClient;
@@ -178,7 +179,13 @@ async function stamp(actor:RecurringActor,id:string,action:Extract<RecurringInvo
   if(result.ok&&result.uuid&&result.xmlBase64)return await complete(actor,id,claimed,result.uuid,result.xmlBase64);
   if(!result.ok&&result.draft.stampStatus==='rejected'&&!result.uuid&&!result.xmlBase64)
    return await advance(actor,id,claimed,{status:'rejected',missingFields:[result.rejectionMessage??'El PAC rechazó el timbrado'],readyToStamp:false});
- }catch{/* An uncertain response never releases the stamp reservation. */}
+ }catch(error){
+  if(error instanceof DigestorHttpError&&error.status===422&&error.code==='LOCAL_ISSUE_DATE_CHANGED'){
+   await advance(actor,id,claimed,{status:'draft',readyToStamp:false});
+   throw new RecurringError('Cambió el día local de emisión. Actualiza el tipo de cambio y revisa la prefactura. No se envió al PAC',409);
+  }
+  /* An uncertain response never releases the stamp reservation. */
+ }
  throw new RecurringError('Resultado del timbrado pendiente. Usa Consultar resultado; no repitas el timbrado',502);
 }
 async function reconcile(actor:RecurringActor,id:string,action:Extract<RecurringInvoiceAction,{action:'reconcile'}>){

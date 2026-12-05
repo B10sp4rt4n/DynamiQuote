@@ -169,6 +169,16 @@ export async function markProposalInvoiceRejectedByTenant(
   return result.count === 1;
 }
 
+/** Release only a local reservation that Digestor explicitly proved was not sent. */
+export async function releaseProposalInvoiceStampByTenant(tenantId: string, proposalId: string, draftId: string): Promise<boolean> {
+  const result = await prisma.proposals.updateMany({
+    data: { invoice_status: "draft" },
+    where: { proposal_id: proposalId, tenant_id: tenantId, invoice_draft_id: draftId,
+      invoice_uuid: null, invoice_xml_base64: null, invoice_stamped_at: null, invoice_status: "stamping" },
+  });
+  return result.count === 1;
+}
+
 export type ClientFiscalData = {
   cfdiUse: string | null;
   clientId: string;

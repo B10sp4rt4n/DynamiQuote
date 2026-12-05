@@ -132,7 +132,9 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const body = await response.json().catch(() => null);
 
   if (!response.ok) {
-    throw new DigestorHttpError(extractErrorMessage(body, response.status), response.status);
+    const detail = body && typeof body === 'object' ? (body as Record<string, unknown>).detail : null;
+    const code = detail && typeof detail === 'object' ? (detail as Record<string, unknown>).error_code : undefined;
+    throw new DigestorHttpError(extractErrorMessage(body, response.status), response.status, typeof code === 'string' ? code : undefined);
   }
 
   return body as T;

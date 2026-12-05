@@ -91,6 +91,15 @@ describe("consulta de timbrado persistido", () => {
     await stampBillingDraft('synthetic','2026-12-04');
     expect(JSON.parse(String(fetchMock.mock.calls[1][1].body))).toEqual({expected_issue_date:'2026-12-04'});
   });
+  it('preserves the explicit local date rejection code from Digestor',async()=>{
+    vi.resetModules();setConfigEnv();
+    const fetchMock=vi.fn().mockResolvedValueOnce(jsonResponse({access_token:'fixture-token',expires_in:3600}))
+      .mockResolvedValueOnce(jsonResponse({detail:{error_code:'LOCAL_ISSUE_DATE_CHANGED',message:'No se envió al PAC'}},422));
+    global.fetch=fetchMock as unknown as typeof fetch;
+    const {stampBillingDraft}=await import('./digestor-fiscal');
+    const error=await stampBillingDraft('synthetic','2026-12-04').catch(error=>error);
+    expect(error).toMatchObject({status:422,code:'LOCAL_ISSUE_DATE_CHANGED',message:'No se envió al PAC'});
+  });
   it("consulta el draft exacto por GET sin solicitar otro timbre", async () => {
     vi.resetModules();
     setConfigEnv();

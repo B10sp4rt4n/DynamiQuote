@@ -29,6 +29,7 @@ import {GET as preparationGET,POST as preparationPOST} from '@/app/api/recurring
 import {INVOICE_XML,INVOICE_UUID} from '@/tests/fixtures/synthetic-invoice';
 import {RECURRING_TENANT_ID as tenantId,type RecurringTerms,type RecurringView} from '@/lib/domain/recurring-services';
 import {openRecurringPostgresTestDatabase,type RecurringTestDatabase as Database} from './recurring-postgres-test-db';
+import {DigestorHttpError} from '@/lib/integrations/digestor-error';
 // PGlite does not simulate multiple PostgreSQL backends. Concurrency locks need staging verification.
 const postgres=process.env.RECURRING_TEST_DATABASE_KIND==='isolated-ci';
 const suite=process.env.PGLITE_MODULE||postgres?describe:describe.skip;
@@ -90,6 +91,7 @@ suite('Recurring pilot PostgreSQL and HTTP',()=>{
   await db.exec("UPDATE app_users SET email='operator@example.test'");
   f.validate.mockImplementation(async(items)=>({valid:true,catalog:{sourceSha256:'b'.repeat(64)},items:items.map((item:{itemNumber:number;satProductCode:string;unitCode:string})=>({itemNumber:item.itemNumber,valid:true,product:{valid:true,code:item.satProductCode},unit:{valid:true,code:item.unitCode}}))}));
   f.create.mockImplementation(async input=>{const result={id:'draft-'+randomUUID(),missingFields:[],readyToStamp:true,status:'draft',stampStatus:'pending',subtotal:250.5,taxes:40.08,total:290.58,
+   placeOfIssue:input.placeOfIssue,placeOfIssueTimezone:input.placeOfIssue==='77000'?'America/Cancun':'America/Mexico_City',currency:input.currency,
    items:input.items.map((l:{sku:string;description:string;quantity:number;unitPrice:number})=>({...l}))};f.get.mockResolvedValue(result);return result;});
   await db.exec(`RESET ROLE;UPDATE tenant_capabilities SET enabled=true;UPDATE app_users SET active=true,role='admin',tenant_id='${tenantId}';UPDATE clients SET active=true;UPDATE clients SET company='Cliente sintético' WHERE client_id='synthetic-client';UPDATE tenants SET fiscal_regime=NULL,fiscal_zip_code=NULL;UPDATE clients SET fiscal_regime=NULL,zip_code=NULL,cfdi_use=NULL;`);
   // Scheduler batches must see only this test's opted-in agreements. Historical
@@ -181,9 +183,9 @@ suite('Recurring pilot PostgreSQL and HTTP',()=>{
   const work=await actOnRecurringPreparation(actor,a.id,{action:'policy',expectedAgreementRevision:a.revision,expectedPolicyRevision:0,policy:{enabled:true,vatRate:'0.16',paymentMethod:'PUE',paymentForm:'03'}});
   return {a,work};
  };
- const readyInvoice=async(currency:'MXN'|'USD'='MXN',assigned=false)=>{
+ const readyInvoice=async(currency:'MXN'|'USD'='MXN',assigned=false,issuerZip:'01000'|'77000'='01000')=>{
   fixtureSequence++;
-  await db.exec("UPDATE tenants SET fiscal_regime='601',fiscal_zip_code='01000';UPDATE clients SET fiscal_regime='601',zip_code='01000',cfdi_use='G03';");
+  await db.exec(`UPDATE tenants SET fiscal_regime='601',fiscal_zip_code='${issuerZip}';UPDATE clients SET fiscal_regime='601',zip_code='01000',cfdi_use='G03';`);
   const {a}=await enablePreparation({currency,...(assigned?{documents:{invoice:true,collectionNotice:false,paymentReceipt:false,delivery:'assigned_contact' as const,recipientContactId:'billing-contact'}}:{})});
   const taken=await actOnRecurringPreparation(actor,a.id,{action:'takeover',start:'2030-01-31',expectedRevision:1});
   const lines=taken.periods[0].draft!.lines.map(l=>({...l,sku:'NP EXACTO 01',claveProdServ:'81112501',claveUnidad:'E48'}));
@@ -400,6 +402,28 @@ suite('Recurring pilot PostgreSQL and HTTP',()=>{
   await expect(actOnRecurringInvoice(actor,a.id,{action:'stamp',start:v.start,expectedRevision:v.revision,expectedDraftId:v.draftId,confirm:true})).rejects.toMatchObject({status:409});
   expect(f.stamp).not.toHaveBeenCalled();
  });
+ it('blocks a USD recurring stamp when the issuer local day changes before the central day',async()=>{
+  const a=await readyInvoice('USD',false,'77000');
+  const v=(await actOnRecurringInvoice(actor,a.id,{action:'prepare',start:'2030-01-31',expectedRevision:0,preparationRevision:4,exchangeRate:'20.1234'})).invoice!;
+  vi.setSystemTime(new Date('2030-02-01T05:30:00Z'));
+  await expect(actOnRecurringInvoice(actor,a.id,{action:'stamp',start:v.start,expectedRevision:v.revision,expectedDraftId:v.draftId,confirm:true}))
+   .rejects.toThrow('La fecha local de expedición no coincide');
+  expect(f.stamp).not.toHaveBeenCalled();
+ });
+ it('sends the reviewed local date with a USD recurring stamp',async()=>{
+  const a=await readyInvoice('USD',false,'77000');
+  const v=(await actOnRecurringInvoice(actor,a.id,{action:'prepare',start:'2030-01-31',expectedRevision:0,preparationRevision:4,exchangeRate:'20.1234'})).invoice!;
+  f.stamp.mockResolvedValue({ok:false,draft:{stampStatus:'rejected'},uuid:null,xmlBase64:null});
+  await actOnRecurringInvoice(actor,a.id,{action:'stamp',start:v.start,expectedRevision:v.revision,expectedDraftId:v.draftId,confirm:true});
+  expect(f.stamp).toHaveBeenCalledWith(v.draftId,'2030-01-31');
+ });
+ it('releases a recurring stamp only for a confirmed local date change',async()=>{
+  const a=await readyInvoice('USD',false,'77000');
+  const v=(await actOnRecurringInvoice(actor,a.id,{action:'prepare',start:'2030-01-31',expectedRevision:0,preparationRevision:4,exchangeRate:'20.1234'})).invoice!;
+  f.stamp.mockRejectedValue(new DigestorHttpError('cambio de fecha',422,'LOCAL_ISSUE_DATE_CHANGED'));
+  await expect(actOnRecurringInvoice(actor,a.id,{action:'stamp',start:v.start,expectedRevision:v.revision,expectedDraftId:v.draftId,confirm:true})).rejects.toMatchObject({status:409});
+  expect((await getRecurringInvoice(actor,a.id,v.start))?.status).toBe('draft');
+ });
  it('protects native invoice HTTP mutations and serves the persisted draft PDF without requiring a fabricated proposal',async()=>{
   const a=await readyInvoice(),ctx={params:Promise.resolve({id:a.id})},body={action:'prepare',start:'2030-01-31',expectedRevision:0,preparationRevision:4};
   expect((await invoicePOST(request(body,{origin:'https://evil.example.test'}),ctx)).status).toBe(403);
@@ -474,7 +498,7 @@ suite('Recurring pilot PostgreSQL and HTTP',()=>{
   expect((await getRecurringPreparation(actor,a.id)).periods[0].draft).toEqual(draft);
  });
  it('requires a reviewed payment method and form before validating a complete draft',async()=>{
-  const {a}=await enablePreparation();let work=await actOnRecurringPreparation(actor,a.id,{action:'takeover',start:'2030-01-31',expectedRevision:1});
+  const {a}=await enablePreparation();const work=await actOnRecurringPreparation(actor,a.id,{action:'takeover',start:'2030-01-31',expectedRevision:1});
   const lines=work.periods[0].draft!.lines.map(l=>({...l,sku:'NP 01',claveProdServ:'81112501',claveUnidad:'E48'}));
   await actOnRecurringPreparation(actor,a.id,{action:'save',start:'2030-01-31',expectedRevision:2,vatRate:'0.16',lines,notes:'Enero',paymentMethod:null,paymentForm:null});
   await expect(actOnRecurringPreparation(actor,a.id,{action:'approve',start:'2030-01-31',expectedRevision:3})).rejects.toMatchObject({status:422});

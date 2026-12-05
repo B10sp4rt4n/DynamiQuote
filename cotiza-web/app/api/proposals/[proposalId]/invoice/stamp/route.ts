@@ -6,6 +6,7 @@ import { invoiceExchangeRateIsCurrent } from "@/lib/db/invoice-preparations";
 import { confirmSavedCommercialOrigin } from '@/lib/integrations/commercial-origin-binding';
 import { invoicePartNumbersMatch } from '@/lib/domain/invoice-profile';
 import { mexicoDate } from '@/lib/domain/exchange-rate';
+import { DigestorHttpError } from '@/lib/integrations/digestor-error';
 
 import { getCurrentTenantContext } from "@/lib/auth/tenant-context";
 import { getBillingDraft, isDigestorFiscalEnabledForTenant, stampBillingDraft } from "@/lib/integrations/digestor-fiscal";
@@ -13,6 +14,7 @@ import {
   claimProposalInvoiceStampByTenant,
   getProposalInvoiceStatusByTenant,
   markProposalInvoiceRejectedByTenant,
+  releaseProposalInvoiceStampByTenant,
   markProposalInvoiceStampedByTenant,
 } from "@/lib/db/proposal-invoices";
 
@@ -139,7 +141,11 @@ export async function POST(request: Request, context: RouteContext) {
     }
 
     return NextResponse.json({ ok: true, uuid: result.uuid }, { status: 200 });
-  } catch {
+  } catch (error) {
+    if (error instanceof DigestorHttpError && error.status === 422 && error.code === 'LOCAL_ISSUE_DATE_CHANGED') {
+      const released = await releaseProposalInvoiceStampByTenant(tenant.id, proposalId, invoice.draftId);
+      if (released) return NextResponse.json({ error: 'Cambió el día local de emisión. Actualiza el tipo de cambio y revisa la prefactura. No se envió al PAC.' }, { status: 409 });
+    }
     // Nunca liberar 'stamping' por un error de red: el PAC pudo aceptar.
     return NextResponse.json(
       { error: "Resultado del timbrado incierto. Usa Consultar estado; NO vuelvas a timbrar." },
