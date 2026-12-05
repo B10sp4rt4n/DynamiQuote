@@ -1,5 +1,6 @@
 "use client";
 
+import { emptyQuoteLayout, type QuoteLayout } from "@/lib/domain/quote-layout";
 import { DocumentCommercialFlow } from "@/components/commercial/document-commercial-flow";
 import Link from "next/link";
 import { proposalWorkspaceHref } from "@/lib/domain/proposal-navigation";
@@ -146,6 +147,7 @@ function formatMissingApprovalRoles(roles: Array<"owner" | "superadmin">): strin
 }
 
 export function ProposalEditor({ canForceIssuance, proposal, returnTo = "/propuestas", tenantName }: ProposalEditorProps) {
+  const [proposalLayout, setProposalLayout] = useState<QuoteLayout>(emptyQuoteLayout);
   const [detailSummary, setDetailSummary] = useState<ProposalSummary | null>(null);
   const selectedProposalId = proposal.proposalId;
   const initialProposal = proposal;
@@ -207,6 +209,7 @@ export function ProposalEditor({ canForceIssuance, proposal, returnTo = "/propue
       costUnit: number;
       description: string;
       itemNumber: number;
+      sourceItemNumber?: number;
       origin: string;
       priceUnit: number;
       quantity: number;
@@ -220,6 +223,7 @@ export function ProposalEditor({ canForceIssuance, proposal, returnTo = "/propue
       costUnit: number;
       description: string;
       itemNumber: number;
+      sourceItemNumber?: number;
       origin: string;
       priceUnit: number;
       quantity: number;
@@ -390,16 +394,19 @@ export function ProposalEditor({ canForceIssuance, proposal, returnTo = "/propue
       setSalesOwner(data.proposal.salesOwner ?? data.proposal.formal?.issuerContactName ?? "");
       setApprovals(data.proposal.approvals ?? []);
       setApprovalGate(data.proposal.approvalGate ?? null);
+      setProposalLayout(data.proposal.layout ?? emptyQuoteLayout());
       setProposalItems(
         data.proposal.items.map((row, index) => ({
           ...row,
           itemNumber: index + 1,
+          sourceItemNumber: row.itemNumber,
         })),
       );
       setBaselineProposalItems(
         data.proposal.items.map((row, index) => ({
           ...row,
           itemNumber: index + 1,
+          sourceItemNumber: row.itemNumber,
         })),
       );
 
@@ -552,6 +559,7 @@ export function ProposalEditor({ canForceIssuance, proposal, returnTo = "/propue
       costUnit: item.costUnit,
       description: item.description,
       itemNumber: index + 1,
+      ...(item.sourceItemNumber !== undefined ? { sourceItemNumber: item.sourceItemNumber } : {}),
       origin: item.origin,
       priceUnit: item.priceUnit,
       quantity: item.quantity,
@@ -563,6 +571,7 @@ export function ProposalEditor({ canForceIssuance, proposal, returnTo = "/propue
       costUnit: item.costUnit,
       description: item.description,
       itemNumber: index + 1,
+      ...(item.sourceItemNumber !== undefined ? { sourceItemNumber: item.sourceItemNumber } : {}),
       origin: item.origin,
       priceUnit: item.priceUnit,
       quantity: item.quantity,
@@ -582,6 +591,7 @@ export function ProposalEditor({ canForceIssuance, proposal, returnTo = "/propue
         costUnit: number;
         description: string;
         itemNumber: number;
+        sourceItemNumber?: number;
         origin: string;
         priceUnit: number;
         quantity: number;
@@ -686,11 +696,13 @@ export function ProposalEditor({ canForceIssuance, proposal, returnTo = "/propue
             termsAndConditions: string;
             validUntil: string | null;
           } | null;
+          layout?: QuoteLayout;
           items: Array<{
             componentType: string;
             costUnit: number;
             description: string;
             itemNumber: number;
+            sourceItemNumber?: number;
             origin: string;
             priceUnit: number;
             quantity: number;
@@ -758,16 +770,19 @@ export function ProposalEditor({ canForceIssuance, proposal, returnTo = "/propue
         ),
       );
 
+      setProposalLayout(data.proposal.layout ?? emptyQuoteLayout());
       setProposalItems(
         (data.proposal.items ?? []).map((row, index) => ({
           ...row,
           itemNumber: index + 1,
+          sourceItemNumber: row.itemNumber,
         })),
       );
       setBaselineProposalItems(
         (data.proposal.items ?? []).map((row, index) => ({
           ...row,
           itemNumber: index + 1,
+          sourceItemNumber: row.itemNumber,
         })),
       );
       setApprovals(data.proposal.approvals ?? []);
@@ -1453,6 +1468,7 @@ export function ProposalEditor({ canForceIssuance, proposal, returnTo = "/propue
                   </button>
                 </div>
                 {loadingDetail ? <p className="text-sm text-zinc-500">Cargando partidas...</p> : null}
+                {proposalLayout.sections.length ? <div className="mb-3 grid gap-2 sm:grid-cols-2">{proposalLayout.sections.map(section => <div key={section.id} className="rounded-lg border border-zinc-300 bg-zinc-50 p-3"><p className="font-semibold">{section.title}</p>{section.description ? <p className="mt-1 whitespace-pre-wrap text-sm text-zinc-600">{section.description}</p> : null}</div>)}</div> : null}
                 <div className="max-h-72 overflow-auto">
                   <table className="min-w-full divide-y divide-zinc-200 text-sm">
                     <thead className="bg-zinc-50 text-left text-zinc-600">
@@ -1487,6 +1503,7 @@ export function ProposalEditor({ canForceIssuance, proposal, returnTo = "/propue
                               }
                               value={item.description}
                             />
+                            {proposalLayout.sections.length ? <p className="mt-1 text-xs text-indigo-800">{proposalLayout.sections.find(section => section.id === proposalLayout.lineSections[String(item.sourceItemNumber)])?.title ?? "Sin sección"}</p> : null}
                           </td>
                           <td className="px-2 py-2">
                             <input

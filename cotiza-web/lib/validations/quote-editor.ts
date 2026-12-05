@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { quoteLayoutSchema } from "@/lib/domain/quote-layout";
 
 export const quoteLineEditorInputSchema = z
   .object({
@@ -19,8 +20,15 @@ export const quoteLineEditorInputSchema = z
   });
 
 export const updateQuoteLinesSchema = z.object({
+  layout: quoteLayoutSchema.optional(),
   forceNewVersion: z.boolean().optional().default(false),
   lines: z.array(quoteLineEditorInputSchema).min(1),
+}).superRefine((input, ctx) => {
+  const ids = new Set(input.lines.map(line => line.lineId));
+  if (ids.size !== input.lines.length) ctx.addIssue({ code: "custom", message: "Hay partidas duplicadas", path: ["lines"] });
+  if (input.layout && Object.keys(input.layout.lineSections).some(id => !ids.has(id))) {
+    ctx.addIssue({ code: "custom", message: "La sección contiene una partida inexistente", path: ["layout", "lineSections"] });
+  }
 });
 
 export type QuoteLineEditorInput = z.infer<typeof quoteLineEditorInputSchema>;

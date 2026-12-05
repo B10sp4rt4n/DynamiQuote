@@ -1,4 +1,5 @@
 import "server-only";
+import { quoteLayoutFromMetadata, remapQuoteLayout } from "@/lib/domain/quote-layout";
 import { quoteNameLabel } from "@/lib/domain/quote-name";
 import { quoteCurrencyFromMetadata } from "@/lib/domain/quote-currency";
 import { createHash, randomUUID } from "crypto";
@@ -60,7 +61,7 @@ export async function createDraftFromQuoteInput(input: {
       })), ...input.lines,
     ]);
     const initialFill = base.status === "draft" && base.version === 1 && latest?.version === 1
-      && populated.length === 0 && !base.input_metadata && !base.sent_at && !base.closed_at && !base.rejected_at
+      && populated.length === 0 && (!base.input_metadata || (Boolean((base.input_metadata as Record<string, unknown>).quoteLayout) && Object.keys(base.input_metadata).every(key => key === "quoteLayout"))) && !base.sent_at && !base.closed_at && !base.rejected_at
       && Number(base.total_cost ?? 0) === 0 && Number(base.total_revenue ?? 0) === 0
       && await tx.quote.count({ where: { tenantId: input.tenantId, quote_group_id: groupId } }) === 1
       && await tx.proposals.count({ where: { tenant_id: input.tenantId, origin: base.quote_id } }) === 0
@@ -68,6 +69,9 @@ export async function createDraftFromQuoteInput(input: {
     const version = initialFill ? 1 : (latest?.version ?? base.version ?? 1) + 1;
     const pricingCurrency = quoteCurrencyFromMetadata({ source: input.source }) ?? quoteCurrencyFromMetadata(base.input_metadata);
     const now = new Date();
+    const newLineIds = combined.lines.map(() => randomUUID());
+    const hasLayout = Boolean((base.input_metadata as Record<string, unknown> | null)?.quoteLayout);
+    const savedLayout = remapQuoteLayout(quoteLayoutFromMetadata(base.input_metadata), new Map(existing.map((line, index) => [line.line_id, newLineIds[index]])));
     const data = {
       quote_id: `${groupId}-v${version}-${randomUUID().slice(0, 8)}`,
       quote_group_id: groupId, parent_quote_id: base.quote_id, tenantId: input.tenantId, version,
@@ -76,7 +80,7 @@ export async function createDraftFromQuoteInput(input: {
       opportunity_id: base.opportunity_id, playbook_name: base.playbook_name, proposal_name: base.proposal_name,
       total_cost: combined.totals.totalCost, total_revenue: combined.totals.totalRevenue,
       gross_profit: combined.totals.grossProfit, avg_margin: combined.totals.avgMargin,
-      input_metadata: { contractVersion: 1, operationId: input.operationId, inputHash,
+      input_metadata: { ...(hasLayout ? { quoteLayout: savedLayout } : {}), contractVersion: 1, operationId: input.operationId, inputHash,
         ...(pricingCurrency ? { pricingCurrency } : {}),
         source: input.source, resolvedInput: incoming.lines, baseQuoteId: base.quote_id,
         mode: input.mode, capturedAt: now.toISOString() } as Prisma.InputJsonObject,
@@ -89,7 +93,7 @@ export async function createDraftFromQuoteInput(input: {
       : await tx.quote.create({ data });
     if (initialFill) await tx.quote_lines.deleteMany({ where: { quote_id: base.quote_id } });
     await tx.quote_lines.createMany({ data: combined.lines.map((l, i) => ({
-      line_id: randomUUID(), quote_id: quote.quote_id, sku: l.sku || null,
+      line_id: newLineIds[i], quote_id: quote.quote_id, sku: l.sku || null,
       description_original: l.description, description_final: l.description,
       quantity: l.quantity, cost_unit: l.costUnit, final_price_unit: l.priceUnit, margin_pct: l.marginPct,
       line_type: l.lineType, service_origin: l.serviceOrigin || null,
@@ -111,6 +115,7 @@ export async function createDraftFromQuoteInput(input: {
   const lines = await getEditableQuoteLinesByTenant(input.tenantId, q.quote_id);
   const versionCount = await prisma.quote.count({ where: { tenantId: input.tenantId, quote_group_id: q.quote_group_id } });
   return {
+    ...(quoteLayoutFromMetadata(q.input_metadata).mode === "sections" || (q.input_metadata as Record<string, unknown> | null)?.quoteLayout ? { layout: quoteLayoutFromMetadata(q.input_metadata) } : {}),
     lines: lines ?? [], replayed: result.replayed, versionCreated: result.versionCreated,
     quote: { quoteId: q.quote_id, quoteGroupId: q.quote_group_id ?? q.quote_id, version: q.version ?? 1,
       ...(quoteCurrencyFromMetadata(q.input_metadata) ? { currency: quoteCurrencyFromMetadata(q.input_metadata) } : {}),

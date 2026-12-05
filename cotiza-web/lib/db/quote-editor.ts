@@ -1,4 +1,6 @@
 import "server-only";
+import { quoteLayoutFromMetadata, remapQuoteLayout, layoutForProposalItems, type QuoteLayout } from "@/lib/domain/quote-layout";
+import { PROPOSAL_LAYOUT_EVENT, proposalLayoutFromSnapshot, saveProposalLayout } from "@/lib/db/proposal-layout";
 import { quoteNameLabel } from "@/lib/domain/quote-name";
 import { quoteCurrencyFromMetadata, type QuoteCurrency } from "@/lib/domain/quote-currency";
 
@@ -183,14 +185,21 @@ export async function getEditableQuoteLinesByTenant(
   }));
 }
 
+export async function getQuoteLayoutByTenant(tenantId: string, quoteId: string): Promise<QuoteLayout | null> {
+  const quote = await prisma.quote.findFirst({ where: { quote_id: quoteId, tenantId }, select: { input_metadata: true } });
+  return quote ? quoteLayoutFromMetadata(quote.input_metadata) : null;
+}
+
 export async function updateQuoteLinesByTenant(
   tenantId: string,
   quoteId: string,
   inputLines: QuoteLineEditorInput[],
   forceNewVersion = false,
+  inputLayout?: QuoteLayout,
 ): Promise<
   {
     lines: EditableQuoteLine[];
+    layout?: QuoteLayout;
     quote: UpdatedQuoteVersion;
     totals: UpdatedQuoteTotals;
     versionCreated: boolean;
@@ -229,6 +238,10 @@ export async function updateQuoteLinesByTenant(
   if (isOptionPlaceholder(quote.input_metadata,quote.quote_id)) throw new Error("Este registro inicial vacío es histórico. Abre una opción comercial para trabajar.");
   const quoteGroupId = quote.quote_group_id ?? quote.quote_id;
   const pricingCurrency = quoteCurrencyFromMetadata(quote.input_metadata);
+  const hasLayout = inputLayout !== undefined || Boolean((quote.input_metadata as Record<string, unknown> | null)?.quoteLayout);
+  const layout = inputLayout ?? quoteLayoutFromMetadata(quote.input_metadata);
+  const newLineIds = new Map(inputLines.map(line => [line.lineId, randomUUID()]));
+  const savedLayout = remapQuoteLayout(layout, newLineIds);
 
   const latestInGroup = await tx.quote.findFirst({
     orderBy: [{ version: "desc" }, { createdAt: "desc" }],
@@ -314,6 +327,7 @@ export async function updateQuoteLinesByTenant(
     if (!shouldCreateNewVersion) {
       await tx.quote.update({
         data: {
+          ...(hasLayout ? { input_metadata: { ...(quote.input_metadata as Prisma.JsonObject ?? {}), quoteLayout: savedLayout } } : {}),
           avg_margin: avgMargin,
           gross_profit: grossProfit,
           total_cost: totalCost,
@@ -332,7 +346,7 @@ export async function updateQuoteLinesByTenant(
           createdAt,
           gross_profit: grossProfit,
           opportunity_id: quote.opportunity_id,
-          ...(pricingCurrency ? { input_metadata: { pricingCurrency } } : {}),
+          ...((pricingCurrency || hasLayout) ? { input_metadata: { ...(pricingCurrency ? { pricingCurrency } : {}), ...(hasLayout ? { quoteLayout: savedLayout } : {}) } } : {}),
           parent_quote_id: quote.quote_id,
           playbook_name: quote.playbook_name,
           proposal_name: quote.proposal_name,
@@ -362,7 +376,7 @@ export async function updateQuoteLinesByTenant(
           final_price_unit: line.priceUnit,
           import_batch_id: sourceLine?.import_batch_id ?? null,
           import_source: sourceLine?.import_source ?? "manual",
-          line_id: randomUUID(),
+          line_id: newLineIds.get(line.lineId)!,
           line_type: line.classification1 === "service" ? "service" : "product",
           margin_pct: line.marginPct,
           quantity: line.quantity,
@@ -384,6 +398,7 @@ export async function updateQuoteLinesByTenant(
     if (!shouldCreateNewVersion) {
       const linkedProposal = await tx.proposals.findFirst({
         select: {
+          proposal_audit_events: { where: { event_type: PROPOSAL_LAYOUT_EVENT, tenant_id: tenantId }, orderBy: [{ created_at: "desc" }, { event_id: "desc" }], take: 1, select: { payload: true } },
           formal_proposals: {
             orderBy: [{ created_at: "desc" }, { proposal_doc_id: "desc" }],
             select: { status: true },
@@ -404,6 +419,15 @@ export async function updateQuoteLinesByTenant(
         .toLowerCase();
 
       if (linkedProposal && linkedProposalStatus === "draft") {
+        if (hasLayout || linkedProposal.proposal_audit_events?.length) {
+          const proposalLayout = layoutForProposalItems(layout, resolvedLines.map(line => line.lineId));
+          const previousSnapshot = linkedProposal.proposal_audit_events?.[0];
+          if ((previousSnapshot || proposalLayout.sections.length || proposalLayout.mode === "sections")
+            && (!previousSnapshot || JSON.stringify(proposalLayoutFromSnapshot(previousSnapshot.payload)) !== JSON.stringify(proposalLayout))) {
+            await saveProposalLayout(tx, tenantId, linkedProposal.proposal_id, proposalLayout);
+          }
+          await tx.formal_proposals.updateMany({ where: { proposal_id: linkedProposal.proposal_id, tenant_id: tenantId }, data: { updated_at: createdAt } });
+        }
         await tx.proposal_items.deleteMany({ where: { proposal_id: linkedProposal.proposal_id } });
 
         if (resolvedLines.length > 0) {
@@ -447,6 +471,7 @@ export async function updateQuoteLinesByTenant(
 
   return {
     lines: freshLines,
+    ...(hasLayout ? { layout: savedLayout } : {}),
     quote: {
       ...(pricingCurrency ? { currency: pricingCurrency } : {}),
       avgMargin,

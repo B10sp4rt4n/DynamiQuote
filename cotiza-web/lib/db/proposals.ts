@@ -1,4 +1,6 @@
 import "server-only";
+import { remapQuoteLayout, layoutForProposalItems, quoteLayoutFromMetadata, emptyQuoteLayout, type QuoteLayout } from "@/lib/domain/quote-layout";
+import { PROPOSAL_LAYOUT_EVENT, proposalLayoutFromSnapshot, saveProposalLayout } from "@/lib/db/proposal-layout";
 import { quoteCurrencyFromMetadata, assertQuotePricingCurrency } from "@/lib/domain/quote-currency";
 import { normalizeQuoteName } from "@/lib/domain/quote-name";
 
@@ -374,6 +376,7 @@ export type ProposalSummary = {
 };
 
 export type ProposalWorkflowDetail = {
+  layout?: QuoteLayout;
   createdAt: string;
   opportunityCreatedAt?: string | null;
   closeDateMinimum?: string;
@@ -809,6 +812,7 @@ export async function createProposalFromQuoteByTenant(
       quote_lines: {
         orderBy: [{ created_at: "asc" }, { line_id: "asc" }],
         select: {
+          line_id: true,
           cost_unit: true,
           description_final: true,
           description_original: true,
@@ -982,6 +986,11 @@ export async function createProposalFromQuoteByTenant(
           };
         }),
       });
+    }
+
+    const layout = quoteLayoutFromMetadata(quote.input_metadata);
+    if (layout.sections.length || layout.mode === "sections") {
+      await saveProposalLayout(tx, tenantId, proposalId, layoutForProposalItems(layout, quote.quote_lines.map(line => line.line_id)));
     }
 
     if (predecessorProposalId) {
@@ -1550,6 +1559,7 @@ export async function getProposalWorkflowByTenant(
 ): Promise<ProposalWorkflowDetail | null> {
   const row = await prisma.proposals.findFirst({
     include: {
+      proposal_audit_events: { where: { event_type: PROPOSAL_LAYOUT_EVENT, tenant_id: tenantId }, orderBy: [{ created_at: "desc" }, { event_id: "desc" }], take: 1, select: { payload: true } },
       formal_proposals: {
         orderBy: [{ created_at: "desc" }, { proposal_doc_id: "desc" }],
         select: {
@@ -1791,6 +1801,7 @@ export async function getProposalWorkflowByTenant(
   const commercialStart = earliestCommercialStart(row.created_at, opportunity?.created_at, originalFormal?.issued_date)!;
 
   return {
+    layout: proposalLayoutFromSnapshot(row.proposal_audit_events?.[0]?.payload),
     closeDateMinimum: mexicoCalendarDate(commercialStart),
     createdAt: row.created_at.toISOString(),
     opportunityCreatedAt: opportunity?.created_at.toISOString() ?? null,
@@ -2504,6 +2515,13 @@ export async function updateProposalWorkflowByTenant(
     }
 
     if (hasItemsUpdate && itemsToPersist) {
+      if (current.layout?.sections.length) {
+        const sourceNumbers = itemsToPersist.flatMap(item => item.sourceItemNumber === undefined ? [] : [item.sourceItemNumber]);
+        const known = new Set(current.items.map(item => item.itemNumber));
+        if (new Set(sourceNumbers).size !== sourceNumbers.length || sourceNumbers.some(number => !known.has(number))) throw new Error("La referencia de las partidas cambió. Recarga la propuesta.");
+        const layout = remapQuoteLayout(current.layout, new Map(itemsToPersist.flatMap(item => item.sourceItemNumber === undefined ? [] : [[String(item.sourceItemNumber), String(item.itemNumber)]])));
+        await saveProposalLayout(tx, tenantId, proposalId, layout);
+      }
       // Solo filtrar por proposal_id: la validación de tenant se hizo en getProposalWorkflowByTenant
       await tx.proposal_items.deleteMany({
         where: {
@@ -2786,6 +2804,8 @@ export async function importProposalItemsByTenant(
   const now = new Date();
 
   await prisma.$transaction(async (tx) => {
+    const previousLayout = await tx.proposal_audit_events.findFirst({ where: { proposal_id: proposalId, tenant_id: tenantId, event_type: PROPOSAL_LAYOUT_EVENT }, select: { event_id: true } });
+    if (previousLayout) await saveProposalLayout(tx, tenantId, proposalId, emptyQuoteLayout());
     await tx.proposal_items.deleteMany({
       where: {
         proposal_id: proposalId,

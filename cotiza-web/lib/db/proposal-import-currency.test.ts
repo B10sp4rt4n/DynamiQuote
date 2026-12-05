@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { Prisma } from "@prisma/client";
 
 vi.mock("server-only", () => ({}));
-const m = vi.hoisted(() => ({ quote: vi.fn(), transaction: vi.fn(), create: vi.fn(), formal: vi.fn(), items: vi.fn() }));
+const m = vi.hoisted(() => ({ quote: vi.fn(), transaction: vi.fn(), create: vi.fn(), formal: vi.fn(), items: vi.fn(), audit: vi.fn() }));
 vi.mock("@/lib/db/prisma", () => ({ prisma: {
   proposals: { findFirst: async () => null },
   quote: { findFirst: m.quote },
@@ -26,7 +26,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   m.transaction.mockImplementation(fn => fn({
     $executeRaw: async () => 0, quote: { findFirst: async () => ({ status: "draft" }) },
-    proposals: { create: m.create }, formal_proposals: { create: m.formal }, proposal_items: { createMany: m.items },
+    proposals: { create: m.create }, formal_proposals: { create: m.formal }, proposal_items: { createMany: m.items }, proposal_audit_events: { create: m.audit },
   }));
 });
 
@@ -53,4 +53,17 @@ it("keeps the existing currency-selection behavior for a legacy quote without cu
   const result = await createProposalFromQuoteByTenant("t1", { quoteId: "q1" }, "Vendedor");
   expect(result?.formal?.currency).toBeNull();
   expect(m.formal.mock.calls[0][0].data).not.toHaveProperty("currency");
+});
+
+
+it("freezes sections and their optional descriptions along with the created proposal", async () => {
+  const q = quote("USD");
+  q.quote_lines[0] = { ...q.quote_lines[0], line_id: "equipment" } as typeof q.quote_lines[number];
+  q.quote_lines[1] = { ...q.quote_lines[1], line_id: "support" } as typeof q.quote_lines[number];
+  const layout = { mode: "sections", showInPdf: true, sections: [{ id: "core", title: "Firewall core", description: "Alcance" }], lineSections: { equipment: "core", support: "core" } };
+  q.input_metadata = { pricingCurrency: "USD", quoteLayout: layout } as typeof q.input_metadata;
+  m.quote.mockResolvedValue(q);
+  const result = await createProposalFromQuoteByTenant("t1", { quoteId: "q1" }, "Vendedor", "u1");
+  expect(m.audit.mock.calls[0][0].data).toMatchObject({ proposal_id: result!.proposalId, tenant_id: "t1" });
+  expect(JSON.parse(m.audit.mock.calls[0][0].data.payload).layout).toEqual({ ...layout, lineSections: { "1": "core", "2": "core" } });
 });

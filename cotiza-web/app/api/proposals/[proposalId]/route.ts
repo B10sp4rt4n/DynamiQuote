@@ -78,7 +78,7 @@ export async function GET(request: Request, context: RouteContext) {
       }
     : proposal;
 
-  return NextResponse.json({ proposal: normalizedProposal, quoteSyncToken: proposalQuoteSyncToken(normalizedProposal.items) }, { status: 200 });
+  return NextResponse.json({ proposal: normalizedProposal, quoteSyncToken: proposalQuoteSyncToken(normalizedProposal.items, normalizedProposal.layout) }, { status: 200 });
 }
 
 export async function PUT(request: Request, context: RouteContext) {
