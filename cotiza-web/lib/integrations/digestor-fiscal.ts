@@ -200,10 +200,12 @@ type RawDraft = {
 };
 
 function mapDraft(raw: RawDraft): DigestorFiscalDraft {
+  // Digestor uses the draft ID as a placeholder until its managed folio is reserved.
+  const folio = raw.numbering_managed && raw.folio === raw.id ? null : raw.folio;
   return {
     ...(raw.display_folio !== undefined ? {displayFolio:raw.display_folio} : {}),
     ...(raw.numbering_managed !== undefined ? {numberingManaged:raw.numbering_managed} : {}),
-    ...(raw.folio !== undefined ? {folio:raw.folio} : {}),
+    ...(folio !== undefined ? {folio} : {}),
     ...(raw.created_at !== undefined ? {createdAt:raw.created_at} : {}),
     ...(Array.isArray(raw.items)?{items:raw.items.map(item=>({sku:item.sku??null,description:item.description,quantity:item.quantity,unitPrice:item.unit_price}))}:{}),
     id: raw.id,
