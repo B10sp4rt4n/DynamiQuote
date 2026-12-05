@@ -25,13 +25,14 @@ export const preparedPeriodSchema=z.object({
 }).strict();
 export type PreparedPeriod=z.infer<typeof preparedPeriodSchema>;
 export type PreparationLine=z.infer<typeof preparationLineSchema>;
+export type PreparationFiscalSuggestion={sourceFolio:string;lines:{lineId:string;claveProdServ:string;claveUnidad:string;unidad:string|null}[]};
 export type PreparationPeriodView={start:string;end:string;prepareOn:string;termsRevision:number;invoiceLinked:boolean;invoicePrepared?:boolean;
- draft:PreparedPeriod|null;sourceChanged:boolean;subtotal:string;currency:string|null};
+ draft:PreparedPeriod|null;sourceChanged:boolean;subtotal:string;currency:string|null;fiscalSuggestion?:PreparationFiscalSuggestion};
 export type PreparationWorkspace={policy:PreparationPolicy|null;policyRevision:number;periods:PreparationPeriodView[];schedulerEnabled:boolean};
 export const preparationActionSchema=z.discriminatedUnion('action',[
  z.object({action:z.literal('policy'),expectedAgreementRevision:z.number().int().positive(),expectedPolicyRevision:z.number().int().nonnegative(),policy:preparationPolicySchema}).strict(),
  z.object({action:z.enum(['takeover','approve','reset']),start:date,expectedRevision:z.number().int().nonnegative()}).strict(),
- z.object({action:z.literal('save'),start:date,expectedRevision:z.number().int().positive(),vatRate:rate,lines,notes:z.string().max(1000),paymentMethod:paymentMethod.optional(),paymentForm:paymentForm.optional()}).strict(),
+ z.object({action:z.enum(['save','save_and_approve']),start:date,expectedRevision:z.number().int().positive(),vatRate:rate,lines,notes:z.string().max(1000),paymentMethod:paymentMethod.optional(),paymentForm:paymentForm.optional()}).strict(),
 ]);
 export type PreparationAction=z.infer<typeof preparationActionSchema>;
 export function preparationSubtotal(lines:PreparationLine[]):string {

@@ -7,7 +7,8 @@ import {readRecurringPreview,readPreparedPeriod,type RecurringPreview} from './r
 import {recurringInvoiceReserved} from './recurring-invoice-records';
 import {RECURRING_TENANT_ID,RecurringError,planPeriods,recurringCalendarStart,todayInZone,type RecurringTerms} from '@/lib/domain/recurring-services';
 import {assertPreparationReviewable,preparationActionSchema,preparationPolicySchema,preparedPeriodSchema,preparationSubtotal,
- type PreparationAction,type PreparationPolicy,type PreparedPeriod,type PreparationWorkspace} from '@/lib/domain/recurring-preparation';
+ type PreparationAction,type PreparationFiscalSuggestion,type PreparationPolicy,type PreparedPeriod,type PreparationWorkspace} from '@/lib/domain/recurring-preparation';
+import {recurringPreviewReferenceSchema} from '@/lib/domain/recurring-preview';
 
 type Tx=Prisma.TransactionClient;
 type Agreement={revision:number;status:string;terms:RecurringTerms;generation_floor:Date|null};
@@ -20,7 +21,7 @@ function canonical(value:unknown):unknown {
  return value;
 }
 export function preparationSourceFingerprint(base:RecurringPreview):string {
- const {preparation:_,...source}=base;
+ const source={...base};delete source.preparation;
  return createHash('sha256').update(JSON.stringify(canonical(source))).digest('hex');
 }
 async function agreement(tx:Tx,actor:RecurringActor,id:string,lock=false):Promise<Agreement> {
@@ -52,6 +53,28 @@ async function isLinked(tx:Tx,actor:RecurringActor,id:string,start:string){
  const found=await tx.$queryRaw<{present:boolean}[]>`SELECT EXISTS(SELECT 1 FROM recurring_invoice_links WHERE tenant_id=${actor.tenantId}
   AND agreement_id=${id}::uuid AND coverage_start=${start}::date) AS present`;return found[0].present;
 }
+/** Historical classifications are suggestions, never an approval or a replacement for the period's own fiscal reference. */
+async function previousFiscalSuggestion(tx:Tx,actor:RecurringActor,id:string,revision:number,base:RecurringPreview,draft:PreparedPeriod):Promise<PreparationFiscalSuggestion|undefined>{
+ if(draft.status!=='pending_review'||draft.mode!=='manual'||!draft.lines.some(line=>!line.claveProdServ||!line.claveUnidad))return;
+ const rows=await tx.$queryRaw<{payload:unknown;snapshot:RecurringTerms;terms_revision:number}[]>`SELECT e.payload,v.snapshot,v.terms_revision
+  FROM recurring_events e JOIN recurring_agreement_versions v ON v.tenant_id=e.tenant_id AND v.agreement_id=e.agreement_id
+   AND v.terms_revision::text=e.payload->>'termsRevision'
+  WHERE e.tenant_id=${actor.tenantId} AND e.agreement_id=${id}::uuid AND e.event_type='preview.fiscal_reference'
+   AND v.terms_revision<${revision} ORDER BY v.terms_revision DESC,e.occurred_at DESC,e.event_id DESC LIMIT 1`;
+ const row=rows[0],parsed=recurringPreviewReferenceSchema.safeParse(row?.payload);
+ if(!row||!parsed.success)return;
+ const ref=parsed.data,normalize=(value:string|null|undefined)=>value?.trim().toUpperCase()??'';
+ if(ref.termsRevision!==row.terms_revision||ref.clientId!==base.terms.clientId||row.snapshot.clientId!==base.terms.clientId||normalize(ref.issuerRfc)!==normalize(base.issuer.rfc))return;
+ for(const key of ['rfc','regime','zip','use'] as const)if(normalize(base.client[key])&&normalize(base.client[key])!==normalize(ref.client[key]))return;
+ const signature=(lines:RecurringTerms['lines'])=>JSON.stringify(lines.map(l=>[l.lineId,l.sku,l.description,l.quantity,l.unitPrice]).sort((a,b)=>String(a[0]).localeCompare(String(b[0]))));
+ if(signature(row.snapshot.lines)!==signature(base.terms.lines)||ref.lines.length!==base.terms.lines.length||draft.lines.length!==base.terms.lines.length)return;
+ const refs=new Map(ref.lines.map(line=>[line.lineId,line]));
+ if(refs.size!==ref.lines.length)return;
+ for(const line of base.terms.lines){const historical=refs.get(line.lineId),prepared=draft.lines.find(item=>item.lineId===line.lineId);
+  if(!historical||!prepared||historical.sku!==line.sku||historical.description!==line.description||historical.objetoImp!=='02'||prepared.sku!==line.sku||prepared.description!==line.description)return;
+ }
+ return {sourceFolio:ref.source.folio,lines:ref.lines.map(line=>({lineId:line.lineId,claveProdServ:line.claveProdServ,claveUnidad:line.claveUnidad,unidad:line.unidad??null}))};
+}
 async function workspace(tx:Tx,actor:RecurringActor,id:string):Promise<PreparationWorkspace>{
  await agreement(tx,actor,id);
  const config=await policy(tx,actor,id),rows=await tx.$queryRaw<{start:Date;end:Date;prepare_on:Date;terms_revision:number}[]>`
@@ -60,8 +83,10 @@ async function workspace(tx:Tx,actor:RecurringActor,id:string):Promise<Preparati
  const periods=[];
  for(const row of rows.reverse()){
   const start=civil(row.start),base=await readRecurringPreview(tx,actor,id,start),draft=await readPreparedPeriod(tx,actor.tenantId,id,start);
-  periods.push({start,end:civil(row.end),prepareOn:civil(row.prepare_on),termsRevision:row.terms_revision,invoiceLinked:await isLinked(tx,actor,id,start),invoicePrepared:await recurringInvoiceReserved(tx,actor.tenantId,id,start),draft,
-   sourceChanged:!!draft&&draft.sourceFingerprint!==preparationSourceFingerprint(base),subtotal:draft?preparationSubtotal(draft.lines):preparationSubtotal(initialDraft(base,row.terms_revision,config??{vatRate:'0.16'},actor.actorId).lines),currency:base.terms.currency});
+  const invoiceLinked=await isLinked(tx,actor,id,start),invoicePrepared=await recurringInvoiceReserved(tx,actor.tenantId,id,start),sourceChanged=!!draft&&draft.sourceFingerprint!==preparationSourceFingerprint(base);
+  const fiscalSuggestion=draft&&!invoiceLinked&&!invoicePrepared&&!sourceChanged?await previousFiscalSuggestion(tx,actor,id,row.terms_revision,base,draft):undefined;
+  periods.push({start,end:civil(row.end),prepareOn:civil(row.prepare_on),termsRevision:row.terms_revision,invoiceLinked,invoicePrepared,draft,sourceChanged,...(fiscalSuggestion?{fiscalSuggestion}:{}),
+   subtotal:draft?preparationSubtotal(draft.lines):preparationSubtotal(initialDraft(base,row.terms_revision,config??{vatRate:'0.16'},actor.actorId).lines),currency:base.terms.currency});
  }
  return {policy:config?{enabled:config.enabled,vatRate:config.vatRate,paymentMethod:config.paymentMethod,paymentForm:config.paymentForm}:null,policyRevision:config?.revision??0,periods,schedulerEnabled:recurringSchedulerEnabled()};
 }
@@ -117,11 +142,11 @@ export async function actOnRecurringPreparation(actor:RecurringActor,id:string,i
    let draft=current??initialDraft(base,rows[0].terms_revision,config??{vatRate:'0.16'},actor.actorId);
    if(action.action==='reset')draft=initialDraft(base,rows[0].terms_revision,config??draft,actor.actorId,draft.revision,'manual');
    if(action.action==='takeover')draft={...draft,mode:'manual',status:'pending_review',approvedAt:null,approvedBy:null};
-   if(action.action==='save'){
+   if(action.action==='save'||action.action==='save_and_approve'){
     if(draft.mode!=='manual'||draft.status!=='pending_review')throw new RecurringError('Toma control del borrador antes de editarlo',409);
     draft={...draft,vatRate:action.vatRate,lines:action.lines,notes:action.notes,paymentMethod:action.paymentMethod===undefined?draft.paymentMethod:action.paymentMethod,paymentForm:action.paymentForm===undefined?draft.paymentForm:action.paymentForm,status:'pending_review',approvedAt:null,approvedBy:null};
    }
-   if(action.action==='approve'){
+   if(action.action==='approve'||action.action==='save_and_approve'){
     assertPreparationReviewable(draft,draft.sourceFingerprint!==preparationSourceFingerprint(base));
     draft={...draft,status:'approved',approvedAt:new Date().toISOString(),approvedBy:actor.actorId};
    }

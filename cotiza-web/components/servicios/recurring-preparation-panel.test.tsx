@@ -48,6 +48,16 @@ it('saves only the selected period and blocks PDF validation while there are uns
  expect(JSON.parse(fetcher.mock.calls.at(-1)![1].body)).toMatchObject({action:'save',start:'2030-01-01',expectedRevision:2,lines:[{sku:'NP EXACTO 01',quantity:'17'}]});
  expect(button('Validar este previo').disabled).toBe(false);
 });
+it('offers prior invoice keys for review without overwriting entered values, then saves and validates in one action',async()=>{
+ const incomplete=draft(1,'manual');incomplete.lines[0].claveProdServ=null;incomplete.lines[0].claveUnidad='H87';
+ const data=workspace(incomplete);data.periods[0].fiscalSuggestion={sourceFolio:'AF113',lines:[{lineId:'line-1',claveProdServ:'81112501',claveUnidad:'E48',unidad:'Servicio'}]};
+ respond(data);await mount();expect(host.textContent).toContain('Faltan las claves fiscales de una partida');expect(host.textContent).toContain('factura anterior AF113');
+ await act(async()=>button('Usar estas claves para revisión').click());
+ const approved=draft(2,'manual','approved');approved.lines[0].claveUnidad='H87';respond(workspace(approved));
+ await act(async()=>button('Guardar y validar este periodo').click());
+ expect(JSON.parse(fetcher.mock.calls.at(-1)![1].body)).toMatchObject({action:'save_and_approve',expectedRevision:1,lines:[{claveProdServ:'81112501',claveUnidad:'H87'}]});
+ expect(host.textContent).toContain('Continúa con «Generar prefactura»');
+});
 it('requires reading the persisted result after a lost response rather than repeating a mutation',async()=>{
  respond(workspace());await mount();fetcher.mockRejectedValueOnce(new TypeError('Disconnected'));await act(async()=>button('Tomar control').click());
  expect(button('Tomar control').disabled).toBe(true);respond(workspace(draft(2,'manual')));
