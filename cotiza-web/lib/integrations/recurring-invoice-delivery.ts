@@ -6,7 +6,7 @@ import {withRecurringScope,type RecurringActor} from '@/lib/db/recurring-service
 import {readRecurringPreview} from '@/lib/db/recurring-preview';
 import {readRecurringInvoice} from '@/lib/db/recurring-invoice-records';
 import {readInvoiceDelivery,appendInvoiceDelivery} from '@/lib/db/recurring-invoice-delivery';
-import {invoiceDeliveryActionSchema,type InvoiceDeliveryRecord,type InvoiceDeliveryView} from '@/lib/domain/recurring-invoice-delivery';
+import {buildInvoiceDeliveryMessage,invoiceDeliveryActionSchema,type InvoiceDeliveryRecord,type InvoiceDeliveryView} from '@/lib/domain/recurring-invoice-delivery';
 import {RecurringError,validDate} from '@/lib/domain/recurring-services';
 import {readInvoiceIdentity} from '@/lib/domain/invoice-stamp';
 import {parseCfdiXml} from '@/lib/pdf/cfdi-xml';
@@ -27,7 +27,7 @@ async function state(tx:Tx,actor:RecurringActor,id:string,start:string){
  const latest=await readInvoiceDelivery(tx,actor,id,start);
  const email=base.recipient?.email.trim()??'';
  const recipient=base.terms.documents?.delivery==='assigned_contact'&&base.terms.documents.recipientContactId&&z.email().safeParse(email).success
-  ?{contactId:base.terms.documents.recipientContactId,name:base.recipient?.name??'',email}:null;
+  ?{contactId:base.terms.documents.recipientContactId,name:base.recipient?.name?.trim()||base.client.name,email}:null;
  // The actor comes from the authorized session. Neither To nor CC is accepted
  // from the browser, and the copy is reviewed again immediately before dispatch.
  const users=await tx.$queryRaw<{email:string|null}[]>`SELECT email FROM app_users WHERE user_id=${actor.actorId} AND active=true`;
@@ -54,12 +54,12 @@ async function state(tx:Tx,actor:RecurringActor,id:string,start:string){
  if(!recipient)blockedReason='Asigna un administrador con correo válido en el acuerdo de esta cuenta.';
  if(!validActorEmail)blockedReason='Completa el correo de tu usuario en Cotiza para recibir la copia del envío.';
  if(latest&&['sending','unknown'].includes(latest.status))blockedReason='Hay un envío pendiente de confirmar. Revisa el registro antes de intentar otro.';
- const confirmationKey=hash(JSON.stringify([actor.tenantId,actor.actorId,id,start,record?.revision,record?.uuid,record?.xmlBase64?hash(Buffer.from(record.xmlBase64,'base64')):null,recipient,cc,latest?.revision??0]));
- const view:InvoiceDeliveryView={recipient,cc,confirmationKey,blockedReason,invoice,delivery:latest?{
-  revision:latest.revision,status:latest.status,providerId:latest.providerId,updatedAt:latest.updatedAt,recipient:latest.recipient,cc:latest.cc,updatedBy:latest.updatedBy}:null};
+ const message=invoice&&recipient&&record?buildInvoiceDeliveryMessage({contactName:base.recipient?.name??'',clientName:base.client.name,emitterName:record.input.emitterName,start,invoice}):null;
+ const confirmationKey=hash(JSON.stringify([actor.tenantId,actor.actorId,id,start,record?.revision,record?.uuid,record?.xmlBase64?hash(Buffer.from(record.xmlBase64,'base64')):null,recipient,cc,message,latest?.revision??0]));
+ const view:InvoiceDeliveryView={recipient,cc,confirmationKey,blockedReason,invoice,message,delivery:latest?{
+  revision:latest.revision,status:latest.status,providerId:latest.providerId,updatedAt:latest.updatedAt,recipient:latest.recipient,cc:latest.cc,updatedBy:latest.updatedBy,...(latest.message?{message:latest.message}:{})}:null};
  return {view,record,latest};
 }
-function date(start:string){return new Intl.DateTimeFormat('es-MX',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(`${start}T00:00:00Z`));}
 function checkStart(start:string){if(!validDate(start))throw new RecurringError('Selecciona un periodo válido',422);}
 export async function getRecurringInvoiceDelivery(actor:RecurringActor,id:string,start:string){
  checkStart(start);return withRecurringScope(actor,async tx=>(await state(tx,actor,id,start)).view);
@@ -85,7 +85,7 @@ export async function sendRecurringInvoice(actor:RecurringActor,id:string,raw:un
   if(current.view.blockedReason||current.view.confirmationKey!==action.confirmationKey)throw new RecurringError('El envío cambió. Actualiza su estado antes de continuar',409);
   return appendInvoiceDelivery(tx,actor,id,{schemaVersion:1,start:action.start,revision:(current.latest?.revision??0)+1,deliveryId:randomUUID(),
    uuid:current.view.invoice!.uuid,status:'sending',recipient:current.view.recipient!,cc:current.view.cc,pdfSha256:hash(pdf),xmlSha256:hash(xml),providerId:null,
-   updatedAt:new Date().toISOString(),updatedBy:actor.actorId});
+   updatedAt:new Date().toISOString(),updatedBy:actor.actorId,message:current.view.message!});
  });
  async function finish(status:InvoiceDeliveryRecord['status'],providerId:string|null){
   return withRecurringScope(actor,async tx=>{
@@ -96,10 +96,8 @@ export async function sendRecurringInvoice(actor:RecurringActor,id:string,raw:un
  }
  let status:InvoiceDeliveryRecord['status']='unknown',providerId:string|null=null;
  try {
-  const safe=(value:string)=>value.replace(/[\r\n]/g,' ').trim();
   const result=await config.client.emails.send({from:config.from,to:[claimed.recipient.email],...(claimed.cc.length?{cc:claimed.cc}:{}),
-   subject:`Factura ${safe(first.view.invoice!.number)} · ${date(action.start)} · ${safe(record.input.emitterName)}`,
-   text:`Hola, ${safe(claimed.recipient.name)||'equipo'}.\n\nAdjuntamos la factura del servicio correspondiente a ${date(action.start)} en PDF y XML.\n\nFactura: ${first.view.invoice!.number}\nUUID: ${claimed.uuid}\nTotal: ${new Intl.NumberFormat('es-MX',{style:'currency',currency:first.view.invoice!.currency}).format(first.view.invoice!.total)} ${first.view.invoice!.currency}\n\nSaludos,\n${record.input.emitterName}`,
+   subject:claimed.message!.subject,text:claimed.message!.text,
    attachments:[{filename:`factura_${claimed.uuid}.pdf`,content:pdf,contentType:'application/pdf'},
     {filename:`factura_${claimed.uuid}.xml`,content:xml,contentType:'application/xml'}],
   },{idempotencyKey:`recurring-invoice-${claimed.deliveryId}`});

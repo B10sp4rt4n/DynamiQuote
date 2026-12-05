@@ -36,8 +36,9 @@ try {
   await page.clock.setFixedTime(new Date('2030-06-15T18:00:00Z'));
   page.on('pageerror',error=>errors.push(error.message));let agreement=null,drop=false,sequence=0,billingLinked=false;const billingWrites=[];let prepared=null,preparationPolicy=null,policyRevision=0,monthlyInvoice=null;const preparationWrites=[],invoiceWrites=[];
   const invoiceUuid='cccccccc-dddd-4eee-8fff-000000000000';let emailReceipt=null;const emailWrites=[];
+  const emailMessage={subject:'Factura QA-119 · enero de 2030 · Emisor sintético',text:'Hola, Administradora sintética.\n\nAdjuntamos la factura del servicio correspondiente a enero de 2030 en PDF y XML.'};
   const emailView=()=>({recipient:{contactId:'billing-contact',name:'Administradora sintética',email:'admin@example.test'},cc:['operator@example.test'],confirmationKey:(emailReceipt?'b':'a').repeat(64),blockedReason:null,
-   invoice:{uuid:invoiceUuid,number:'QA-119',currency:'MXN',total:435.87},delivery:emailReceipt});
+   invoice:{uuid:invoiceUuid,number:'QA-119',currency:'MXN',total:435.87},message:emailMessage,delivery:emailReceipt});
   const billingData=()=>({periods:[{start:'2030-01-31',end:'2030-02-28',prepareOn:'2030-01-31',termsRevision:1,subtotal:prepared?.lines[0].quantity==='3'?'375.75':'250.50',currency:'MXN',invoice:billingLinked?{id:'bbbbbbbb-cccc-4ddd-8eee-000000000000',uuid:invoiceUuid,proposalId:'synthetic-proposal',number:'A-1',issuedAt:'2030-03-02T10:00:00',subtotal:prepared?.lines[0].quantity==='3'?'375.75':'250.50',currency:'MXN',linkedAt:'2030-03-03T10:00:00Z',replacesId:null,fiscalState:'unverified',checkedAt:null,satCheckedAt:null,replacementUuid:null,historyCount:1}:null}],totalPeriods:1,totalLinked:billingLinked?1:0,nextUnlinkedStart:billingLinked?null:'2030-01-31',candidates:[{proposalId:'synthetic-proposal',uuid:invoiceUuid,number:'A-1',issuedAt:'2030-03-02T10:00:00',subtotal:prepared?.lines[0].quantity==='3'?'375.75':'250.50',currency:'MXN'}],candidatesTruncated:false});
   await page.route('**/*',async route=>{
    const req=route.request(),url=new URL(req.url());assert.equal(url.origin,origin);
@@ -46,7 +47,7 @@ try {
    if(url.pathname.endsWith('/invoice/delivery')){
     if(req.method()==='POST'){
      const body=req.postDataJSON();assert.deepEqual(body,{start:'2030-01-31',confirmationKey:'a'.repeat(64),confirm:true});emailWrites.push(body);
-     emailReceipt={revision:2,status:'sent',providerId:'synthetic-email',updatedAt:'2030-01-31T18:00:00Z',updatedBy:'synthetic-operator',recipient:emailView().recipient,cc:['operator@example.test']};
+     emailReceipt={revision:2,status:'sent',providerId:'synthetic-email',updatedAt:'2030-01-31T18:00:00Z',updatedBy:'synthetic-operator',recipient:emailView().recipient,cc:['operator@example.test'],message:emailMessage};
     }
     return route.fulfill({json:emailView()});
    }
@@ -159,7 +160,8 @@ try {
   const withdrawn=monthlyInvoice;monthlyInvoice={...monthlyInvoice,status:'stamped',draftId:'synthetic-saved-stamp',uuid:invoiceUuid,totals:{subtotal:375.75,taxes:60.12,total:435.87}};
   await page.getByRole('button',{name:'Actualizar estado de factura',exact:true}).click();await page.getByRole('link',{name:'Ver factura PDF',exact:true}).waitFor();
   await page.getByRole('button',{name:'Enviar factura al contacto',exact:true}).click();await page.getByRole('region',{name:'Revisar envío de factura',exact:true}).getByText('Administradora sintética · admin@example.test',{exact:false}).waitFor();
-  assert.equal(emailWrites.length,0);assert.match(await page.getByRole('region',{name:'Revisar envío de factura',exact:true}).innerText(),/Copia para quien confirma el envío:\s*operator@example.test/);await capture('invoice-delivery-review');
+  assert.equal(emailWrites.length,0);assert.match(await page.getByRole('region',{name:'Revisar envío de factura',exact:true}).innerText(),/Copia para quien confirma el envío:\s*operator@example.test/);
+  assert.match(await page.getByRole('region',{name:'Vista previa del correo',exact:true}).innerText(),/Hola, Administradora sintética\./);await capture('invoice-delivery-review');
   await page.getByRole('button',{name:'Confirmar envío',exact:true}).click();await page.getByText('Envío aceptado por el proveedor de correo',{exact:true}).waitFor();
   assert.equal(emailWrites.length,1);await capture('invoice-delivery-accepted');
   monthlyInvoice=withdrawn;await page.getByRole('button',{name:'Actualizar estado de factura',exact:true}).click();await page.getByText('Prefactura retirada para editar el periodo',{exact:true}).waitFor();

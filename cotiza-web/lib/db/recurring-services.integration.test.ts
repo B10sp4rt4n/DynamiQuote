@@ -205,11 +205,13 @@ suite('Recurring pilot PostgreSQL and HTTP',()=>{
   const preview=await getRecurringInvoiceDelivery(actor,a.id,'2030-01-31');
   expect(mail.send).not.toHaveBeenCalled();expect(preview.recipient).toEqual({contactId:'billing-contact',name:'Ana Prueba',email:'billing@example.test'});
   expect(preview.blockedReason).toBeNull();
+  expect(preview.message?.text).toMatch(/^Hola, Ana Prueba\./);
   const action={start:'2030-01-31',confirmationKey:preview.confirmationKey,confirm:true};
   const result=await sendRecurringInvoice(actor,a.id,action);
   expect(result.delivery).toMatchObject({status:'sent',providerId:'synthetic-email',recipient:{email:'billing@example.test'},cc:['operator@example.test'],updatedBy:actor.actorId});
   expect(mail.send).toHaveBeenCalledTimes(1);
   const [payload,options]=mail.send.mock.calls[0];expect(payload.to).toEqual(['billing@example.test']);expect(payload.cc).toEqual(['operator@example.test']);
+  expect(payload.subject).toBe(preview.message?.subject);expect(payload.text).toBe(preview.message?.text);
   expect(payload.attachments.map((a:{contentType:string})=>a.contentType)).toEqual(['application/pdf','application/xml']);
   expect(payload.attachments[0].content.subarray(0,4).toString()).toBe('%PDF');
   expect(payload.attachments[1].content.toString('base64')).toBe(before.xmlBase64);
@@ -218,6 +220,21 @@ suite('Recurring pilot PostgreSQL and HTTP',()=>{
   expect(await getRecurringInvoice(actor,a.id,'2030-01-31')).toEqual(before);
   const events=(await db.query("SELECT payload FROM recurring_events WHERE agreement_id=$1 AND event_type='period.invoice_delivery' ORDER BY (payload->>'revision')::int",[a.id])).rows;
   expect(events.map(e=>(e.payload as {status:string}).status)).toEqual(['sending','sent']);
+  expect(events.map(e=>(e.payload as {message:unknown}).message)).toEqual([preview.message,preview.message]);
+ });
+ it('addresses an unnamed contact to its company and rechecks the greeting after a name is registered',async()=>{
+  const a=await stampedForDelivery();
+  try {
+   await db.query("UPDATE client_contacts SET first_name='',last_name='' WHERE contact_id='billing-contact'");
+   const fallback=await getRecurringInvoiceDelivery(actor,a.id,'2030-01-31');
+   expect(fallback.recipient?.name).toBe('Cliente sintético');expect(fallback.message?.text).toMatch(/^Hola, equipo de Cliente sintético\./);
+   expect(fallback.message?.text).not.toMatch(/^Hola, equipo\./);
+   await db.query("UPDATE client_contacts SET first_name='Jessica',last_name='Registrada' WHERE contact_id='billing-contact'");
+   await expect(sendRecurringInvoice(actor,a.id,{start:'2030-01-31',confirmationKey:fallback.confirmationKey,confirm:true})).rejects.toMatchObject({status:409});expect(mail.send).not.toHaveBeenCalled();
+   const named=await getRecurringInvoiceDelivery(actor,a.id,'2030-01-31');expect(named.message?.text).toMatch(/^Hola, Jessica Registrada\./);
+   await sendRecurringInvoice(actor,a.id,{start:'2030-01-31',confirmationKey:named.confirmationKey,confirm:true});
+   expect(mail.send.mock.calls[0][0].text).toBe(named.message?.text);
+  }finally{await db.query("UPDATE client_contacts SET first_name='Ana',last_name='Prueba' WHERE contact_id='billing-contact'");}
  });
  it('blocks delivery of a prefactura, missing or changed contacts, payload addresses and foreign tenant access',async()=>{
   const a=await readyInvoice('MXN',true);await prepareInvoice(a);
