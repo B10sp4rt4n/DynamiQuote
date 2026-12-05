@@ -56,6 +56,15 @@ describe('folio estimado de la prefactura administrada',()=>{
   const {getBillingDraft}=await import('./digestor-fiscal');
   expect((await getBillingDraft('synthetic-id')).createdAt).toBe(expected);
  });
+ it('describes an unresolved issuer time zone in plain language',async()=>{
+  vi.resetModules();setConfigEnv();global.fetch=vi.fn().mockResolvedValueOnce(jsonResponse({access_token:'fixture-token',expires_in:3600}))
+   .mockResolvedValueOnce(jsonResponse({id:'synthetic-id',missing_fields:['place_of_issue_timezone'],ready_to_stamp:false,
+    stamp_status:'not_sent',status:'ready_to_stamp',subtotal:100,taxes:16,total:116})) as unknown as typeof fetch;
+  const {getBillingDraft}=await import('./digestor-fiscal');
+  const remote=await getBillingDraft('synthetic-id');
+  expect(remote.readyToStamp).toBe(false);
+  expect(remote.missingFields).toEqual(['zona horaria del código postal de expedición por verificar']);
+ });
  it.each([{managed:true,folio:'119',expected:'119'},{managed:false,folio:'synthetic-id',expected:'synthetic-id'}])('preserves an assigned or legacy folio: %j',async({managed,folio,expected})=>{
   vi.resetModules();setConfigEnv();global.fetch=vi.fn().mockResolvedValueOnce(jsonResponse({access_token:'fixture-token',expires_in:3600}))
    .mockResolvedValueOnce(jsonResponse({id:'synthetic-id',numbering_managed:managed,folio,display_folio:managed?'AF-119':'PF-synthetic-id',

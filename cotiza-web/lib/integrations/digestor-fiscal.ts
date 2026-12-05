@@ -225,7 +225,8 @@ function mapDraft(raw: RawDraft): DigestorFiscalDraft {
     ...(raw.place_of_issue_timezone !== undefined ? {placeOfIssueTimezone:raw.place_of_issue_timezone} : {}),
     ...(Array.isArray(raw.items)?{items:raw.items.map(item=>({sku:item.sku??null,description:item.description,quantity:item.quantity,unitPrice:item.unit_price}))}:{}),
     id: raw.id,
-    missingFields: raw.missing_fields ?? [],
+    missingFields: (raw.missing_fields ?? []).map(field => field === 'place_of_issue_timezone'
+      ? 'zona horaria del código postal de expedición por verificar' : field),
     readyToStamp: raw.ready_to_stamp,
     stampStatus: raw.stamp_status,
     status: raw.status,
