@@ -175,6 +175,7 @@ export type DigestorFiscalDraft = {
   preparedAtLocal?: string | null;
   placeOfIssueTimezone?: string | null;
   placeOfIssue?: string | null;
+  currency?: string | null;
   items?: Array<{sku:string|null;description:string;quantity:number;unitPrice:number}>;
   id: string;
   missingFields: string[];
@@ -194,6 +195,7 @@ type RawDraft = {
   prepared_at_local?: string | null;
   place_of_issue_timezone?: string | null;
   place_of_issue?: string | null;
+  currency?: string | null;
   items?: Array<{sku?:string|null;description:string;quantity:number;unit_price:number}>;
   id: string;
   missing_fields: string[];
@@ -226,6 +228,7 @@ function mapDraft(raw: RawDraft): DigestorFiscalDraft {
     ...(raw.prepared_at_local !== undefined ? {preparedAtLocal:raw.prepared_at_local} : {}),
     ...(raw.place_of_issue_timezone !== undefined ? {placeOfIssueTimezone:raw.place_of_issue_timezone} : {}),
     ...(raw.place_of_issue !== undefined ? {placeOfIssue:raw.place_of_issue} : {}),
+    ...(raw.currency !== undefined ? {currency:raw.currency} : {}),
     ...(Array.isArray(raw.items)?{items:raw.items.map(item=>({sku:item.sku??null,description:item.description,quantity:item.quantity,unitPrice:item.unit_price}))}:{}),
     id: raw.id,
     missingFields: (raw.missing_fields ?? []).map(field => field === 'place_of_issue_timezone'
@@ -308,13 +311,13 @@ type ProviderErrorResponse = {
   Valores?: { message?: string };
 };
 
-export async function stampBillingDraft(draftId: string): Promise<StampBillingDraftResult> {
+export async function stampBillingDraft(draftId: string, expectedIssueDate?: string): Promise<StampBillingDraftResult> {
   const raw = await request<{
     draft: RawDraft;
     ok: boolean;
     provider_response?: ProviderErrorResponse | string | null;
     xml_base64: string;
-  }>(`/v1/billing/drafts/${draftId}/stamp`, { body: JSON.stringify({}), method: "POST" });
+  }>(`/v1/billing/drafts/${draftId}/stamp`, { body: JSON.stringify(expectedIssueDate ? {expected_issue_date:expectedIssueDate} : {}), method: "POST" });
 
   let uuid: string | null = null;
   if (raw.xml_base64) {

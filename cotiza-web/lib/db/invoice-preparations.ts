@@ -3,8 +3,8 @@ import { createHash } from "node:crypto";
 import { prisma } from "./prisma";
 import { verifyClassification } from "./fiscal-classifications";
 import { createProposalInvoiceSchema, type CreateProposalInvoiceInput } from "@/lib/validations/proposal-invoice";
-import { validateSatClassifications } from "@/lib/integrations/digestor-fiscal";
-import { mexicoDate } from "@/lib/domain/exchange-rate";
+import { getBillingDraft, validateSatClassifications } from "@/lib/integrations/digestor-fiscal";
+import { exchangeRateDateIsSafe } from "@/lib/domain/exchange-rate";
 
 const TYPE = "invoice_preparation_saved";
 export type InvoicePreparation = {
@@ -20,17 +20,24 @@ export function preparationEvent(tenantId: string, proposalId: string, draftId: 
     event_type: TYPE, event_hash, payload, created_at: new Date() };
 }
 
-export async function invoiceExchangeRateIsCurrent(tenantId: string, proposalId: string, draftId: string) {
+export async function invoiceExchangeRateIsCurrent(tenantId: string, proposalId: string, draftId: string, now = new Date()) {
   const row = await prisma.proposal_audit_events.findFirst({ where: { tenant_id: tenantId, proposal_id: proposalId,
     event_type: TYPE, payload: { contains: JSON.stringify({ draftId }).slice(1, -1) } },
     orderBy: [{ created_at: 'desc' }, { event_id: 'desc' }], select: { payload: true, event_hash: true, event_id: true } });
-  if (!row) return true; // Older MXN drafts did not record preparation snapshots.
+  if (!row) {
+    // Older MXN drafts did not record preparation snapshots; USD requires a
+    // dated rate and therefore cannot be stamped without that evidence.
+    try { return (await getBillingDraft(draftId)).currency === 'MXN'; } catch { return false; }
+  }
   if (!row.payload || createHash('sha256').update(row.payload).digest('hex') !== row.event_hash
       || row.event_id !== `ipr_${row.event_hash}`) return false;
   try {
     const saved = JSON.parse(row.payload);
-    return saved.tenantId === tenantId && saved.proposalId === proposalId && saved.draftId === draftId
-      && (!saved.input?.exchangeRate || saved.input.exchangeRateDate === mexicoDate());
+    if (saved.tenantId !== tenantId || saved.proposalId !== proposalId || saved.draftId !== draftId) return false;
+    const remote = await getBillingDraft(draftId);
+    if (!saved.input?.exchangeRate) return remote.currency === 'MXN';
+    return Boolean(saved.emitter?.zip && remote.placeOfIssue === saved.emitter.zip &&
+      exchangeRateDateIsSafe(saved.input.exchangeRateDate, remote.placeOfIssueTimezone, now));
   } catch { return false; }
 }
 
@@ -80,7 +87,12 @@ export async function recoverInvoicePreparation(input: { tenantId: string; propo
   if (!checked.success || checked.data.itemsFingerprint !== input.fingerprint || !Array.isArray(data.missingFields)
     || data.missingFields.some((field: unknown) => typeof field !== "string")) return null;
   const saved = checked.data, numbers = saved.fiscalItems.map(item => item.itemNumber);
-  if (saved.exchangeRate && saved.exchangeRateDate !== mexicoDate()) return null;
+  if (saved.exchangeRate) {
+    try {
+      const remote = await getBillingDraft(input.draftId);
+      if (remote.placeOfIssue !== input.emitter.zip || !exchangeRateDateIsSafe(saved.exchangeRateDate, remote.placeOfIssueTimezone)) return null;
+    } catch { return null; }
+  }
   if (numbers.length !== input.itemNumbers.length || new Set(numbers).size !== numbers.length
     || input.itemNumbers.some(number => !numbers.includes(number))) return null;
   const versions = [...new Set(saved.fiscalItems.map(item => item.catalogVersion))];

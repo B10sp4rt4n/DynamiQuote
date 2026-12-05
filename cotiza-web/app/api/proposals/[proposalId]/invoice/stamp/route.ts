@@ -5,6 +5,7 @@ import { readInvoiceStamp } from "@/lib/domain/invoice-stamp";
 import { invoiceExchangeRateIsCurrent } from "@/lib/db/invoice-preparations";
 import { confirmSavedCommercialOrigin } from '@/lib/integrations/commercial-origin-binding';
 import { invoicePartNumbersMatch } from '@/lib/domain/invoice-profile';
+import { mexicoDate } from '@/lib/domain/exchange-rate';
 
 import { getCurrentTenantContext } from "@/lib/auth/tenant-context";
 import { getBillingDraft, isDigestorFiscalEnabledForTenant, stampBillingDraft } from "@/lib/integrations/digestor-fiscal";
@@ -72,8 +73,9 @@ export async function POST(request: Request, context: RouteContext) {
 
   // El compare-and-set en BD evita que dos solicitudes concurrentes lancen
   // al PAC el mismo borrador. Ante timeout el estado queda en 'stamping'.
-  if (!await invoiceExchangeRateIsCurrent(tenant.id, proposalId, invoice.draftId))
-    return NextResponse.json({ error: "La fecha de emisión cambió o la preparación no es verificable. Regenera la prefactura y confirma el tipo de cambio antes de timbrar." }, { status: 409 });
+  const rateCheckedAt = new Date();
+  if (!await invoiceExchangeRateIsCurrent(tenant.id, proposalId, invoice.draftId, rateCheckedAt))
+    return NextResponse.json({ error: "La fecha o zona de expedición no coincide con el tipo de cambio guardado. Confirma el día local y actualiza la prefactura; si las fechas aún difieren, espera a que coincidan. No se envió al PAC." }, { status: 409 });
   try {
     const proposal=await getProposalWorkflowByTenant(tenant.id,proposalId);
     if(!proposal)return NextResponse.json({error:'Propuesta no encontrada'},{status:404});
@@ -96,7 +98,7 @@ export async function POST(request: Request, context: RouteContext) {
   }
 
   try {
-    const result = await stampBillingDraft(invoice.draftId);
+    const result = await stampBillingDraft(invoice.draftId, mexicoDate(rateCheckedAt));
 
     if (!result.ok) {
       if (result.draft?.stampStatus !== "rejected" || result.uuid || result.xmlBase64) {

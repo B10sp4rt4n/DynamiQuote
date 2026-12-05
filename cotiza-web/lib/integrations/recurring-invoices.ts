@@ -12,7 +12,7 @@ import {recurringInvoiceActionSchema,recurringInvoiceInputSchema,recurringInvoic
 import {invoicePartNumbersMatch} from '@/lib/domain/invoice-profile';
 import {readInvoiceIdentity} from '@/lib/domain/invoice-stamp';
 import {invoiceNetSubtotal} from '@/lib/domain/recurring-billing';
-import {mexicoDate} from '@/lib/domain/exchange-rate';
+import {exchangeRateDateIsSafe,mexicoDate} from '@/lib/domain/exchange-rate';
 import {isPpdCaptureEnabled} from './proposal-payments';
 import {createBillingDraft,getBillingDraft,getBillingDraftStampResult,isDigestorFiscalEnabledForTenant,stampBillingDraft,validateSatClassifications} from './digestor-fiscal';
 
@@ -158,6 +158,9 @@ async function stamp(actor:RecurringActor,id:string,action:Extract<RecurringInvo
  if(record.input.paymentMethod==='PPD'&&!isPpdCaptureEnabled())throw new RecurringError('PPD aún no está habilitado',403);
  await classifications(record.input,record.catalogVersion);
  const remote=await getBillingDraft(record.draftId!);
+ if(record.input.currency==='USD' && (remote.placeOfIssue !== record.input.placeOfIssue ||
+   !exchangeRateDateIsSafe(record.exchangeRateDate,remote.placeOfIssueTimezone)))
+  throw new RecurringError('La fecha local de expedición no coincide con la fecha del tipo de cambio. Espera a que coincidan y vuelve a revisar la prefactura; no se envió al PAC.',409);
  const expected=record.input.items.map((l,i)=>({itemNumber:i+1,sku:l.sku,description:l.description,quantity:l.quantity,priceUnit:l.unitPrice}));
  if(!remote.readyToStamp||remote.missingFields.length||!invoicePartNumbersMatch(expected,remote.items)||!record.totals||
    remote.subtotal!==record.totals.subtotal||remote.taxes!==record.totals.taxes||remote.total!==record.totals.total)
@@ -171,7 +174,7 @@ async function stamp(actor:RecurringActor,id:string,action:Extract<RecurringInvo
   return appendRecurringInvoice(tx,actor,id,next(actor,current,{status:'stamping',readyToStamp:false}));
  });
  try{
-  const result=await stampBillingDraft(claimed.draftId!);
+  const result=await stampBillingDraft(claimed.draftId!,record.input.currency==='USD'?record.exchangeRateDate??undefined:undefined);
   if(result.ok&&result.uuid&&result.xmlBase64)return await complete(actor,id,claimed,result.uuid,result.xmlBase64);
   if(!result.ok&&result.draft.stampStatus==='rejected'&&!result.uuid&&!result.xmlBase64)
    return await advance(actor,id,claimed,{status:'rejected',missingFields:[result.rejectionMessage??'El PAC rechazó el timbrado'],readyToStamp:false});

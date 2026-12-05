@@ -1,5 +1,6 @@
 import { INVOICE_UUID, INVOICE_BASE64 } from "@/tests/fixtures/synthetic-invoice";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { mexicoDate } from '@/lib/domain/exchange-rate';
 
 const mocks = vi.hoisted(() => ({
   rateCurrent: vi.fn(),
@@ -65,6 +66,7 @@ describe("timbrado: nunca emitir dos veces", () => {
     expect((await POST(req(), ctx)).status).toBe(200);
     expect(mocks.binding).toHaveBeenCalledTimes(2);
     expect(mocks.stamp).toHaveBeenCalledTimes(1);
+    expect(mocks.stamp).toHaveBeenCalledWith('d1', mexicoDate(mocks.rateCurrent.mock.calls.at(-1)![3]));
     expect(mocks.binding.mock.invocationCallOrder[1]).toBeLessThan(mocks.claim.mock.invocationCallOrder[0]);
   });
 
