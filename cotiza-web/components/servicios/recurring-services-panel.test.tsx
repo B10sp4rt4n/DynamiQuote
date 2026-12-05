@@ -37,13 +37,13 @@ it('updates missing data live and explains contradictory dates with links to the
  await act(async()=>root.render(<RecurringServicesPanel tenantId="synthetic" initialWorkspace={{...workspace(),agreements:[view]}}/>));await act(async()=>button('Abrir acuerdo').click());
  expect(input('Último día del contrato').value).toBe('2030-12-31');
  await change('Inicio del contrato','2024-01-01');await change('Último día del contrato','2030-12-15');
- expect(host.textContent).toContain('La fecha de inicio (01/01/2024) no es anterior a la fecha del antecedente (01/01/2024)');
+ expect(host.textContent).toContain('El inicio del contrato es el 01/01/2024, pero registraste que el servicio comenzó antes del 01/01/2024');
  expect(host.textContent).toContain('El último día del contrato debe completar un periodo');
- await act(async()=>button('Revisar antecedente del servicio').click());expect(document.activeElement).toBe(input('Servicio iniciado antes de'));
+ await act(async()=>button('Revisar «servicio iniciado antes de»').click());expect(document.activeElement).toBe(input('Servicio iniciado antes de'));
  await act(async()=>button('Ver qué falta para activar').click());expect(fetcher).not.toHaveBeenCalled();
  await act(async()=>button('Guardar borrador').click());expect(fetcher).not.toHaveBeenCalled();expect(host.textContent).toContain('Si no conoces el día exacto');
  await change('Inicio del contrato','');await change('Último día del contrato','2030-12-31');await change('Plazo de pago en días','0');
- expect(host.textContent).not.toContain('La fecha de inicio (');expect(host.textContent).not.toContain('El último día del contrato debe completar');expect(host.querySelector('[role="alert"]')).toBeNull();
+ expect(host.textContent).not.toContain('pero registraste que el servicio comenzó antes');expect(host.textContent).not.toContain('El último día del contrato debe completar');expect(host.querySelector('[role="alert"]')).toBeNull();
  expect(host.textContent).not.toContain('Para activar falta:');expect(host.textContent).toContain('Los datos necesarios están completos.');
  fetcher.mockResolvedValueOnce({ok:true,json:async()=>({agreement:{...view,status:'active',revision:3}})});
  await act(async()=>button('Guardar y activar').click());

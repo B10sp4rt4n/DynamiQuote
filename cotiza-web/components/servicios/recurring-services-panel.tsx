@@ -28,7 +28,7 @@ function draftIssues(t:RecurringTerms):FormIssue[] {
   if(!parsed.success)for(const issue of parsed.error.issues) {
     const message=issue.message, path=issue.path;
     if(message==='El inicio exacto contradice el antecedente anterior a la fecha indicada') {
-      issues.push({message:`La fecha de inicio (${day(t.startsOn!)}) no es anterior a la fecha del antecedente (${day(t.serviceHistory!.startedBefore!)}). Revisa cuál es correcta. Si no conoces el día exacto, deja vacío el inicio del contrato.`,links:[{label:'Revisar inicio del contrato',target:'Inicio del contrato'},{label:'Revisar antecedente del servicio',target:'Servicio iniciado antes de'}]});
+      issues.push({message:`El inicio del contrato es el ${day(t.startsOn!)}, pero registraste que el servicio comenzó antes del ${day(t.serviceHistory!.startedBefore!)}. Revisa cuál fecha es correcta. Si no conoces el día exacto, deja vacío el inicio del contrato.`,links:[{label:'Revisar inicio del contrato',target:'Inicio del contrato'},{label:'Revisar «servicio iniciado antes de»',target:'Servicio iniciado antes de'}]});
     } else if(message==='El fin exclusivo debe ser posterior al inicio') {
       issues.push({message:'El último día del contrato no puede ser anterior al inicio. Revisa ambas fechas.',links:[{label:'Revisar último día del contrato',target:'Último día del contrato'},{label:'Revisar inicio del contrato',target:'Inicio del contrato'}]});
     } else if(message==='El seguimiento no puede comenzar antes del servicio') {
@@ -158,13 +158,13 @@ export function RecurringServicesPanel({tenantId,initialWorkspace,initialAgreeme
     }catch(failure){setError(failure instanceof Error?failure.message:'Consulta pendiente');}
     finally{setBusy(false);}
   }
-  function field<K extends keyof RecurringTerms>(key:K,value:RecurringTerms[K]) {setError(null);setTerms(t=>({...t,[key]:value}));}
+  function field<K extends keyof RecurringTerms>(key:K,value:RecurringTerms[K]) {setError(null);setNotice(null);setTerms(t=>({...t,[key]:value}));}
   function documentField<K extends keyof RecurringDocumentPolicy>(key:K,value:RecurringDocumentPolicy[K]) {
     setTerms(t=>({...t,documents:{...defaultRecurringDocumentPolicy(),...t.documents,[key]:value}}));
   }
   function changeClient(clientId: string | null) {
     if(clientId===terms.clientId)return;
-    setBillingContacts(null);
+    setBillingContacts(null);setError(null);setNotice(null);
     setTerms(t=>{
       const next={...t,clientId,...(t.documents?{documents:{...t.documents,recipientContactId:null}}:{})};
       if(t.clientId&&t.clientId!==clientId){
@@ -212,7 +212,7 @@ export function RecurringServicesPanel({tenantId,initialWorkspace,initialAgreeme
     <section aria-label="Cartera" className="rounded-xl border border-zinc-300 bg-white p-4">
       <div className="flex flex-wrap justify-between gap-3"><h2 className="text-xl font-semibold">Acuerdos registrados</h2><div className="flex flex-wrap gap-3"><button className={button} disabled={busy||uncertain||periodPending} onClick={()=>newAgreement(true)}>Incorporar servicio existente</button><button className={button} disabled={busy||uncertain||periodPending} onClick={()=>newAgreement()}>Nuevo acuerdo</button></div></div>
       <p className="mt-2 text-sm text-zinc-700">Avisos sobre la vigencia del contrato y su preaviso. Revisa por separado la cobertura de licencias, la facturación y los pagos.</p>
-      <ul className="mt-3 grid gap-3 sm:grid-cols-2">{workspace?.agreements.map(a=><li key={a.id} className="min-w-0 rounded-lg border border-zinc-300 p-3"><p className="font-semibold break-words">{a.number} · {a.terms.title}</p>{a.terms.commercialOrigin?<p className="mt-1 break-words text-sm font-semibold text-indigo-950">{recurringOriginLabels[a.terms.commercialOrigin.kind]} · {a.terms.commercialOrigin.serviceReference||'Referencia pendiente'}</p>:null}<p className="text-sm">{status[a.status]} · {a.terms.contractKind?contractLabels[a.terms.contractKind]:'Plazo contractual pendiente'} · {a.terms.cadence?cadenceLabels[a.terms.cadence]:'Frecuencia pendiente'} · {a.terms.currency??'Moneda pendiente'} · {a.missing.length} datos por completar</p><RecurringRenewalNotice review={a.renewalReview}/><button className={`${button} mt-2`} disabled={busy||uncertain||periodPending} onClick={()=>select(a)}>Abrir acuerdo</button><button className={`${button} ml-2 mt-2 bg-blue-900 text-white`} disabled={busy||uncertain||periodPending} onClick={()=>select(a,true)}>Facturar periodos</button></li>)}</ul>
+      <ul className="mt-3 grid gap-3 sm:grid-cols-2">{workspace?.agreements.map(a=><li key={a.id} className="min-w-0 rounded-lg border border-zinc-300 p-3"><p className="font-semibold break-words">{a.number} · {a.terms.title}</p>{a.terms.commercialOrigin?<p className="mt-1 break-words text-sm font-semibold text-indigo-950">{recurringOriginLabels[a.terms.commercialOrigin.kind]} · {a.terms.commercialOrigin.serviceReference||'Referencia pendiente'}</p>:null}<p className="text-sm">{status[a.status]} · {a.terms.contractKind?contractLabels[a.terms.contractKind]:'Plazo contractual pendiente'} · {a.terms.cadence?cadenceLabels[a.terms.cadence]:'Frecuencia pendiente'} · {a.terms.currency??'Moneda pendiente'} · {a.missing.length} datos por completar en lo guardado</p><RecurringRenewalNotice review={a.renewalReview}/><button className={`${button} mt-2`} disabled={busy||uncertain||periodPending} onClick={()=>select(a)}>Abrir acuerdo</button><button className={`${button} ml-2 mt-2 bg-blue-900 text-white`} disabled={busy||uncertain||periodPending} onClick={()=>select(a,true)}>Facturar periodos</button></li>)}</ul>
       {workspace?.agreements.length===0?<p className="mt-3">Aún no hay acuerdos. Puedes comenzar con un borrador y completar sus condiciones.</p>:null}
       {workspace?.hasMore?<button className={`${button} mt-3`} disabled={busy} onClick={()=>void load('',workspace.agreements.at(-1)?.number)}>Ver más acuerdos</button>:null}
     </section>
@@ -228,7 +228,7 @@ export function RecurringServicesPanel({tenantId,initialWorkspace,initialAgreeme
         {selected.status==='draft'&&pending.length?<><p className="font-semibold">Completa estos {pending.length} datos para activar:</p><ul className="space-y-1">{pending.map(name=><li key={name}><button type="button" className="min-h-11 text-left font-semibold text-blue-900 underline" disabled={locked} onClick={()=>focusTerm(pendingTarget(name))}>{pendingLabels[name]??name}</button></li>)}</ul></>:null}
         {selected.status==='ended'?<p>El acuerdo terminó. Puedes consultar las facturas de sus meses registrados.</p>:dirty&&selected.status!=='draft'?<><p>Hay cambios pendientes de guardar.</p><button type="button" className={`${button} bg-blue-900 text-white`} disabled={locked||periodPending} onClick={()=>editorForm.current?.requestSubmit()}>Guardar cambios del acuerdo</button></>:selected.status==='draft'?<button type="button" className={`${button} bg-blue-900 text-white`} disabled={locked} onClick={()=>issues.length?focusTerm(issues[0].links[0].target):pending.length?focusTerm(pendingTarget(pending[0])):focusSection(decisionSection.current)}>{needsAttention?'Ir al primer dato pendiente':'Revisar y activar acuerdo'}</button>:selected.status==='paused'?<button type="button" className={button} disabled={locked||periodPending} onClick={()=>focusSection(decisionSection.current)}>Revisar reanudación del acuerdo</button>:<><p>{selected.periods.length?'Elige un mes registrado para continuar con su borrador o factura.':'Registra el primer mes de servicio para habilitar su borrador y prefactura.'}</p><button type="button" className={`${button} bg-blue-900 text-white`} disabled={locked||periodPending} onClick={()=>focusSection(calendarSection.current)}>Elegir mes a facturar</button></>}
       </section>:null}
-      <form ref={editorForm} tabIndex={-1} onChangeCapture={()=>setError(null)} onSubmit={e=>{e.preventDefault();save();}} className="mt-4 space-y-4">
+      <form ref={editorForm} tabIndex={-1} onChangeCapture={()=>{setError(null);setNotice(null);}} onSubmit={e=>{e.preventDefault();save();}} className="mt-4 space-y-4">
         <fieldset disabled={locked||periodPending||!!selected&&selected.status!=='draft'} className="grid gap-4 rounded-lg border border-indigo-300 bg-indigo-50 p-4 sm:grid-cols-2">
           <legend className="px-1 font-semibold">Origen del acuerdo</legend>
           <label>Origen comercial<select aria-label="Origen comercial" className={input} value={terms.commercialOrigin?.kind??''} onChange={e=>{
@@ -305,7 +305,7 @@ export function RecurringServicesPanel({tenantId,initialWorkspace,initialAgreeme
         <label className="block">Referencia de aceptación o contratación<textarea aria-label="Referencia de aceptación o contratación" className={input} rows={3} maxLength={2000} value={terms.acceptanceEvidence} disabled={locked||periodPending} onChange={e=>field('acceptanceEvidence',e.target.value)}/></label>
         <button disabled={locked||periodPending||!workspace} className={`${button} bg-zinc-900 text-white`}>{selected?.status==='active'||selected?.status==='paused'?'Guardar revisión futura':'Guardar borrador'}</button>
       </form>
-      {dirty&&selected?.status!=='draft'?<p className="mt-3 text-sm text-amber-950">Guarda los cambios antes de decidir o registrar periodos.</p>:null}
+      {dirty?<p className="mt-3 text-sm text-amber-950">{selected?.status==='draft'?'Hay cambios sin guardar. Puedes guardar el borrador o completar los datos y activar.':'Guarda los cambios antes de decidir o registrar periodos.'}</p>:null}
       {selected?.status==='draft'?<fieldset ref={decisionSection} tabIndex={-1} disabled={busy||uncertain||periodPending} className="mt-5 space-y-3 border-t border-zinc-300 pt-4">
         <legend className="font-semibold">Activar para facturar</legend>
         <p className="text-sm text-zinc-700">La activación guarda tus cambios y usa la referencia de aceptación registrada en el acuerdo. Después podrás elegir el mes a facturar.</p>

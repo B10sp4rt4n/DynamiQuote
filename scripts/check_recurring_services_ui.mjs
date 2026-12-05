@@ -128,8 +128,8 @@ try {
   await page.getByLabel('Plazo de pago en días',{exact:true}).fill('');assert.equal(await page.getByRole('button',{name:'Ver qué falta para activar',exact:true}).isEnabled(),true);
   assert.match(await page.getByRole('region',{name:'Siguiente paso para facturar',exact:true}).innerText(),/Indica cuántos días hay para pagar/);await page.getByLabel('Plazo de pago en días',{exact:true}).fill('10');
   await page.getByLabel('Servicio iniciado antes de',{exact:true}).fill('2030-01-31');await page.getByLabel('Evidencia del antecedente histórico',{exact:true}).fill('Antecedente sintético');
-  assert.match(await page.getByRole('region',{name:'Siguiente paso para facturar',exact:true}).innerText(),/La fecha de inicio \(31\/01\/2030\) no es anterior/);
-  await page.getByRole('button',{name:'Revisar antecedente del servicio',exact:true}).click();assert.equal(await page.getByLabel('Servicio iniciado antes de',{exact:true}).evaluate(el=>el===document.activeElement),true);await capture('activation-guidance');
+  assert.match(await page.getByRole('region',{name:'Siguiente paso para facturar',exact:true}).innerText(),/El inicio del contrato es el 31\/01\/2030, pero registraste que el servicio comenzó antes del 31\/01\/2030/);
+  await page.getByRole('button',{name:'Revisar «servicio iniciado antes de»',exact:true}).click();assert.equal(await page.getByLabel('Servicio iniciado antes de',{exact:true}).evaluate(el=>el===document.activeElement),true);await capture('activation-guidance');
   await page.getByLabel('Servicio iniciado antes de',{exact:true}).fill('2030-02-01');
   assert.equal(await page.getByRole('button',{name:'Ver qué falta para activar',exact:true}).count(),0);assert.equal(writes.length,1);
   await page.getByLabel('Nombre del servicio',{exact:true}).fill('Cambios sin guardar');assert.equal(await page.getByRole('button',{name:'Guardar y activar',exact:true}).isDisabled(),false);await page.getByLabel('Nombre del servicio',{exact:true}).fill('Servicio sintético');
