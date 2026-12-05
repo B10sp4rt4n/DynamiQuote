@@ -3,6 +3,47 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // digestor-fiscal.ts usa "server-only" -- mock para tests sin runtime de Next.js.
 vi.mock("server-only", () => ({}));
 
+describe('folio estimado de la prefactura administrada',()=>{
+ const originalFetch=global.fetch;
+ afterEach(()=>{clearConfigEnv();global.fetch=originalFetch;vi.restoreAllMocks();});
+ it('reads AF-120 and prints it in the PDF when Digestor returns the internal draft ID as its unassigned folio',async()=>{
+  vi.resetModules();setConfigEnv();
+  const id='11111111-2222-4333-8444-555555555555';
+  const raw={id,folio:id,numbering_managed:true,display_folio:'Por asignar al timbrar',created_at:'2030-12-04T18:00:00Z',
+   missing_fields:[],ready_to_stamp:true,stamp_status:'not_sent',status:'ready_to_stamp',subtotal:100,taxes:16,total:116};
+  const numbering={available:true,year:2030,policy:{prefix:'AF',include_year:false,reset_annually:false,digits:3,next_number:120,revision:4,series:'AF',year:2030,examples:['AF-120','AF-121','AF-122']}};
+  const fetchMock=vi.fn().mockResolvedValueOnce(jsonResponse({access_token:'fixture-token',expires_in:3600}))
+   .mockResolvedValueOnce(jsonResponse(raw)).mockResolvedValueOnce(jsonResponse(numbering));
+  global.fetch=fetchMock as unknown as typeof fetch;
+  const {getBillingDraft,getInvoiceNumbering}=await import('./digestor-fiscal');
+  const remote=await getBillingDraft(id);expect(remote.folio).toBeNull();
+  const next=remote.numberingManaged&&!remote.folio?await getInvoiceNumbering():null;
+  global.fetch=originalFetch; // PDF layout loads its bundled WASM, outside the HTTP fixture.
+  const {recurringPrefacturaDocument}=await import('@/lib/pdf/recurring-prefactura');
+  const {CfdiDocument}=await import('@/lib/pdf/cfdi-document');
+  const {renderToBuffer}=await import('@react-pdf/renderer');const {extractText}=await import('unpdf');
+  const {recurringInvoiceRecordSchema}=await import('@/lib/domain/recurring-invoice');
+  const record=recurringInvoiceRecordSchema.parse({schemaVersion:1,start:'2030-12-01',end:'2031-01-01',revision:2,preparationRevision:1,
+   sourceFingerprint:'a'.repeat(64),catalogVersion:'b'.repeat(64),status:'draft',draftId:id,uuid:null,xmlBase64:null,exchangeRateDate:null,
+   missingFields:[],readyToStamp:true,updatedAt:'2030-12-04T18:00:00Z',updatedBy:'synthetic',totals:{subtotal:100,taxes:16,total:116},
+   input:{currency:'MXN',customerName:'Receptor sintético',customerRfc:'BBB010101BBB',customerRegimen:'601',customerZip:'01000',customerUseCfdi:'G03',
+    emitterName:'Emisor sintético',emitterRfc:'AAA010101AAA',emitterRegimen:'601',placeOfIssue:'01000',paymentMethod:'PPD',paymentForm:'99',notes:'Servicio diciembre 2030.',
+    items:[{sku:'SERVICIO',description:'Servicio mensual',quantity:1,unitPrice:100,satProductCode:'81112501',unitCode:'E48',taxRate:.16}]}});
+  const props=recurringPrefacturaDocument(record,remote,next);expect(props.estimatedFolio).toBe('AF-120');expect(props.cfdi.folio).toBeNull();
+  const pdf=await extractText(new Uint8Array(await renderToBuffer(CfdiDocument(props))),{mergePages:true});
+  expect(String(pdf.text)).toContain('PRÓXIMO FOLIO ESTIMADO');expect(String(pdf.text)).toContain('AF-120');expect(String(pdf.text)).not.toContain(id);
+  expect(fetchMock.mock.calls.slice(1).map(([url,init])=>[url,init.method])).toEqual([
+   [`https://digestor.test/v1/billing/drafts/${id}`,'GET'],['https://digestor.test/v1/billing/invoice-numbering','GET']]);
+  expect(raw.folio).toBe(id);expect(numbering.policy.next_number).toBe(120);
+ });
+ it.each([{managed:true,folio:'119',expected:'119'},{managed:false,folio:'synthetic-id',expected:'synthetic-id'}])('preserves an assigned or legacy folio: %j',async({managed,folio,expected})=>{
+  vi.resetModules();setConfigEnv();global.fetch=vi.fn().mockResolvedValueOnce(jsonResponse({access_token:'fixture-token',expires_in:3600}))
+   .mockResolvedValueOnce(jsonResponse({id:'synthetic-id',numbering_managed:managed,folio,display_folio:managed?'AF-119':'PF-synthetic-id',
+    missing_fields:[],ready_to_stamp:true,stamp_status:'not_sent',status:'ready_to_stamp',subtotal:100,taxes:16,total:116})) as unknown as typeof fetch;
+  const {getBillingDraft}=await import('./digestor-fiscal');expect((await getBillingDraft('synthetic-id')).folio).toBe(expected);
+ });
+});
+
 describe("consulta de timbrado persistido", () => {
   const originalFetch = global.fetch;
   afterEach(() => {
