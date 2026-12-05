@@ -438,6 +438,41 @@ suite('Recurring pilot PostgreSQL and HTTP',()=>{
   const work=await actOnRecurringPreparation(actor,a.id,{action:'takeover',start:'2030-01-31',expectedRevision:0});
   expect(work.periods[0].draft).toMatchObject({revision:1,mode:'manual',status:'pending_review'});
  });
+ it('offers prior invoice keys after a date-only revision, then prepares a reviewed draft without issuing it',async()=>{
+  await db.exec("UPDATE tenants SET fiscal_regime='601',fiscal_zip_code='01000';UPDATE clients SET fiscal_regime='601',zip_code='01000',cfdi_use='G03';");
+  let a=await create({...terms(),lines:[{...terms().lines[0],sku:'TEST-LIC'}]});
+  const reference={schemaVersion:1,termsRevision:1,issuerRfc:'AAA010101AAA',clientId:'synthetic-client',client:{name:'Cliente sintético',rfc:'BBB010101BBB',regime:'601',zip:'01000',use:'G03'},
+   lines:[{lineId:'line-1',sku:'TEST-LIC',description:'Prueba',claveProdServ:'81112501',claveUnidad:'E48',unidad:'Servicio',objetoImp:'02'}],observationPrefix:'Servicio de prueba',
+   source:{system:'Factura sintética anterior',uuid:randomUUID(),folio:'TEST-113',previousClaveProdServ:'81112501',evidence:'Datos históricos para revisión'}};
+  await db.query("INSERT INTO recurring_events(event_id,tenant_id,agreement_id,event_type,actor_id,payload) VALUES($1,$2,$3,'preview.fiscal_reference',$4,$5::jsonb)",[randomUUID(),tenantId,a.id,actor.actorId,JSON.stringify(reference)]);
+  a=await actOnRecurring(actor,{action:'revise',id:a.id,expectedRevision:a.revision,terms:{...a.terms,noticeDays:null}});a=await generate(await state(a,'activate'),'2030-01-31',1);
+  let work=await actOnRecurringPreparation(actor,a.id,{action:'takeover',start:'2030-01-31',expectedRevision:0});
+  expect(work.periods[0].draft!.lines[0].claveProdServ).toBeNull();
+  expect(work.periods[0].fiscalSuggestion).toEqual({sourceFolio:'TEST-113',lines:[{lineId:'line-1',claveProdServ:'81112501',claveUnidad:'E48',unidad:'Servicio'}]});
+  const selected={...work.periods[0].draft!.lines[0],claveProdServ:'81112501',claveUnidad:'E48',unidad:'Servicio'};
+  work=await actOnRecurringPreparation(actor,a.id,{action:'save_and_approve',start:'2030-01-31',expectedRevision:1,vatRate:'0.16',lines:[selected],notes:'Periodo revisado',paymentMethod:'PUE',paymentForm:'03'});
+  expect(work.periods[0].draft).toMatchObject({status:'approved',revision:2});expect(f.create).not.toHaveBeenCalled();
+  const invoice=await actOnRecurringInvoice(actor,a.id,{action:'prepare',start:'2030-01-31',expectedRevision:0,preparationRevision:2});
+  expect(invoice.invoice?.status).toBe('draft');expect(f.create).toHaveBeenCalledOnce();expect(f.stamp).not.toHaveBeenCalled();expect(mail.send).not.toHaveBeenCalled();
+ });
+ it.each(['service','recipient','issuer'] as const)('does not suggest prior keys when the %s no longer matches',async changed=>{
+  const t={...terms(),lines:[{...terms().lines[0],sku:'TEST-LIC'}]};let a=await create(t);
+  const ref={schemaVersion:1,termsRevision:1,issuerRfc:'AAA010101AAA',clientId:'synthetic-client',client:{name:'Cliente sintético',rfc:'BBB010101BBB',regime:'601',zip:'01000',use:'G03'},
+   lines:[{lineId:'line-1',sku:'TEST-LIC',description:'Prueba',claveProdServ:'81112501',claveUnidad:'E48',objetoImp:'02'}],observationPrefix:'Servicio',source:{system:'Factura sintética',uuid:randomUUID(),folio:'TEST-1',previousClaveProdServ:'81112501',evidence:'Prueba'}};
+  await db.query("INSERT INTO recurring_events(event_id,tenant_id,agreement_id,event_type,actor_id,payload) VALUES($1,$2,$3,'preview.fiscal_reference',$4,$5::jsonb)",[randomUUID(),tenantId,a.id,actor.actorId,JSON.stringify(ref)]);
+  a=await actOnRecurring(actor,{action:'revise',id:a.id,expectedRevision:a.revision,terms:{...a.terms,...(changed==='service'?{lines:[{...a.terms.lines[0],description:'Otro servicio'}]}:{noticeDays:null})}});
+  if(changed==='recipient')await db.query("UPDATE clients SET rfc='XXX010101XXX' WHERE client_id='synthetic-client'");
+  if(changed==='issuer')await db.query("UPDATE tenants SET rfc='CCC010101CCC' WHERE tenant_id=$1",[tenantId]);
+  a=await generate(await state(a,'activate'),'2030-01-31',1);
+  const work=await actOnRecurringPreparation(actor,a.id,{action:'takeover',start:'2030-01-31',expectedRevision:0});expect(work.periods[0].fiscalSuggestion).toBeUndefined();
+  if(changed==='issuer')await db.query("UPDATE tenants SET rfc='AAA010101AAA' WHERE tenant_id=$1",[tenantId]);
+ });
+ it('does not persist edits or approval when a combined save and validation is incomplete',async()=>{
+  const a=await generate(await state(await create(),'activate'),'2030-01-31',1);
+  const work=await actOnRecurringPreparation(actor,a.id,{action:'takeover',start:'2030-01-31',expectedRevision:0}),draft=work.periods[0].draft!;
+  await expect(actOnRecurringPreparation(actor,a.id,{action:'save_and_approve',start:draft.start,expectedRevision:draft.revision,vatRate:draft.vatRate,lines:draft.lines,notes:'No debe guardarse',paymentMethod:'PUE',paymentForm:'03'})).rejects.toMatchObject({status:422});
+  expect((await getRecurringPreparation(actor,a.id)).periods[0].draft).toEqual(draft);
+ });
  it('requires a reviewed payment method and form before validating a complete draft',async()=>{
   const {a}=await enablePreparation();let work=await actOnRecurringPreparation(actor,a.id,{action:'takeover',start:'2030-01-31',expectedRevision:1});
   const lines=work.periods[0].draft!.lines.map(l=>({...l,sku:'NP 01',claveProdServ:'81112501',claveUnidad:'E48'}));

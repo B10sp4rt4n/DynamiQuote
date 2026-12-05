@@ -24,10 +24,24 @@ export function RecurringPreparationPanel({tenantId,agreementId,revision,locked,
  async function act(action:PreparationAction){setBusy(true);setError(null);setNotice(null);setPreview(null);
   try{const response=await fetch(endpoint,{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(action)}),result=await response.json();
    if(!response.ok){if(response.status>=500)setUncertain(true);if([401,403,404].includes(response.status)){setData(null);setEdit(null);}throw Error(result.error??'No se pudo guardar');}accept(result);
-   setNotice(action.action==='save'?'Ajustes guardados sólo para este periodo. El previo requiere validación.':action.action==='takeover'?'Tomaste control del periodo. La automatización conservará tus ajustes.':action.action==='approve'?'Previo validado. No se timbró ni se envió.':action.action==='reset'?'Borrador rehecho desde el acuerdo; revisa antes de validar.':'Configuración guardada. Los periodos que ya correspondan quedan preparados para revisión.');
+   setNotice(action.action==='save'?'Ajustes guardados sólo para este periodo. El previo requiere validación.':action.action==='save_and_approve'||action.action==='approve'?'Periodo validado. Continúa con «Generar prefactura».':action.action==='takeover'?'Tomaste control del periodo. La automatización conservará tus ajustes.':action.action==='reset'?'Borrador rehecho desde el acuerdo; revisa antes de validar.':'Configuración guardada. Los periodos que ya correspondan quedan preparados para revisión.');
   }catch(e){if(e instanceof TypeError||e instanceof SyntaxError)setUncertain(true);setError(e instanceof Error?e.message:'Consulta el resultado antes de repetir');}finally{setBusy(false);}}
  const period=data?.periods.find(p=>p.start===selected),editable=!!edit&&edit.mode==='manual'&&edit.status==='pending_review'&&!period?.invoiceLinked&&!period?.invoicePrepared;
  const blocked=busy||locked||uncertain,periodBlocked=blocked||!!period?.invoicePrepared;
+ const missingFiscal=edit?.lines.filter(line=>!line.sku?.trim()||!line.claveProdServ||!line.claveUnidad)??[];
+ const suggestion=period?.fiscalSuggestion;
+ const canApplySuggestion=!!edit&&!!suggestion&&edit.lines.some(line=>{const saved=period?.draft?.lines.find(item=>item.lineId===line.lineId);
+  return !!saved&&line.sku===saved.sku&&line.description===saved.description&&(!line.claveProdServ||!line.claveUnidad)&&suggestion.lines.some(item=>item.lineId===line.lineId);});
+ function useFiscalSuggestion(){
+  if(!edit||!period?.draft||!suggestion)return;
+  const original=period.draft.lines;
+  setEdit({...edit,lines:edit.lines.map(line=>{
+   const saved=original.find(item=>item.lineId===line.lineId),suggested=suggestion.lines.find(item=>item.lineId===line.lineId);
+   return saved&&suggested&&line.sku===saved.sku&&line.description===saved.description
+    ?{...line,claveProdServ:line.claveProdServ||suggested.claveProdServ,claveUnidad:line.claveUnidad||suggested.claveUnidad,unidad:line.unidad||suggested.unidad}:line;
+  })});
+  setDirty(true);setPreview(null);setError(null);setNotice(`Revisa las claves de ${suggestion.sourceFolio}, las cantidades y los precios antes de validar.`);
+ }
  function update(index:number,key:keyof PreparationLine,value:string|null){if(!edit)return;setEdit({...edit,lines:edit.lines.map((l,i)=>i===index?{...l,[key]:value}:l)});setDirty(true);setPreview(null);}
  async function openPreview(){setBusy(true);setError(null);try{
   const response=await fetch(`/api/recurring-services/${encodeURIComponent(agreementId)}/preview?${new URLSearchParams({start:selected})}`,{headers,cache:'no-store'});
@@ -67,13 +81,16 @@ export function RecurringPreparationPanel({tenantId,agreementId,revision,locked,
     </div>}
     {edit?<>
      <p className="text-sm">Los ajustes de abajo corresponden sólo a este periodo. Cambiar condiciones permanentes requiere guardar una revisión futura del acuerdo. «Rehacer desde el acuerdo» reemplaza los ajustes del mes.</p>
+     {missingFiscal.length?<div className="rounded-lg border border-amber-400 bg-amber-50 p-3"><p className="font-semibold">Faltan las claves fiscales de {missingFiscal.length===1?'una partida':`${missingFiscal.length} partidas`}.</p><p className="text-sm">Completa la clave de producto y la unidad SAT para continuar con la prefactura.</p>
+      {editable&&suggestion&&canApplySuggestion?<><p className="mt-2 text-sm">Encontramos estos datos en la factura anterior {suggestion.sourceFolio}. Se copiarán sólo a los campos vacíos para que los revises:</p><ul className="mt-1 text-sm">{suggestion.lines.map(line=><li key={line.lineId}>{edit.lines.find(item=>item.lineId===line.lineId)?.description}: {line.claveProdServ} · {line.claveUnidad}</li>)}</ul><button type="button" className={`${button} mt-2 bg-blue-900 text-white`} disabled={blocked} onClick={useFiscalSuggestion}>Usar estas claves para revisión</button></>:null}
+     </div>:null}
      <fieldset disabled={periodBlocked||!editable} className="space-y-3">
       {edit.lines.map((line,index)=><div key={line.lineId} className="space-y-2 rounded-lg border border-zinc-300 p-3">
        <div className="grid gap-3 md:grid-cols-2"><label>Número de parte<input className={input} aria-label={`Número de parte ${index+1}`} value={line.sku??''} onChange={e=>update(index,'sku',e.target.value||null)}/></label>
        <label>Descripción<input className={input} aria-label={`Descripción del periodo ${index+1}`} value={line.description} onChange={e=>update(index,'description',e.target.value)}/></label>
        <label>Cantidad<input className={input} inputMode="decimal" aria-label={`Cantidad del periodo ${index+1}`} value={line.quantity} onChange={e=>update(index,'quantity',e.target.value)}/></label>
        <label>Precio unitario<input className={input} inputMode="decimal" aria-label={`Precio del periodo ${index+1}`} value={line.unitPrice} onChange={e=>update(index,'unitPrice',e.target.value)}/></label></div>
-       <details><summary className="min-h-11 cursor-pointer py-2">Datos fiscales de la partida</summary><div className="grid gap-3 md:grid-cols-2">
+       <details open={!line.claveProdServ||!line.claveUnidad||undefined}><summary className="min-h-11 cursor-pointer py-2">Datos fiscales de la partida</summary><div className="grid gap-3 md:grid-cols-2">
         <label>Clave ProdServ<input className={input} value={line.claveProdServ??''} onChange={e=>update(index,'claveProdServ',e.target.value||null)}/></label>
         <label>ClaveUnidad<input className={input} value={line.claveUnidad??''} onChange={e=>update(index,'claveUnidad',e.target.value||null)}/></label>
         <label>Unidad<input className={input} value={line.unidad??''} onChange={e=>update(index,'unidad',e.target.value||null)}/></label>
@@ -89,9 +106,10 @@ export function RecurringPreparationPanel({tenantId,agreementId,revision,locked,
       <button type="button" className={`${button} bg-zinc-900 text-white`} disabled={!dirty} onClick={()=>void act({action:'save',start:selected,expectedRevision:edit.revision,vatRate:edit.vatRate,lines:edit.lines,notes:edit.notes,paymentMethod:edit.paymentMethod,paymentForm:edit.paymentForm})}>Guardar ajustes de este periodo</button>
      </fieldset>
      <p>Subtotal antes de impuestos: <strong>{subtotal} {period.currency}</strong> · IVA {edit.vatRate==='0.16'?'16%':'0%'}</p>
-     {dirty?<p className="font-semibold text-amber-950">Guarda los cambios para actualizar el previo y poder validarlo.</p>:null}
+     {dirty?<p className="font-semibold text-amber-950">Revisa los cambios y guárdalos para continuar.</p>:null}
      <div className="flex flex-wrap items-center gap-3"><button type="button" className={button} disabled={busy||dirty||uncertain} onClick={()=>void openPreview()}>Ver previo del periodo</button>
       {preview?<a className="font-semibold text-blue-900 underline" href={preview} target="_blank" rel="noreferrer">Abrir previo guardado</a>:null}
+      {dirty&&editable&&!period.sourceChanged?<button type="button" className={`${button} bg-blue-900 text-white`} disabled={blocked} onClick={()=>void act({action:'save_and_approve',start:selected,expectedRevision:edit.revision,vatRate:edit.vatRate,lines:edit.lines,notes:edit.notes,paymentMethod:edit.paymentMethod,paymentForm:edit.paymentForm})}>Guardar y validar este periodo</button>:null}
       {!period.invoiceLinked?<button type="button" className={button} disabled={blocked||dirty||period.sourceChanged||edit.status==='approved'} onClick={()=>void act({action:'approve',start:selected,expectedRevision:edit.revision})}>Validar este previo</button>:null}
      </div><p className="text-sm">Validar conserva tu revisión del borrador. No timbra ni envía la factura.</p>
      <RecurringInvoicePanel key={selected} tenantId={tenantId} agreementId={agreementId} start={selected} preparationRevision={edit.revision}

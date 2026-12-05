@@ -72,12 +72,13 @@ try {
        lines:[{...agreement.terms.lines[0],claveProdServ:'81112501',claveUnidad:'E48',unidad:'Servicio',objetoImp:'02'}],notes:'Servicio enero 2030.',sourceFingerprint:'a'.repeat(64),updatedAt:'2030-01-31T14:00:00Z',updatedBy:'system:recurring-preparation',approvedAt:null,approvedBy:null};
      }else{
       assert.equal(body.expectedRevision,prepared.revision);prepared={...prepared,revision:prepared.revision+1,updatedBy:'synthetic-operator'};
-      if(body.action==='takeover')prepared={...prepared,mode:'manual',status:'pending_review',approvedAt:null,approvedBy:null};
-      if(body.action==='save')prepared={...prepared,lines:body.lines,notes:body.notes,vatRate:body.vatRate,paymentMethod:body.paymentMethod,paymentForm:body.paymentForm};
-      if(body.action==='approve')prepared={...prepared,status:'approved',approvedAt:'2030-01-31T16:00:00Z',approvedBy:'synthetic-operator'};
+      if(body.action==='takeover')prepared={...prepared,mode:'manual',status:'pending_review',approvedAt:null,approvedBy:null,lines:prepared.lines.map(line=>({...line,claveProdServ:null,claveUnidad:null}))};
+      if(body.action==='save'||body.action==='save_and_approve')prepared={...prepared,lines:body.lines,notes:body.notes,vatRate:body.vatRate,paymentMethod:body.paymentMethod,paymentForm:body.paymentForm};
+      if(body.action==='approve'||body.action==='save_and_approve')prepared={...prepared,status:'approved',approvedAt:'2030-01-31T16:00:00Z',approvedBy:'synthetic-operator'};
      }
     }
-    return route.fulfill({json:{policy:preparationPolicy,policyRevision,schedulerEnabled:true,periods:(agreement?.periods??[]).map(p=>({...p,invoiceLinked:billingLinked,invoicePrepared:!!monthlyInvoice&&!['discarded','prepare_failed'].includes(monthlyInvoice.status),draft:prepared,sourceChanged:false,subtotal:prepared?.lines[0].quantity==='3'?'375.75':'250.50',currency:'MXN'}))}});
+    return route.fulfill({json:{policy:preparationPolicy,policyRevision,schedulerEnabled:true,periods:(agreement?.periods??[]).map(p=>({...p,invoiceLinked:billingLinked,invoicePrepared:!!monthlyInvoice&&!['discarded','prepare_failed'].includes(monthlyInvoice.status),draft:prepared,sourceChanged:false,subtotal:prepared?.lines[0].quantity==='3'?'375.75':'250.50',currency:'MXN',
+     ...(prepared?.mode==='manual'&&!prepared.lines[0].claveProdServ?{fiscalSuggestion:{sourceFolio:'QA-113',lines:[{lineId:prepared.lines[0].lineId,claveProdServ:'81112501',claveUnidad:'E48',unidad:'Servicio'}]}}:{})}))}});
    }
    if(url.pathname.endsWith('/billing')) {
     if(req.method()==='POST'){const body=req.postDataJSON();billingWrites.push(body);assert.equal(body.action,'link');assert.equal(body.start,'2030-01-31');assert.equal(body.expectedUuid,invoiceUuid);billingLinked=true;}
@@ -154,8 +155,10 @@ try {
   assert.equal(await page.getByRole('button',{name:'Validar este previo',exact:true}).isDisabled(),true);
   await page.getByRole('button',{name:'Guardar ajustes de este periodo',exact:true}).click();
   assert.equal(prepared.lines[0].quantity,'3');assert.equal(agreement.terms.lines[0].quantity,'2');assert.equal(prepared.lines[0].sku,'NP EXACTO 01');await capture('manual-takeover');
-  await page.getByRole('button',{name:'Validar este previo',exact:true}).click();await page.getByText('Previo validado · sin timbrar ni enviar',{exact:true}).waitFor();await capture('prepared-reviewed');
+  await page.getByText('Encontramos estos datos en la factura anterior QA-113.',{exact:false}).waitFor();await page.getByRole('button',{name:'Usar estas claves para revisión',exact:true}).click();
+  await page.getByRole('button',{name:'Guardar y validar este periodo',exact:true}).click();await page.getByText('Previo validado · sin timbrar ni enviar',{exact:true}).waitFor();await capture('prepared-reviewed');
   assert.equal(preparationWrites.length,4);
+  assert.equal(preparationWrites[3].action,'save_and_approve');assert.equal(preparationWrites[3].lines[0].claveProdServ,'81112501');
   await page.getByRole('button',{name:'Generar prefactura',exact:true}).click();await page.getByText('Prefactura lista para revisión',{exact:true}).waitFor();
   assert.equal(invoiceWrites.length,1);assert.equal(invoiceWrites[0].action,'prepare');
   assert.equal(await page.getByRole('link',{name:'Ver prefactura PDF',exact:true}).getAttribute('href'),`/api/recurring-services/${agreement.id}/invoice?start=2030-01-31&document=pdf`);
