@@ -84,5 +84,19 @@ it('keeps the subscription prefactura in the CFDI column layout without inventin
  expect(JSON.stringify({record,remote,numbering})).toBe(before);
  expect(()=>recurringPrefacturaDocument(record,{...remote,total:1},numbering)).toThrow('La prefactura cambió');
  expect(()=>recurringPrefacturaDocument(record,{...remote,stampStatus:'stamped'},numbering)).toThrow('La prefactura cambió');
+ expect(()=>recurringPrefacturaDocument(record,{...remote,placeOfIssue:'22000'},numbering)).toThrow('El código postal de expedición cambió');
  expect(recurringPrefacturaDocument(record,{...remote,folio:'119',displayFolio:'QA-119'},numbering)).toMatchObject({cfdi:{folio:'QA-119'},estimatedFolio:null});
+ const at='2026-12-05T01:49:13Z';
+ for(const [cp,local] of [['11000','2026-12-04T19:49:13'],['22000','2026-12-04T17:49:13'],['77000','2026-12-04T20:49:13']]){
+  const candidate=recurringPrefacturaDocument({...record,input:{...record.input,placeOfIssue:cp}},
+   {...remote,createdAt:at,preparedAtLocal:local},numbering);
+  const pdf=await extractText(new Uint8Array(await renderToBuffer(CfdiDocument(candidate))),{mergePages:true});
+  expect(candidate.preparationUsesUtc).toBe(false);
+  expect(String(pdf.text)).toContain(`04/12/2026 ${local.slice(11)}`);
+ }
+ const uncertain=recurringPrefacturaDocument(record,{...remote,createdAt:at,preparedAtLocal:null},numbering);
+ const unknownPdf=await extractText(new Uint8Array(await renderToBuffer(CfdiDocument(uncertain))),{mergePages:true});
+ expect(uncertain.preparationUsesUtc).toBe(true);
+ expect(String(unknownPdf.text)).toContain('FECHA DE PREPARACIÓN (UTC)');
+ expect(String(unknownPdf.text)).toMatch(/05\/12\/2026,?\s+01:49:13/);
 });

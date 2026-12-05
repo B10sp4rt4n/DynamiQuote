@@ -84,13 +84,13 @@ function formatCurrency(value: number, currency: string, unit = false): string {
   return new Intl.NumberFormat("es-MX", { currency, style: "currency", maximumFractionDigits: unit ? 6 : 2 }).format(value);
 }
 
-export function formatCfdiDate(iso: string): string {
+export function formatCfdiDate(iso: string, timeZone = 'America/Mexico_City'): string {
   // En XML sin offset se conserva su hora local fiscal, sin asumir UTC.
   const local = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?$/.exec(iso);
   if (local) return `${local[3]}/${local[2]}/${local[1]} ${local[4]}:${local[5]}${local[6] ? ":" + local[6] : ""}`;
   const parsed = new Date(iso);
   if (Number.isNaN(parsed.getTime())) return iso;
-  return new Intl.DateTimeFormat("es-MX", { timeZone: "America/Mexico_City", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).format(parsed);
+  return new Intl.DateTimeFormat("es-MX", { timeZone, day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).format(parsed);
 }
 
 type CfdiDocumentProps = {
@@ -103,9 +103,10 @@ type CfdiDocumentProps = {
   previewTitle?: string;
   draft?: boolean;
   estimatedFolio?: string | null;
+  preparationUsesUtc?: boolean;
 };
 
-export function CfdiDocument({ cfdi, proposalNumber, qrDataUrl, fiscalStatus, commercialNotes, preview = false, previewTitle, draft = false, estimatedFolio }: CfdiDocumentProps) {
+export function CfdiDocument({ cfdi, proposalNumber, qrDataUrl, fiscalStatus, commercialNotes, preview = false, previewTitle, draft = false, estimatedFolio, preparationUsesUtc = false }: CfdiDocumentProps) {
   const unsigned = preview || draft;
   const reference = cfdi.folio ?? estimatedFolio ?? proposalNumber;
   return (
@@ -128,8 +129,8 @@ export function CfdiDocument({ cfdi, proposalNumber, qrDataUrl, fiscalStatus, co
             {cfdi.serie ? <Text style={styles.mutedLine}>Serie: {cfdi.serie}</Text> : null}
             <Text style={styles.metaLabel}>{cfdi.folio ? 'Folio' : estimatedFolio ? 'Próximo folio estimado' : 'Referencia'}</Text>
             <Text style={[styles.folio, { fontSize: reference.length > 22 ? 8.2 : reference.length > 12 ? 12 : 21 }]} hyphenationCallback={noHyphenation}>{folioLines(reference)}</Text>
-            <Text style={styles.metaLabel}>{draft?'Fecha de preparación':previewTitle?'Fecha del previo':'Fecha de emisión'}</Text>
-            <Text style={styles.partyLine}>{formatCfdiDate(cfdi.fecha)}</Text>
+            <Text style={styles.metaLabel}>{draft?(preparationUsesUtc?'Fecha de preparación (UTC)':'Fecha de preparación'):previewTitle?'Fecha del previo':'Fecha de emisión'}</Text>
+            <Text style={styles.partyLine}>{formatCfdiDate(cfdi.fecha, draft && preparationUsesUtc ? 'UTC' : undefined)}</Text>
           </View>
         </View>
         <View style={styles.partiesRow} wrap={false}>
