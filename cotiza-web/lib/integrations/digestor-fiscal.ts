@@ -199,6 +199,16 @@ type RawDraft = {
   total: number;
 };
 
+// Digestor's BillingDraft.created_at is stored as UTC without tzinfo. Its API
+// serializes those legacy values without an offset; attach UTC at this boundary
+// so they are not mistaken for CFDI wall-clock dates. Explicit offsets win.
+function digestorCreationInstant(value: string | null): string | null {
+  if (value === null) return null;
+  return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(value)
+    ? `${value}Z`
+    : value;
+}
+
 function mapDraft(raw: RawDraft): DigestorFiscalDraft {
   // Digestor uses the draft ID as a placeholder until its managed folio is reserved.
   const folio = raw.numbering_managed && raw.folio === raw.id ? null : raw.folio;
@@ -206,7 +216,7 @@ function mapDraft(raw: RawDraft): DigestorFiscalDraft {
     ...(raw.display_folio !== undefined ? {displayFolio:raw.display_folio} : {}),
     ...(raw.numbering_managed !== undefined ? {numberingManaged:raw.numbering_managed} : {}),
     ...(folio !== undefined ? {folio} : {}),
-    ...(raw.created_at !== undefined ? {createdAt:raw.created_at} : {}),
+    ...(raw.created_at !== undefined ? {createdAt:digestorCreationInstant(raw.created_at)} : {}),
     ...(Array.isArray(raw.items)?{items:raw.items.map(item=>({sku:item.sku??null,description:item.description,quantity:item.quantity,unitPrice:item.unit_price}))}:{}),
     id: raw.id,
     missingFields: raw.missing_fields ?? [],
