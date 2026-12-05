@@ -22,15 +22,39 @@ it('takes an incomplete saved agreement to its missing field rather than an unus
  await act(async()=>button('Facturar periodos').click());
  expect(window.location.hash).toBe('#detalle-acuerdo');expect(host.textContent).toContain('Completa estos 3 datos');
  expect(button('Registrar y continuar a factura')).toBeUndefined();expect(host.querySelector('#facturacion-periodos')).toBeNull();
- await act(async()=>button('Cuándo se factura: al inicio o al terminar el mes').click());
- expect(document.activeElement).toBe(host.querySelector('[aria-label="Momento del cobro"]'));
- expect(button('Activar acuerdo').disabled).toBe(false);await act(async()=>button('Activar acuerdo').click());expect(host.textContent).toContain('Completa:');expect(fetcher).not.toHaveBeenCalled();
+ await act(async()=>button('Indica si se factura al inicio o al terminar el periodo').click());
+ expect(document.activeElement).toBe(host.querySelector('[aria-label="Cuándo se factura el periodo"]'));
+ expect(button('Ver qué falta para activar').disabled).toBe(false);await act(async()=>button('Ver qué falta para activar').click());expect(document.activeElement).toBe(host.querySelector('[aria-label="Siguiente paso para facturar"]'));expect(fetcher).not.toHaveBeenCalled();
 });
 it('explains inconsistent saved dates before activation instead of waiting for a server rejection',async()=>{
  const view=agreement();view.status='draft';view.terms={...view.terms,effectiveFrom:'2030-02-28'};
  await act(async()=>root.render(<RecurringServicesPanel tenantId="synthetic" initialWorkspace={{...workspace(),agreements:[view]}}/>));await act(async()=>button('Abrir acuerdo').click());
- expect(host.textContent).toContain('Las condiciones deben estar vigentes');await act(async()=>button('Revisar fechas del acuerdo').click());
+ expect(host.textContent).toContain('Las condiciones empiezan después del primer periodo');await act(async()=>button('Ir al primer dato pendiente').click());
  expect(document.activeElement).toBe(input('Condiciones vigentes desde'));expect(fetcher).not.toHaveBeenCalled();
+});
+it('updates missing data live and explains contradictory dates with links to the fields',async()=>{
+ const view=agreement();view.status='draft';view.terms={...view.terms,startsOn:null,endsOn:'2031-01-01',anchorDay:1,dueDays:null,effectiveFrom:'2030-01-01',trackingStartsOn:'2030-01-01',commercialOrigin:{kind:'existing_service',serviceReference:'HISTORICO',originalSaleReference:''},serviceHistory:{startedBefore:'2024-01-01',evidence:'Servicio anterior a 2024'}};view.missing=['Días de pago'];
+ await act(async()=>root.render(<RecurringServicesPanel tenantId="synthetic" initialWorkspace={{...workspace(),agreements:[view]}}/>));await act(async()=>button('Abrir acuerdo').click());
+ expect(input('Último día del contrato').value).toBe('2030-12-31');
+ await change('Inicio del contrato','2024-01-01');await change('Último día del contrato','2030-12-15');
+ expect(host.textContent).toContain('La fecha de inicio (01/01/2024) no es anterior a la fecha del antecedente (01/01/2024)');
+ expect(host.textContent).toContain('El último día del contrato debe completar un periodo');
+ await act(async()=>button('Revisar antecedente del servicio').click());expect(document.activeElement).toBe(input('Servicio iniciado antes de'));
+ await act(async()=>button('Ver qué falta para activar').click());expect(fetcher).not.toHaveBeenCalled();
+ await act(async()=>button('Guardar borrador').click());expect(fetcher).not.toHaveBeenCalled();expect(host.textContent).toContain('Si no conoces el día exacto');
+ await change('Inicio del contrato','');await change('Último día del contrato','2030-12-31');await change('Plazo de pago en días','0');
+ expect(host.textContent).not.toContain('La fecha de inicio (');expect(host.textContent).not.toContain('El último día del contrato debe completar');expect(host.querySelector('[role="alert"]')).toBeNull();
+ expect(host.textContent).not.toContain('Para activar falta:');expect(host.textContent).toContain('Los datos necesarios están completos.');
+ fetcher.mockResolvedValueOnce({ok:true,json:async()=>({agreement:{...view,status:'active',revision:3}})});
+ await act(async()=>button('Guardar y activar').click());
+ expect(JSON.parse(fetcher.mock.calls[0][1].body).terms).toMatchObject({startsOn:null,endsOn:'2031-01-01',dueDays:0});
+});
+it('converts the displayed last day to the stored first day without service, including leap day',async()=>{
+ const view=agreement();view.status='draft';view.terms={...view.terms,endsOn:'2031-01-31'};
+ await act(async()=>root.render(<RecurringServicesPanel tenantId="synthetic" initialWorkspace={{...workspace(),agreements:[view]}}/>));await act(async()=>button('Abrir acuerdo').click());
+ expect(input('Último día del contrato').value).toBe('2031-01-30');await change('Último día del contrato','2032-02-29');
+ fetcher.mockResolvedValueOnce({ok:true,json:async()=>({agreement:view})});await act(async()=>button('Guardar borrador').click());
+ expect(JSON.parse(fetcher.mock.calls[0][1].body).terms.endsOn).toBe('2032-03-01');
 });
 it('registers only one period by default and opens its invoice preparation without issuing a document',async()=>{
  await open();expect(input('Número de periodos').value).toBe('1');
@@ -102,7 +126,7 @@ it('uses server-loaded data and prevents planning over unsaved terms',async()=>{
 it('focuses the account picker from the guide and saves the chosen account identifier',async()=>{
  const view=agreement();view.status='draft';view.terms={...view.terms,clientId:null};
  await act(async()=>root.render(<RecurringServicesPanel tenantId="synthetic" initialWorkspace={{...workspace(),agreements:[view],clients:[...workspace().clients,{id:'other-client',name:'Segundo cliente'}]}}/>));
- await act(async()=>button('Abrir acuerdo').click());await act(async()=>button('Cliente').click());
+ await act(async()=>button('Abrir acuerdo').click());await act(async()=>button('Selecciona la cuenta').click());
  const account=host.querySelector<HTMLInputElement>('[role="combobox"]')!;expect(document.activeElement).toBe(account);
  await act(async()=>[...host.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(option=>option.textContent==='Segundo cliente')!.click());
  expect(account.value).toBe('Segundo cliente');expect(host.querySelector('[role="listbox"]')).toBeNull();expect(fetcher).not.toHaveBeenCalled();
@@ -135,7 +159,7 @@ it('saves invoice-only delivery to the explicitly assigned client administrator 
 });
 it('blocks writes after an uncertain result and recovers the committed state',async()=>{await open();fetcher.mockRejectedValueOnce(new TypeError('Network interrupted'));await act(async()=>button('Registrar y continuar a factura').click());expect(button('Registrar y continuar a factura').disabled).toBe(true);expect(button('Nuevo acuerdo').disabled).toBe(true);fetcher.mockResolvedValueOnce({ok:true,json:async()=>({agreement:{...agreement(),status:'paused',revision:3}})});await act(async()=>button('Consultar resultado antes de continuar').click());expect(host.textContent).toContain('SR-0000000001 · Pausado');expect(button('Registrar y continuar a factura').disabled).toBe(true);expect(button('Nuevo acuerdo').disabled).toBe(false);expect(fetcher.mock.calls[0][0]).toBe('/api/recurring-services');expect(JSON.parse(fetcher.mock.calls[0][1].body).action).toBe('generate');expect(fetcher.mock.calls[1][1].headers['X-Tenant-Context']).toBe('synthetic');});
 it('clears displayed customer terms after access is revoked',async()=>{await open();fetcher.mockResolvedValueOnce({ok:false,status:404,json:async()=>({error:'Piloto no disponible'})});await act(async()=>button('Registrar y continuar a factura').click());expect(input('Nombre del servicio').value).toBe('');expect(button('Guardar borrador').disabled).toBe(true);expect(host.textContent).not.toContain('Cliente sintético');});
-it('shows saved contractual renewal dates and the existing customer route without a write',async()=>{await open();expect(host.textContent).toContain('Renovación · próximos 30 días');expect(host.textContent).toContain('Último día del contrato: 30/01/2031');expect(host.textContent).toContain('Preaviso: 01/01/2031');expect(host.textContent).toContain('America/Mexico_City');expect(host.querySelector('a[href="/clientes/synthetic-client"]')?.textContent).toBe('Ver ficha del cliente');expect(fetcher).not.toHaveBeenCalled();await change('Fin exclusivo (primer día fuera del contrato)','2035-01-31');expect(host.textContent).toContain('Último día del contrato: 30/01/2031');});
+it('shows saved contractual renewal dates and the existing customer route without a write',async()=>{await open();expect(host.textContent).toContain('Renovación · próximos 30 días');expect(host.textContent).toContain('Último día del contrato: 30/01/2031');expect(host.textContent).toContain('Preaviso: 01/01/2031');expect(host.textContent).toContain('America/Mexico_City');expect(host.querySelector('a[href="/clientes/synthetic-client"]')?.textContent).toBe('Ver ficha del cliente');expect(fetcher).not.toHaveBeenCalled();await change('Último día del contrato','2035-01-30');expect(host.textContent).toContain('Último día del contrato: 30/01/2031');});
 it('keeps expired contracts visible and does not claim automatic extension',async()=>{const view=agreement();view.terms={...view.terms,autoRenew:true};view.renewalReview=reviewRecurringRenewal(view.terms,view.status,new Date('2031-02-01T18:00:00Z'));await act(async()=>root.render(<RecurringServicesPanel tenantId="synthetic" initialWorkspace={{...workspace(),agreements:[view]}}/>));expect(host.textContent).toContain('Vigencia contractual cumplida · revisar continuidad');expect(host.textContent).toContain('Renovación automática pactada; confirmar continuidad y condiciones.');expect(button('Abrir acuerdo')).toBeTruthy();expect(fetcher).not.toHaveBeenCalled();});
 it('submits the annual contract and invoice frequency as explicit independent choices',async()=>{
  await act(async()=>root.render(<RecurringServicesPanel tenantId="synthetic" initialWorkspace={workspace()}/>));

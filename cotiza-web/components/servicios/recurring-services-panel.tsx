@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { assertActivatable, assertSubscriptionPilot, boundary, defaultRecurringDocumentPolicy, hasRecurringDocuments, missingTerms, PRICE_CHANGE_COMMERCIAL_NOTE, recurringOriginLabels, subscriptionMode, todayInZone, type RecurringAction, type RecurringBillingContact, type RecurringDocumentPolicy, type RecurringTerms, type RecurringView, type RecurringWorkspace } from "@/lib/domain/recurring-services";
+import { assertActivatable, assertSubscriptionPilot, boundary, defaultRecurringDocumentPolicy, hasRecurringDocuments, isBoundary, missingTerms, PRICE_CHANGE_COMMERCIAL_NOTE, recurringCalendarStart, recurringOriginLabels, recurringTermsSchema, subscriptionMode, todayInZone, validDate, type RecurringAction, type RecurringBillingContact, type RecurringDocumentPolicy, type RecurringTerms, type RecurringView, type RecurringWorkspace } from "@/lib/domain/recurring-services";
 import { RecurringRenewalNotice } from "./recurring-renewal-notice";
 import { RecurringBillingPanel } from "./recurring-billing-panel";
 import { RecurringClientPicker } from "./recurring-client-picker";
@@ -14,8 +14,55 @@ const cadenceLabels={monthly:"Facturación mensual",annual:"Facturación anual",
 function emptyTerms():RecurringTerms {return {title:"",clientId:null,contractKind:null,startsOn:null,endsOn:null,autoRenew:null,noticeDays:null,cadence:null,basis:null,anchorDay:null,timezone:"America/Mexico_City",dueDays:null,currency:null,effectiveFrom:null,acceptanceEvidence:"",lines:[]};}
 function day(value:string) {const [y,m,d]=value.split('-');return `${d}/${m}/${y}`;}
 function month(value:string) {return new Intl.DateTimeFormat('es-MX',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(`${value}T00:00:00Z`));}
-const termInputs:Record<string,string>={'Cliente':'Buscar cuenta','Modalidad contractual':'Plazo contractual','Inicio':'Inicio del contrato','Inicio de seguimiento':'Inicio del seguimiento en Cotiza','Fecha del antecedente histórico':'Servicio iniciado antes de','Evidencia del antecedente histórico':'Evidencia del antecedente histórico','Fin del contrato fijo':'Fin exclusivo (primer día fuera del contrato)','Renovación pactada':'Renovación pactada','Periodicidad':'Frecuencia de facturación','Adelantado o vencido':'Momento del cobro','Día ancla':'Día ancla','Días de pago':'Días de pago desde preparación','Moneda':'Moneda','Aceptación / contrato':'Referencia de aceptación o contratación','Fecha efectiva':'Condiciones vigentes desde','Partidas y precios':'Descripción','Administrador destinatario':'Administrador destinatario','Referencia estable del servicio':'Referencia estable del servicio','Referencia de la venta aceptada':'Referencia de la venta original'};
-const pendingLabels:Record<string,string>={'Adelantado o vencido':'Cuándo se factura: al inicio o al terminar el mes','Día ancla':'Día del mes en que comienza la cobertura','Días de pago':'Días de pago (0 si no hay crédito)'};
+const termInputs:Record<string,string>={'Cliente':'Buscar cuenta','Modalidad contractual':'Plazo contractual','Inicio':'Inicio del contrato','Inicio de seguimiento':'Inicio del seguimiento en Cotiza','Fecha del antecedente histórico':'Servicio iniciado antes de','Evidencia del antecedente histórico':'Evidencia del antecedente histórico','Fin del contrato fijo':'Último día del contrato','Renovación pactada':'Renovación pactada','Periodicidad':'Frecuencia de facturación','Adelantado o vencido':'Cuándo se factura el periodo','Día ancla':'Día en que inicia cada periodo','Días de pago':'Plazo de pago en días','Moneda':'Moneda','Aceptación / contrato':'Referencia de aceptación o contratación','Fecha efectiva':'Condiciones vigentes desde','Partidas y precios':'Descripción','Administrador destinatario':'Administrador destinatario','Referencia estable del servicio':'Referencia estable del servicio','Referencia de la venta aceptada':'Referencia de la venta original'};
+const pendingLabels:Record<string,string>={'Cliente':'Selecciona la cuenta','Modalidad contractual':'Indica si el acuerdo es mes a mes o por plazo fijo','Inicio':'Indica cuándo comenzó el servicio o registra su antecedente','Inicio de seguimiento':'Indica desde cuándo lo llevarás en Cotiza','Fecha del antecedente histórico':'Indica antes de qué fecha inició el servicio','Evidencia del antecedente histórico':'Explica cómo sabes cuándo inició','Fin del contrato fijo':'Indica el último día del contrato','Renovación pactada':'Indica si hay renovación automática pactada','Periodicidad':'Indica cada cuándo se factura','Adelantado o vencido':'Indica si se factura al inicio o al terminar el periodo','Día ancla':'Indica el día en que inicia cada periodo','Días de pago':'Indica cuántos días hay para pagar (0 si no hay crédito)','Moneda':'Elige la moneda','Aceptación / contrato':'Agrega la referencia de contratación','Fecha efectiva':'Indica desde cuándo aplican las condiciones','Partidas y precios':'Agrega las partidas, cantidades y precios','Administrador destinatario':'Selecciona al destinatario de la factura','Referencia estable del servicio':'Agrega una referencia para identificar el servicio','Referencia de la venta aceptada':'Agrega la referencia de la venta aceptada'};
+function shiftDay(value:string,days:number) {
+  if(!validDate(value))return value;
+  const date=new Date(`${value}T00:00:00Z`);date.setUTCDate(date.getUTCDate()+days);
+  return date.toISOString().slice(0,10);
+}
+type IssueLink={label:string;target:string};
+type FormIssue={message:string;links:IssueLink[]};
+function draftIssues(t:RecurringTerms):FormIssue[] {
+  const issues:FormIssue[]=[], parsed=recurringTermsSchema.safeParse(t);
+  if(!parsed.success)for(const issue of parsed.error.issues) {
+    const message=issue.message, path=issue.path;
+    if(message==='El inicio exacto contradice el antecedente anterior a la fecha indicada') {
+      issues.push({message:`La fecha de inicio (${day(t.startsOn!)}) no es anterior a la fecha del antecedente (${day(t.serviceHistory!.startedBefore!)}). Revisa cuál es correcta. Si no conoces el día exacto, deja vacío el inicio del contrato.`,links:[{label:'Revisar inicio del contrato',target:'Inicio del contrato'},{label:'Revisar antecedente del servicio',target:'Servicio iniciado antes de'}]});
+    } else if(message==='El fin exclusivo debe ser posterior al inicio') {
+      issues.push({message:'El último día del contrato no puede ser anterior al inicio. Revisa ambas fechas.',links:[{label:'Revisar último día del contrato',target:'Último día del contrato'},{label:'Revisar inicio del contrato',target:'Inicio del contrato'}]});
+    } else if(message==='El seguimiento no puede comenzar antes del servicio') {
+      issues.push({message:'El seguimiento en Cotiza comienza antes de la fecha de inicio del contrato. Revisa ambas fechas.',links:[{label:'Revisar inicio del seguimiento',target:'Inicio del seguimiento en Cotiza'},{label:'Revisar inicio del contrato',target:'Inicio del contrato'}]});
+    } else if(message==='El seguimiento debe comenzar dentro de la vigencia') {
+      issues.push({message:'El seguimiento en Cotiza comienza después de que termina el contrato. Revisa ambas fechas.',links:[{label:'Revisar inicio del seguimiento',target:'Inicio del seguimiento en Cotiza'},{label:'Revisar último día del contrato',target:'Último día del contrato'}]});
+    } else {
+      const key=String(path[0]??'');
+      const labels:Record<string,[string,string]>={title:['Revisa el nombre del servicio.','Nombre del servicio'],startsOn:['Revisa la fecha de inicio del contrato.','Inicio del contrato'],endsOn:['Revisa el último día del contrato.','Último día del contrato'],trackingStartsOn:['Revisa la fecha de inicio del seguimiento.','Inicio del seguimiento en Cotiza'],effectiveFrom:['Revisa la fecha desde la que aplican las condiciones.','Condiciones vigentes desde'],timezone:['Revisa la zona horaria.','Zona horaria'],anchorDay:['Indica un día de inicio entre 1 y 31.','Día en que inicia cada periodo'],dueDays:['Indica un plazo de pago entre 0 y 365 días.','Plazo de pago en días'],lines:['Revisa la descripción, cantidad y precio de cada partida.','Descripción']};
+      const [description,target]=labels[key]??[message,'Nombre del servicio'];
+      if(!issues.some(item=>item.message===description))issues.push({message:description,links:[{label:'Ir al dato',target}]});
+    }
+  }
+  const start=recurringCalendarStart(t);
+  if(start&&validDate(start)&&t.effectiveFrom&&validDate(t.effectiveFrom)&&t.effectiveFrom>start)
+    issues.push({message:'Las condiciones empiezan después del primer periodo. Indica una fecha igual o anterior al inicio del seguimiento.',links:[{label:'Revisar fecha de las condiciones',target:'Condiciones vigentes desde'}]});
+  if(!t.startsOn&&start&&t.serviceHistory?.startedBefore&&t.serviceHistory.startedBefore>start)
+    issues.push({message:'El antecedente no confirma que el servicio ya existía al iniciar el seguimiento. Revisa ambas fechas.',links:[{label:'Revisar antecedente del servicio',target:'Servicio iniciado antes de'},{label:'Revisar inicio del seguimiento',target:'Inicio del seguimiento en Cotiza'}]});
+  if(start&&validDate(start)&&t.anchorDay&&Number.isInteger(t.anchorDay)&&t.anchorDay>=1&&t.anchorDay<=31) {
+    const last=new Date(Date.UTC(Number(start.slice(0,4)),Number(start.slice(5,7)),0)).getUTCDate();
+    if(Number(start.slice(8,10))!==Math.min(t.anchorDay,last))issues.push({message:`El primer periodo comienza el ${day(start)}, pero elegiste el día ${t.anchorDay} para iniciar cada periodo. Ajusta una de las dos fechas.`,links:[{label:'Revisar inicio del periodo',target:t.trackingStartsOn?'Inicio del seguimiento en Cotiza':'Inicio del contrato'},{label:'Revisar día de inicio',target:'Día en que inicia cada periodo'}]});
+    if(t.endsOn&&validDate(t.endsOn)&&t.endsOn>start&&t.cadence&&!isBoundary(t,t.endsOn))
+      issues.push({message:'El último día del contrato debe completar un periodo de facturación. Por ejemplo, si cada periodo comienza el día 1, termina el último día del mes. Si el acuerdo sigue mes a mes sin fecha de término, deja ese campo vacío.',links:[{label:'Revisar último día del contrato',target:'Último día del contrato'}]});
+  }
+  try{assertSubscriptionPilot(t);}catch(failure){
+    const message=failure instanceof Error?failure.message:'';
+    if(message.includes('doce meses'))issues.push({message:'Para facturación anual, el contrato debe cubrir doce meses completos. Revisa el último día del contrato.',links:[{label:'Revisar último día del contrato',target:'Último día del contrato'}]});
+    else if(message.includes('piloto'))issues.push({message:'Revisa el plazo y la frecuencia: están disponibles mes a mes con facturación mensual, o plazo fijo de doce meses con facturación anual.',links:[{label:'Revisar plazo contractual',target:'Plazo contractual'},{label:'Revisar frecuencia',target:'Frecuencia de facturación'}]});
+    else if(message.includes('incorporación'))issues.push({message:'El seguimiento de un servicio existente está disponible para acuerdos mes a mes con facturación mensual.',links:[{label:'Revisar plazo contractual',target:'Plazo contractual'},{label:'Revisar frecuencia',target:'Frecuencia de facturación'}]});
+    else issues.push({message:message||'Revisa las condiciones del acuerdo.',links:[{label:'Revisar datos',target:'Nombre del servicio'}]});
+  }
+  if(parsed.success&&!missingTerms(t).length&&!issues.length)try{assertActivatable(t);}catch(failure){issues.push({message:failure instanceof Error?failure.message:'Revisa las condiciones del acuerdo.',links:[{label:'Revisar datos',target:'Inicio del contrato'}]});}
+  return issues;
+}
 function nextPeriodStart(agreement?:RecurringView) {
   if(!agreement)return '';
   try{return agreement.status==='paused'&&subscriptionMode(agreement.terms)==='annual'?todayInZone(agreement.terms.timezone):agreement.periods.length?agreement.periods.at(-1)!.end:boundary(agreement.terms,0);}catch{return '';}
@@ -111,7 +158,7 @@ export function RecurringServicesPanel({tenantId,initialWorkspace,initialAgreeme
     }catch(failure){setError(failure instanceof Error?failure.message:'Consulta pendiente');}
     finally{setBusy(false);}
   }
-  function field<K extends keyof RecurringTerms>(key:K,value:RecurringTerms[K]) {setTerms(t=>({...t,[key]:value}));}
+  function field<K extends keyof RecurringTerms>(key:K,value:RecurringTerms[K]) {setError(null);setTerms(t=>({...t,[key]:value}));}
   function documentField<K extends keyof RecurringDocumentPolicy>(key:K,value:RecurringDocumentPolicy[K]) {
     setTerms(t=>({...t,documents:{...defaultRecurringDocumentPolicy(),...t.documents,[key]:value}}));
   }
@@ -128,13 +175,17 @@ export function RecurringServicesPanel({tenantId,initialWorkspace,initialAgreeme
     });
   }
   function save() {
+    if(!recurringTermsSchema.safeParse(terms).success){
+      const first=issues[0];setError(first?.message??'Revisa los datos antes de guardar.');
+      if(selected?.status==='draft')focusSection(activationGuide.current);else focusTerm(first?.links[0].target??'Nombre del servicio');
+      return;
+    }
     if(selected)void act({action:'revise',id:selected.id,expectedRevision:selected.revision,terms});
     else {requestId.current??=crypto.randomUUID();void act({action:'create',requestId:requestId.current,terms});}
   }
   function activate() {
     if(!selected||selected.status!=='draft'||locked||periodPending)return;
-    if(pending.length){setError(`Completa: ${pending.map(name=>pendingLabels[name]??name).join('; ')}.`);focusTerm(termInputs[pending[0]]??'Nombre del servicio');return;}
-    if(activationProblem){setError(activationProblem);focusSection(decisionSection.current);return;}
+    if(issues.length||pending.length){focusSection(activationGuide.current);return;}
     void act({action:'activate',id:selected.id,expectedRevision:selected.revision,...(dirty?{terms}:{})});
   }
   function newAgreement(existing = false) {
@@ -147,8 +198,10 @@ export function RecurringServicesPanel({tenantId,initialWorkspace,initialAgreeme
   const dirty=selected!==null && JSON.stringify(terms)!==JSON.stringify(selected.terms);
   const annualResume=selected?.status==='paused'&&subscriptionMode(selected.terms)==='annual';
   const pending=missingTerms(terms);
-  let activationProblem:string|null=null;
-  if(!pending.length)try{assertSubscriptionPilot(terms);assertActivatable(terms);}catch(failure){activationProblem=failure instanceof Error?failure.message:'Revisa las condiciones del acuerdo';}
+  const issues=draftIssues(terms);
+  const activationGuide=useRef<HTMLElement>(null);
+  const needsAttention=!!(issues.length||pending.length);
+  function pendingTarget(name:string) {return name==='Inicio de seguimiento'&&terms.commercialOrigin?.kind!=='existing_service'?'Inicio del contrato':termInputs[name]??'Nombre del servicio';}
   return <div className="space-y-6 text-zinc-950">
     <header><h1 className="text-2xl font-bold">Suscripciones</h1><p className="mt-2 text-zinc-700">Mensual renovable y anual con pago único. Acuerdos y periodos por cliente · SynAppsSys.</p>
       <p className="mt-2 rounded-lg border border-indigo-300 bg-indigo-50 p-3 text-sm">Un acuerdo reúne el servicio y sus mensualidades. Cada mes se registra como periodo del mismo acuerdo. Las oportunidades corresponden a ventas adicionales o renovaciones que requieren negociación.</p>
@@ -168,14 +221,14 @@ export function RecurringServicesPanel({tenantId,initialWorkspace,initialAgreeme
       {selected?<Link className="mt-2 inline-flex min-h-11 items-center text-sm text-blue-800 underline" href={`/servicios-recurrentes?agreementId=${encodeURIComponent(selected.id)}#detalle-acuerdo`}>Enlace de este acuerdo</Link>:null}
       {selected?<><RecurringRenewalNotice review={selected.renewalReview}/>{selected.terms.clientId?<Link className="mt-2 inline-flex min-h-11 items-center text-sm text-blue-800 underline" href={`/clientes/${encodeURIComponent(selected.terms.clientId)}`}>Ver ficha del cliente</Link>:null}</>:null}
       <p className="mt-1 text-sm text-zinc-700">Guardar conserva una revisión. Activar requiere condiciones completas y aceptación documentada.</p>
-      {selected?<section aria-label="Siguiente paso para facturar" className="mt-4 space-y-3 rounded-xl border-2 border-blue-400 bg-blue-50 p-4">
+      {selected?<section ref={activationGuide} tabIndex={-1} aria-label="Siguiente paso para facturar" className="mt-4 space-y-3 rounded-xl border-2 border-blue-400 bg-blue-50 p-4">
         <h3 className="text-lg font-semibold">Qué sigue para facturar</h3>
         <p className="text-sm text-zinc-700">1. Completar y activar el acuerdo · 2. Elegir el mes · 3. Revisar y generar prefactura · 4. Confirmar la factura y su envío.</p>
-        {selected.status==='draft'&&pending.length?<><p className="font-semibold">Completa estos {pending.length} datos para habilitar la activación:</p><ul className="space-y-1">{pending.map(name=><li key={name}><button type="button" className="min-h-11 text-left font-semibold text-blue-900 underline" disabled={locked} onClick={()=>focusTerm(termInputs[name]??'Nombre del servicio')}>{pendingLabels[name]??name}</button></li>)}</ul></>:null}
-        {selected.status==='draft'&&activationProblem?<p role="alert" className="text-amber-950">Antes de activar: {activationProblem}. Revisa las fechas del contrato y del seguimiento.</p>:null}
-        {selected.status==='ended'?<p>El acuerdo terminó. Puedes consultar las facturas de sus meses registrados.</p>:dirty&&selected.status!=='draft'?<><p>Hay cambios pendientes de guardar.</p><button type="button" className={`${button} bg-blue-900 text-white`} disabled={locked||periodPending} onClick={()=>editorForm.current?.requestSubmit()}>Guardar cambios del acuerdo</button></>:selected.status==='draft'?<button type="button" className={`${button} bg-blue-900 text-white`} disabled={locked} onClick={()=>pending.length?focusTerm(termInputs[pending[0]]??'Nombre del servicio'):activationProblem?focusTerm(/fin|doce meses/i.test(activationProblem)?'Fin exclusivo (primer día fuera del contrato)':/ancla/i.test(activationProblem)?'Día ancla':'Condiciones vigentes desde'):focusSection(decisionSection.current)}>{pending.length?'Completar siguiente dato':activationProblem?'Revisar fechas del acuerdo':'Revisar y activar acuerdo'}</button>:selected.status==='paused'?<button type="button" className={button} disabled={locked||periodPending} onClick={()=>focusSection(decisionSection.current)}>Revisar reanudación del acuerdo</button>:<><p>{selected.periods.length?'Elige un mes registrado para continuar con su borrador o factura.':'Registra el primer mes de servicio para habilitar su borrador y prefactura.'}</p><button type="button" className={`${button} bg-blue-900 text-white`} disabled={locked||periodPending} onClick={()=>focusSection(calendarSection.current)}>Elegir mes a facturar</button></>}
+        {selected.status==='draft'&&issues.length?<><p className="font-semibold">Revisa estos datos antes de activar:</p><ul className="space-y-3">{issues.map((issue,index)=><li key={`${issue.message}-${index}`} className="rounded-lg border border-amber-300 bg-white p-3"><p>{issue.message}</p><div className="flex flex-wrap gap-x-4">{issue.links.map(link=><button type="button" key={link.label} className="min-h-11 text-left font-semibold text-blue-900 underline" disabled={locked} onClick={()=>focusTerm(link.target)}>{link.label}</button>)}</div></li>)}</ul></>:null}
+        {selected.status==='draft'&&pending.length?<><p className="font-semibold">Completa estos {pending.length} datos para activar:</p><ul className="space-y-1">{pending.map(name=><li key={name}><button type="button" className="min-h-11 text-left font-semibold text-blue-900 underline" disabled={locked} onClick={()=>focusTerm(pendingTarget(name))}>{pendingLabels[name]??name}</button></li>)}</ul></>:null}
+        {selected.status==='ended'?<p>El acuerdo terminó. Puedes consultar las facturas de sus meses registrados.</p>:dirty&&selected.status!=='draft'?<><p>Hay cambios pendientes de guardar.</p><button type="button" className={`${button} bg-blue-900 text-white`} disabled={locked||periodPending} onClick={()=>editorForm.current?.requestSubmit()}>Guardar cambios del acuerdo</button></>:selected.status==='draft'?<button type="button" className={`${button} bg-blue-900 text-white`} disabled={locked} onClick={()=>issues.length?focusTerm(issues[0].links[0].target):pending.length?focusTerm(pendingTarget(pending[0])):focusSection(decisionSection.current)}>{needsAttention?'Ir al primer dato pendiente':'Revisar y activar acuerdo'}</button>:selected.status==='paused'?<button type="button" className={button} disabled={locked||periodPending} onClick={()=>focusSection(decisionSection.current)}>Revisar reanudación del acuerdo</button>:<><p>{selected.periods.length?'Elige un mes registrado para continuar con su borrador o factura.':'Registra el primer mes de servicio para habilitar su borrador y prefactura.'}</p><button type="button" className={`${button} bg-blue-900 text-white`} disabled={locked||periodPending} onClick={()=>focusSection(calendarSection.current)}>Elegir mes a facturar</button></>}
       </section>:null}
-      <form ref={editorForm} tabIndex={-1} onSubmit={e=>{e.preventDefault();save();}} className="mt-4 space-y-4">
+      <form ref={editorForm} tabIndex={-1} onChangeCapture={()=>setError(null)} onSubmit={e=>{e.preventDefault();save();}} className="mt-4 space-y-4">
         <fieldset disabled={locked||periodPending||!!selected&&selected.status!=='draft'} className="grid gap-4 rounded-lg border border-indigo-300 bg-indigo-50 p-4 sm:grid-cols-2">
           <legend className="px-1 font-semibold">Origen del acuerdo</legend>
           <label>Origen comercial<select aria-label="Origen comercial" className={input} value={terms.commercialOrigin?.kind??''} onChange={e=>{
@@ -193,7 +246,7 @@ export function RecurringServicesPanel({tenantId,initialWorkspace,initialAgreeme
             <label>Inicio del seguimiento en Cotiza<input type="date" className={input} value={terms.trackingStartsOn??''} onChange={e=>field('trackingStartsOn',e.target.value||null)}/></label>
             <label>Servicio iniciado antes de<input type="date" className={input} value={terms.serviceHistory?.startedBefore??''} onChange={e=>field('serviceHistory',{startedBefore:e.target.value||null,evidence:terms.serviceHistory?.evidence??''})}/></label>
             <label className="sm:col-span-2">Evidencia del antecedente histórico<textarea className={input} rows={2} maxLength={2000} value={terms.serviceHistory?.evidence??''} onChange={e=>field('serviceHistory',{startedBefore:terms.serviceHistory?.startedBefore??null,evidence:e.target.value})}/></label>
-            <p className="text-sm text-indigo-950 sm:col-span-2">Si sólo se conoce que el servicio es anterior a un año, registra ese antecedente y conserva vacío el inicio exacto. El seguimiento define el primer periodo del calendario; los documentos anteriores se concilian como historial por separado.</p>
+            <p className="text-sm text-indigo-950 sm:col-span-2">«Inicio del seguimiento» es la fecha del primer periodo que registrarás en Cotiza. Si no conoces el día exacto en que comenzó el servicio, registra desde cuándo sabes que ya existía y deja vacío el inicio del contrato.</p>
           </>:null}
         </fieldset>
         <fieldset disabled={locked||periodPending} className="grid gap-4 sm:grid-cols-2">
@@ -203,16 +256,18 @@ export function RecurringServicesPanel({tenantId,initialWorkspace,initialAgreeme
           <label>Plazo contractual<select aria-label="Plazo contractual" className={input} value={terms.contractKind??''} disabled={!!selected&&selected.status!=='draft'} onChange={e=>field('contractKind',(e.target.value||null) as RecurringTerms['contractKind'])}><option value="">Pendiente de seleccionar</option><option value="month_to_month">Mes a mes, sin plazo mínimo</option><option value="fixed_term">Plazo fijo</option></select></label>
           <p className="self-end text-sm text-zinc-700">El plazo contratado y la frecuencia de facturación se registran por separado. Facturar cada mes no establece un plazo mínimo ni una renovación automática.</p>
           <label>Renovación pactada<select aria-label="Renovación pactada" className={input} value={terms.autoRenew===null?'':String(terms.autoRenew)} onChange={e=>field('autoRenew',e.target.value===''?null:e.target.value==='true')}><option value="">Pendiente</option><option value="false">Sin renovación automática</option><option value="true">Renovación automática pactada</option></select></label>
-          {([['startsOn','Inicio del contrato'],['endsOn','Fin exclusivo (primer día fuera del contrato)'],['effectiveFrom','Condiciones vigentes desde']] as const).map(([key,label])=><label key={key}>{label}<input type="date" className={input} value={terms[key]??''} onChange={e=>field(key,e.target.value||null)}/></label>)}
+          <div><label>Inicio del contrato<input type="date" className={input} value={terms.startsOn??''} onChange={e=>field('startsOn',e.target.value||null)}/></label><p className="mt-1 text-sm text-zinc-700">Si no conoces la fecha exacta de un servicio existente, deja este dato vacío y registra su antecedente arriba.</p></div>
+          <div><label>Último día del contrato<input type="date" min="2000-01-01" max="2199-12-30" className={input} value={terms.endsOn?shiftDay(terms.endsOn,-1):''} onChange={e=>field('endsOn',e.target.value?shiftDay(e.target.value,1):null)}/></label><p className="mt-1 text-sm text-zinc-700">Si el acuerdo sigue mes a mes sin fecha de término, déjalo vacío.</p></div>
+          <div><label>Condiciones vigentes desde<input type="date" className={input} value={terms.effectiveFrom??''} onChange={e=>field('effectiveFrom',e.target.value||null)}/></label><p className="mt-1 text-sm text-zinc-700">Fecha desde la que aplican los precios y condiciones registrados.</p></div>
           <div><label>Preaviso en días (opcional)<input type="number" min={0} max={365} aria-describedby="recurring-notice-help" className={input} value={terms.noticeDays??''} onChange={e=>field('noticeDays',e.target.value===''?null:Number(e.target.value))}/></label><p id="recurring-notice-help" className="mt-1 text-sm text-zinc-700">Completa sólo si existe un plazo pactado; puedes dejarlo vacío.</p></div>
         </fieldset>
         <fieldset disabled={locked||periodPending} className="grid gap-4 sm:grid-cols-2"><legend className="mb-3 font-semibold">Facturación pactada</legend>
           <label>Frecuencia de facturación<select aria-label="Frecuencia de facturación" className={input} value={terms.cadence??''} disabled={!!selected&&selected.status!=='draft'} onChange={e=>{field('cadence',(e.target.value||null) as RecurringTerms['cadence']);setCount(1);}}><option value="">Pendiente de seleccionar</option><option value="monthly">Mensual</option><option value="annual">Anual</option></select></label>
           <p className="self-end text-sm text-zinc-700">Disponibles: servicio mes a mes con facturación mensual y contrato de doce meses con facturación anual. Anual facturado mensualmente: previsto para una etapa posterior.</p>
-          <label>Momento del cobro<select aria-label="Momento del cobro" className={input} value={terms.basis??''} onChange={e=>field('basis',(e.target.value||null) as RecurringTerms['basis'])}><option value="">Pendiente</option><option value="advance">Por adelantado</option><option value="arrears">Periodo vencido</option></select></label>
-          <label>Día ancla<input type="number" min={1} max={31} className={input} value={terms.anchorDay??''} onChange={e=>field('anchorDay',e.target.value===''?null:Number(e.target.value))}/></label>
+          <label>Cuándo se factura el periodo<select aria-label="Cuándo se factura el periodo" className={input} value={terms.basis??''} onChange={e=>field('basis',(e.target.value||null) as RecurringTerms['basis'])}><option value="">Pendiente</option><option value="advance">Al inicio del periodo</option><option value="arrears">Al terminar el periodo</option></select></label>
+          <div><label>Día en que inicia cada periodo<input type="number" min={1} max={31} className={input} value={terms.anchorDay??''} onChange={e=>field('anchorDay',e.target.value===''?null:Number(e.target.value))}/></label><p className="mt-1 text-sm text-zinc-700">Por ejemplo, escribe 1 si el servicio comienza el primer día de cada mes.</p></div>
           <label>Zona horaria<input className={input} value={terms.timezone} onChange={e=>field('timezone',e.target.value)}/></label>
-          <label>Días de pago desde preparación<input type="number" min={0} max={365} className={input} value={terms.dueDays??''} onChange={e=>field('dueDays',e.target.value===''?null:Number(e.target.value))}/></label>
+          <div><label>Plazo de pago en días<input type="number" min={0} max={365} className={input} value={terms.dueDays??''} onChange={e=>field('dueDays',e.target.value===''?null:Number(e.target.value))}/></label><p className="mt-1 text-sm text-zinc-700">Se cuenta desde la fecha programada de preparación. Escribe 0 si no hay días de crédito.</p></div>
           <label>Moneda<select aria-label="Moneda" className={input} value={terms.currency??''} onChange={e=>field('currency',(e.target.value||null) as RecurringTerms['currency'])}><option value="">Pendiente</option>{['MXN','USD','EUR'].map(c=><option key={c}>{c}</option>)}</select></label>
         </fieldset>
         <fieldset disabled={locked||periodPending}><legend className="font-semibold">Partidas por periodo · precio antes de impuestos</legend>
@@ -250,14 +305,13 @@ export function RecurringServicesPanel({tenantId,initialWorkspace,initialAgreeme
         <label className="block">Referencia de aceptación o contratación<textarea aria-label="Referencia de aceptación o contratación" className={input} rows={3} maxLength={2000} value={terms.acceptanceEvidence} disabled={locked||periodPending} onChange={e=>field('acceptanceEvidence',e.target.value)}/></label>
         <button disabled={locked||periodPending||!workspace} className={`${button} bg-zinc-900 text-white`}>{selected?.status==='active'||selected?.status==='paused'?'Guardar revisión futura':'Guardar borrador'}</button>
       </form>
-      {selected?.missing.length?<p className="mt-3 text-sm text-amber-950">Para activar falta: {selected.missing.join(', ')}.</p>:null}
-      {dirty?<p className="mt-3 text-sm text-amber-950">{selected?.status==='draft'?'Tus cambios se guardarán al activar el acuerdo.':'Guarda los cambios antes de decidir o registrar periodos.'}</p>:null}
+      {dirty&&selected?.status!=='draft'?<p className="mt-3 text-sm text-amber-950">Guarda los cambios antes de decidir o registrar periodos.</p>:null}
       {selected?.status==='draft'?<fieldset ref={decisionSection} tabIndex={-1} disabled={busy||uncertain||periodPending} className="mt-5 space-y-3 border-t border-zinc-300 pt-4">
         <legend className="font-semibold">Activar para facturar</legend>
         <p className="text-sm text-zinc-700">La activación guarda tus cambios y usa la referencia de aceptación registrada en el acuerdo. Después podrás elegir el mes a facturar.</p>
         {error?<p role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3">{error}</p>:null}
-        {pending.length?<p className="text-sm text-amber-950">Falta completar: {pending.map(name=>pendingLabels[name]??name).join('; ')}.</p>:activationProblem?<p className="text-sm text-amber-950">{activationProblem}</p>:null}
-        <button type="button" className={`${button} bg-blue-900 text-white`} onClick={activate}>{dirty?'Guardar y activar':'Activar acuerdo'}</button>
+        {needsAttention?<p className="text-sm text-amber-950">Aún hay datos por completar o revisar. Puedes verlos y corregirlos arriba.</p>:<p className="text-sm text-emerald-800">Los datos necesarios están completos.</p>}
+        <button type="button" className={`${button} bg-blue-900 text-white`} onClick={activate}>{needsAttention?'Ver qué falta para activar':dirty?'Guardar y activar':'Activar acuerdo'}</button>
         <details><summary className="min-h-11 cursor-pointer py-2 text-sm">Descartar este borrador</summary>
           <p className="text-sm">El borrador quedará cerrado y se conservará en el historial.</p>
           <label className="block">Motivo para descartar el borrador<input className={input} value={evidence} maxLength={2000} onChange={e=>setEvidence(e.target.value)}/></label>
