@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { getCurrentTenantContext } from "@/lib/auth/tenant-context";
 import {
   getEditableQuoteLinesByTenant,
+  getQuoteLayoutByTenant,
   updateQuoteLinesByTenant,
 } from "@/lib/db/quote-editor";
 import { isQuoteVisibleToViewer } from "@/lib/db/quotes";
@@ -38,7 +39,8 @@ export async function GET(_: Request, context: RouteContext) {
     return NextResponse.json({ error: "Cotizacion no encontrada" }, { status: 404 });
   }
 
-  const payload = quoteLinesGetResponseSchema.parse({ lines });
+  const layout = await getQuoteLayoutByTenant(tenant.id, quoteId);
+  const payload = quoteLinesGetResponseSchema.parse({ lines, layout: layout ?? undefined });
 
   return NextResponse.json(payload);
 }
@@ -74,6 +76,7 @@ export async function PUT(request: Request, context: RouteContext) {
       quoteId,
       parsed.data.lines,
       parsed.data.forceNewVersion,
+      parsed.data.layout,
     );
 
     if (!updated) {

@@ -27,3 +27,21 @@ it("carries the quote currency into subsequent ordinary imports", async () => {
   expect(result!.quote.currency).toBe("USD");
   expect(m.create.mock.calls[0][0].data.input_metadata.pricingCurrency).toBe("USD");
 });
+
+
+it("keeps the sectioned initial draft in v1 when its only metadata is its presentation", async () => {
+  const layout = { mode: "sections", showInPdf: true, sections: [], lineSections: {} };
+  stored.input_metadata = { quoteLayout: layout } as never;
+  const result = await createDraftFromQuoteInput(input());
+  expect(result!.quote.version).toBe(1);
+  expect(result!.layout).toEqual(layout);
+});
+
+it("retains section membership of existing items when a template is appended", async () => {
+  stored.input_metadata = { quoteLayout: { mode: "sections", showInPdf: true, sections: [{ id: "core", title: "Firewall core", description: "" }], lineSections: { old: "core" } } } as never;
+  m.lines.mockResolvedValue([{ line_id: "old", sku: "FW", description_final: "Firewall", quantity: 1, cost_unit: 80, final_price_unit: 100, line_type: "product" }]);
+  const result = await createDraftFromQuoteInput({ ...input(), mode: "append" });
+  const created = m.insert.mock.calls[0][0].data;
+  expect(result!.layout!.lineSections).toEqual({ [created[0].line_id]: "core" });
+  expect(result!.layout!.lineSections).not.toHaveProperty(created[1].line_id);
+});

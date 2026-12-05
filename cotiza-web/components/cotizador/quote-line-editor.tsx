@@ -6,6 +6,8 @@ import Link from "next/link";
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
 
 import type { QuoteGroupSummary } from "@/lib/db/quotes";
+import { QuoteSectionEditor } from "./quote-section-editor";
+import { emptyQuoteLayout, quoteLayoutSchema, type QuoteLayout } from "@/lib/domain/quote-layout";
 import { QuoteNameEditor } from "./quote-name-editor";
 import { normalizeQuoteName, quoteNameLabel } from "@/lib/domain/quote-name";
 import { resolveBidirectionalPricing } from "@/lib/domain/pricing-engine";
@@ -470,6 +472,8 @@ export function QuoteLineEditor({
   const versionRequestRef = useRef(0);
   const [lines, setLines] = useState<EditableQuoteLine[]>([]);
   const savedLinesRef = useRef<string>("[]");
+  const [layout, setLayout] = useState<QuoteLayout>(emptyQuoteLayout);
+  const savedLayoutRef = useRef(JSON.stringify(emptyQuoteLayout()));
   const [loadedQuoteId, setLoadedQuoteId] = useState<string | null>(null);
   const [quantityDrafts, setQuantityDrafts] = useState<Record<string, string>>({});
   const [costDrafts, setCostDrafts] = useState<Record<string, string>>({});
@@ -582,6 +586,9 @@ export function QuoteLineEditor({
       }
 
       savedLinesRef.current = JSON.stringify(data.lines.map(normalizeLineQuantity));
+      const nextLayout = data.layout ?? emptyQuoteLayout();
+      savedLayoutRef.current = JSON.stringify(nextLayout);
+      setLayout(nextLayout);
       setLoadedQuoteId(quoteId);
       setLines(data.lines.map(normalizeLineQuantity));
       setQuantityDrafts({});
@@ -792,9 +799,9 @@ export function QuoteLineEditor({
     });
   }
 
-  function createEmptyPartida(): EditableQuoteLine {
+  function createEmptyPartida(type: "product" | "service" = "product"): EditableQuoteLine {
     return {
-      classification1: "product",
+      classification1: type,
       classification2: "",
       costUnit: 0,
       description: "",
@@ -830,8 +837,19 @@ export function QuoteLineEditor({
     focusDescriptionInput(newLine.lineId);
   }
 
+  function addSectionLine(sectionId: string | null, type: "product" | "service") {
+    const newLine = createEmptyPartida(type);
+    setLines(current => [...current, newLine]);
+    if (sectionId) setLayout(current => ({ ...current, lineSections: { ...current.lineSections, [newLine.lineId]: sectionId } }));
+    focusDescriptionInput(newLine.lineId);
+  }
+
   function addPartidaAfter(lineId: string) {
-    const newLine = createEmptyPartida();
+    const source = lines.find(line => line.lineId === lineId);
+    const newLine = createEmptyPartida(source?.classification1);
+    newLine.classification2 = source?.classification2 ?? "";
+    const sectionId = layout.lineSections[lineId];
+    if (sectionId) setLayout(current => ({ ...current, lineSections: { ...current.lineSections, [newLine.lineId]: sectionId } }));
 
     setLines((current) => {
       const lineIndex = current.findIndex((line) => line.lineId === lineId);
@@ -849,6 +867,8 @@ export function QuoteLineEditor({
   }
 
   function removePartida(lineId: string) {
+    if (lines.length <= 1) return;
+    setLayout(current => ({ ...current, lineSections: Object.fromEntries(Object.entries(current.lineSections).filter(([id]) => id !== lineId)) }));
     setLines((current) => {
       if (current.length <= 1) {
         return current;
@@ -915,7 +935,10 @@ export function QuoteLineEditor({
     const previousLines = lines;
 
     try {
+      const parsedLayout = quoteLayoutSchema.safeParse(layout);
+      if (!parsedLayout.success) { setMessage(parsedLayout.error.issues[0]?.message ?? "Revisa los nombres de las secciones"); return null; }
       const payload = {
+        layout: parsedLayout.data,
         forceNewVersion,
         lines: lines.map((line) => ({
           classification1: line.classification1,
@@ -951,6 +974,9 @@ export function QuoteLineEditor({
       const nextDiffResult = buildLineDiffMap(previousLines, data.lines);
 
       savedLinesRef.current = JSON.stringify(data.lines.map(normalizeLineQuantity));
+      const nextLayout = data.layout ?? emptyQuoteLayout();
+      savedLayoutRef.current = JSON.stringify(nextLayout);
+      setLayout(nextLayout);
       setLines(data.lines.map(normalizeLineQuantity));
       setQuantityDrafts({});
       setCostDrafts({});
@@ -1129,7 +1155,7 @@ export function QuoteLineEditor({
     }
   }
 
-  const hasUnsavedTemplateChanges = loadedQuoteId !== selectedQuoteId || JSON.stringify(lines) !== savedLinesRef.current ||
+  const hasUnsavedTemplateChanges = loadedQuoteId !== selectedQuoteId || JSON.stringify(lines) !== savedLinesRef.current || JSON.stringify(layout) !== savedLayoutRef.current ||
     Object.keys(quantityDrafts).length > 0 || Object.keys(costDrafts).length > 0 || Object.keys(priceDrafts).length > 0;
 
   const totals = useMemo(() => {
@@ -1335,6 +1361,261 @@ export function QuoteLineEditor({
 
     setMessage("CSV de comparacion exportado correctamente");
   }
+
+  const renderLinesTable = (visibleLines: EditableQuoteLine[]) => (
+        <table className="min-w-full divide-y divide-zinc-200 text-sm">
+          <thead className="bg-zinc-50 text-left text-zinc-600">
+            <tr>
+              <th className="px-4 py-3 font-medium">Partida</th>
+              <th className="px-4 py-3 font-medium">SKU</th>
+              <th className="px-4 py-3 font-medium">Descripcion</th>
+              <th className="px-4 py-3 font-medium">Cantidad (entero)</th>
+              <th className="px-4 py-3 font-medium">Costo unitario</th>
+              <th className="px-4 py-3 font-medium">Precio unitario</th>
+              <th className="px-4 py-3 font-medium">Subtotal</th>
+              <th className="px-4 py-3 font-medium">Acumulado</th>
+              <th className="px-4 py-3 font-medium">Margen</th>
+              {layout.mode === "basic" ? <><th className="px-4 py-3 font-medium">Clasificacion 1</th>
+              <th className="px-4 py-3 font-medium">Clasificacion 2</th></> : null}
+              <th className="px-4 py-3 font-medium">Delta</th>
+              <th className="px-4 py-3 font-medium">Acciones</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-zinc-200 bg-white">
+            {visibleLines.map((line) => {
+              const index = lines.findIndex(item => item.lineId === line.lineId);
+              const accumulation = lineAccumulationById.get(line.lineId);
+
+              return (
+              <tr key={line.lineId}>
+                <td className="px-4 py-3">
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-xs text-zinc-600">{String(index + 1).padStart(3, "0")}</span>
+                    <button
+                      className="rounded border border-zinc-300 px-2 py-1 text-xs font-medium text-zinc-700 hover:bg-zinc-50"
+                      onClick={() => {
+                        addPartidaAfter(line.lineId);
+                      }}
+                      type="button"
+                    >
+                      + Partida
+                    </button>
+                  </div>
+                </td>
+                <td className="px-4 py-3">
+                  <input
+                    className="w-28 rounded border border-zinc-300 px-2 py-1"
+                    onChange={(event) => {
+                      updateLine(line.lineId, { sku: event.target.value || null });
+                    }}
+                    placeholder="SKU"
+                    type="text"
+                    value={line.sku ?? ""}
+                  />
+                </td>
+                <td className="px-4 py-3">
+                  <div className="flex flex-col gap-1.5">
+                    <input
+                      className="w-72 rounded border border-zinc-300 px-2 py-1 text-zinc-900"
+                      ref={(node) => {
+                        descriptionInputRefs.current[line.lineId] = node;
+                      }}
+                      onChange={(event) => {
+                        updateLine(line.lineId, { description: event.target.value });
+                      }}
+                      placeholder="Descripcion de la partida"
+                      type="text"
+                      value={line.description}
+                    />
+                    {layout.mode === "sections" ? <div className="space-y-2 text-xs">
+                      <div className="inline-flex rounded-lg border border-zinc-300 bg-white p-0.5" role="group" aria-label={`Tipo de partida ${index + 1}`}>
+                        {(["product", "service"] as const).map(type => <button key={type} type="button" aria-pressed={line.classification1 === type} className={`min-h-9 rounded-md px-3 py-1 font-semibold ${line.classification1 === type ? "bg-indigo-700 text-white" : "text-zinc-700 hover:bg-zinc-100"}`} onClick={() => updateLine(line.lineId, { classification1: type })}>{type === "product" ? "Producto" : "Servicio"}</button>)}
+                      </div>
+                      <label className="block">Categoría (opcional)<input className="ml-2 w-40 rounded border border-zinc-300 px-2 py-1" aria-label={`Categoría de partida ${index + 1}`} placeholder="Ej. Instalación" value={line.classification2} onChange={event => updateLine(line.lineId, { classification2: event.target.value })} /></label>
+                      <label className="block">Sección<select className="ml-2 max-w-56 rounded border border-zinc-300 bg-white px-2 py-1" aria-label={`Sección de partida ${index + 1}`} value={layout.lineSections[line.lineId] ?? ""} onChange={event => { const next = { ...layout.lineSections }; if (event.target.value) next[line.lineId] = event.target.value; else delete next[line.lineId]; setLayout({ ...layout, lineSections: next }); }}><option value="">Sin sección</option>{layout.sections.map(section => <option key={section.id} value={section.id}>{section.title}</option>)}</select></label>
+                    </div> : null}
+                    <button
+                      className="w-fit rounded border border-zinc-300 px-2 py-1 text-[11px] font-medium text-zinc-700 hover:bg-zinc-50"
+                      onClick={() => {
+                        addPartidaAfter(line.lineId);
+                      }}
+                      type="button"
+                    >
+                      + Agregar abajo
+                    </button>
+                  </div>
+                </td>
+                <td className={`px-4 py-3 ${diffCellClass(Boolean(lineDiffMap[line.lineId]?.has("quantity")))}`}>
+                  <input
+                    className="w-24 rounded border border-zinc-300 px-2 py-1"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    title={lineDeltaMap[line.lineId]?.quantity}
+                    onBlur={() => {
+                      commitQuantityDraft(line.lineId);
+                    }}
+                    onChange={(event) => {
+                      onQuantityChange(line.lineId, event.target.value);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        commitQuantityDraft(line.lineId);
+                      }
+                    }}
+                    type="text"
+                    value={quantityDrafts[line.lineId] ?? String(normalizeQuantity(line.quantity))}
+                  />
+                </td>
+                <td className={`px-4 py-3 ${diffCellClass(Boolean(lineDiffMap[line.lineId]?.has("costUnit")))}`}>
+                  <input
+                    className="w-28 rounded border border-zinc-300 px-2 py-1"
+                    title={lineDeltaMap[line.lineId]?.costUnit}
+                    inputMode="decimal"
+                    pattern="[0-9]*[.,]?[0-9]*"
+                    onBlur={() => {
+                      commitCostDraft(line.lineId);
+                    }}
+                    onChange={(event) => {
+                      onCostChange(line.lineId, event.target.value);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        commitCostDraft(line.lineId);
+                      }
+                    }}
+                    type="text"
+                    value={costDrafts[line.lineId] ?? String(line.costUnit)}
+                  />
+                </td>
+                <td className={`px-4 py-3 ${diffCellClass(Boolean(lineDiffMap[line.lineId]?.has("priceUnit")))}`}>
+                  <input
+                    className="w-28 rounded border border-zinc-300 px-2 py-1"
+                    title={lineDeltaMap[line.lineId]?.priceUnit}
+                    inputMode="decimal"
+                    pattern="[0-9]*[.,]?[0-9]*"
+                    onBlur={() => {
+                      commitPriceDraft(line.lineId);
+                    }}
+                    onChange={(event) => {
+                      onPriceChange(line.lineId, event.target.value);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        commitPriceDraft(line.lineId);
+                      }
+                    }}
+                    type="text"
+                    value={priceDrafts[line.lineId] ?? String(line.priceUnit)}
+                  />
+                </td>
+                <td className="px-4 py-3 text-zinc-700">
+                  <div className="space-y-0.5 text-xs">
+                    <div>C: {formatCurrency(accumulation?.subtotalCost ?? 0, pricingCurrency)}</div>
+                    <div>R: {formatCurrency(accumulation?.subtotalRevenue ?? 0, pricingCurrency)}</div>
+                    <div>U: {formatCurrency(accumulation?.subtotalProfit ?? 0, pricingCurrency)}</div>
+                  </div>
+                </td>
+                <td className="px-4 py-3 font-medium text-zinc-900">
+                  <div className="space-y-0.5 text-xs">
+                    <div>C: {formatCurrency(accumulation?.runningCost ?? 0, pricingCurrency)}</div>
+                    <div>R: {formatCurrency(accumulation?.runningRevenue ?? 0, pricingCurrency)}</div>
+                    <div>U: {formatCurrency(accumulation?.runningProfit ?? 0, pricingCurrency)}</div>
+                  </div>
+                </td>
+                <td className={`px-4 py-3 ${diffCellClass(Boolean(lineDiffMap[line.lineId]?.has("marginPct")))}`}>
+                  <input
+                    className={`w-24 rounded border px-2 py-1 ${
+                      line.marginPct < 0
+                        ? "border-rose-400 bg-rose-50 text-rose-700"
+                        : "border-zinc-300"
+                    }`}
+                    title={
+                      line.marginPct < 0
+                        ? "Precio menor al costo: margen negativo"
+                        : lineDeltaMap[line.lineId]?.marginPct
+                    }
+                    max={99.99}
+                    onChange={(event) => {
+                      onMarginChange(line.lineId, event.target.value);
+                    }}
+                    step={0.01}
+                    type="number"
+                    value={line.marginPct}
+                  />
+                  {line.marginPct < 0 && (
+                    <p className="mt-1 text-[11px] font-medium text-rose-600">Precio bajo costo</p>
+                  )}
+                </td>
+                {layout.mode === "basic" ? <>
+                <td className={`px-4 py-3 ${diffCellClass(Boolean(lineDiffMap[line.lineId]?.has("classification1")))}`}>
+                  <select
+                    className="w-28 rounded border border-zinc-300 px-2 py-1"
+                    title={lineDeltaMap[line.lineId]?.classification1}
+                    onChange={(event) => {
+                      updateLine(line.lineId, {
+                        classification1:
+                          event.target.value === "service" ? "service" : "product",
+                      });
+                    }}
+                    value={line.classification1}
+                  >
+                    <option value="product">Producto</option>
+                    <option value="service">Servicio</option>
+                  </select>
+                </td>
+                <td className={`px-4 py-3 ${diffCellClass(Boolean(lineDiffMap[line.lineId]?.has("classification2")))}`}>
+                  <input
+                    className="w-36 rounded border border-zinc-300 px-2 py-1"
+                    title={lineDeltaMap[line.lineId]?.classification2}
+                    onChange={(event) => {
+                      updateLine(line.lineId, { classification2: event.target.value });
+                    }}
+                    placeholder="Ej. Implementacion"
+                    type="text"
+                    value={line.classification2}
+                  />
+                </td>
+                </> : null}
+                <td className="px-4 py-3 text-xs text-zinc-600">
+                  {getLineDeltaSummary(lineDeltaMap[line.lineId]).length > 0 ? (
+                    <div className="space-y-1">
+                      {getLineDeltaSummary(lineDeltaMap[line.lineId]).map((deltaText) => (
+                        <div key={`${line.lineId}-${deltaText}`}>{deltaText}</div>
+                      ))}
+                    </div>
+                  ) : (
+                    <span className="text-zinc-400">Sin cambios</span>
+                  )}
+                </td>
+                <td className="px-4 py-3">
+                  <button
+                    className="rounded border border-rose-300 px-2 py-1 text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-50"
+                    disabled={lines.length <= 1}
+                    onClick={() => {
+                      removePartida(line.lineId);
+                    }}
+                    type="button"
+                  >
+                    Eliminar
+                  </button>
+                </td>
+              </tr>
+              );
+            })}
+            {visibleLines.length === 0 ? (
+              <tr>
+                <td className="px-4 py-6 text-center text-zinc-500" colSpan={13}>
+                  {loading
+                    ? "Cargando lineas..."
+                    : selectedQuote
+                      ? "No hay lineas para esta cotizacion"
+                      : "Selecciona una cotizacion"}
+                </td>
+              </tr>
+            ) : null}
+          </tbody>
+        </table>
+  );
 
   return (
     <section className="mt-6 min-w-0 max-w-full rounded-xl border border-zinc-200 bg-white p-3 shadow-sm text-zinc-900 sm:p-6">
@@ -1549,6 +1830,9 @@ export function QuoteLineEditor({
           setSelectedQuoteId(data.quote.quoteId);
           onSelectedQuoteChange?.(data.quote.quoteId);
           savedLinesRef.current = JSON.stringify(data.lines.map(normalizeLineQuantity));
+      const nextLayout = data.layout ?? emptyQuoteLayout();
+      savedLayoutRef.current = JSON.stringify(nextLayout);
+      setLayout(nextLayout);
           setLines(data.lines.map(normalizeLineQuantity));
           setMessage(data.quote.currency
             ? `Partidas y costos netos ThreatDown importados en ${data.quote.currency}: borrador v${data.quote.version}. Define el margen o precio de venta en Cotiza.`
@@ -1572,6 +1856,9 @@ export function QuoteLineEditor({
               setSelectedQuoteId(data.quote.quoteId);
               onSelectedQuoteChange?.(data.quote.quoteId);
               savedLinesRef.current = JSON.stringify(data.lines.map(normalizeLineQuantity));
+      const nextLayout = data.layout ?? emptyQuoteLayout();
+      savedLayoutRef.current = JSON.stringify(nextLayout);
+      setLayout(nextLayout);
               setLines(data.lines.map(normalizeLineQuantity));
               setMessage(`Plantilla aplicada: ${data.inserted} partidas en el borrador v${data.quote.version}.`);
             } catch (err) {
@@ -1775,250 +2062,17 @@ export function QuoteLineEditor({
         </div>
       )}
 
+      <fieldset className="mt-6 rounded-xl border border-zinc-300 p-4" disabled={currentStatus === "archived" || loading || saving || versioningNow || creatingProposal || !selectedQuoteId}>
+        <legend className="px-1 font-semibold">Modalidad de captura</legend>
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Modalidad de captura">
+          {(["basic", "sections"] as const).map(mode => <button key={mode} type="button" aria-pressed={layout.mode === mode} className={`min-h-11 rounded-lg border px-4 py-2 font-semibold ${layout.mode === mode ? "border-indigo-700 bg-indigo-700 text-white" : "border-zinc-300 bg-white text-zinc-800"}`} onClick={() => setLayout(current => ({ ...current, mode, ...(mode === "sections" && !current.sections.length ? { showInPdf: true } : {}) }))}>{mode === "basic" ? "Básica" : "Por secciones"}</button>)}
+        </div>
+        <p className="mt-2 text-sm text-zinc-600">{layout.mode === "basic" ? "Una lista continua de partidas, como hasta ahora." : "Secciones con nombre y descripción opcional para organizar tu solución."} Puedes cambiar de modalidad conservando las partidas y sus importes. Pulsa Guardar para conservar la organización.</p>
+        {layout.mode === "basic" && layout.sections.length > 0 ? <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" checked={layout.showInPdf} onChange={event => setLayout({ ...layout, showInPdf: event.target.checked })} />Mostrar las secciones guardadas en la propuesta PDF</label> : null}
+      </fieldset>
       <p className="mt-5 text-xs text-zinc-600 sm:hidden">Desliza la tabla de partidas hacia los lados para ver todos los campos.</p>
       <fieldset aria-label="Partidas de cotización" tabIndex={0} disabled={currentStatus === "archived" || loading || saving || versioningNow || creatingProposal} className="mt-2 min-w-0 max-w-full overflow-x-auto rounded-xl border border-zinc-200 sm:mt-6">
-        <table className="min-w-full divide-y divide-zinc-200 text-sm">
-          <thead className="bg-zinc-50 text-left text-zinc-600">
-            <tr>
-              <th className="px-4 py-3 font-medium">Partida</th>
-              <th className="px-4 py-3 font-medium">SKU</th>
-              <th className="px-4 py-3 font-medium">Descripcion</th>
-              <th className="px-4 py-3 font-medium">Cantidad (entero)</th>
-              <th className="px-4 py-3 font-medium">Costo unitario</th>
-              <th className="px-4 py-3 font-medium">Precio unitario</th>
-              <th className="px-4 py-3 font-medium">Subtotal</th>
-              <th className="px-4 py-3 font-medium">Acumulado</th>
-              <th className="px-4 py-3 font-medium">Margen</th>
-              <th className="px-4 py-3 font-medium">Clasificacion 1</th>
-              <th className="px-4 py-3 font-medium">Clasificacion 2</th>
-              <th className="px-4 py-3 font-medium">Delta</th>
-              <th className="px-4 py-3 font-medium">Acciones</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-zinc-200 bg-white">
-            {lines.map((line, index) => {
-              const accumulation = lineAccumulationById.get(line.lineId);
-
-              return (
-              <tr key={line.lineId}>
-                <td className="px-4 py-3">
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-xs text-zinc-600">{String(index + 1).padStart(3, "0")}</span>
-                    <button
-                      className="rounded border border-zinc-300 px-2 py-1 text-xs font-medium text-zinc-700 hover:bg-zinc-50"
-                      onClick={() => {
-                        addPartidaAfter(line.lineId);
-                      }}
-                      type="button"
-                    >
-                      + Partida
-                    </button>
-                  </div>
-                </td>
-                <td className="px-4 py-3">
-                  <input
-                    className="w-28 rounded border border-zinc-300 px-2 py-1"
-                    onChange={(event) => {
-                      updateLine(line.lineId, { sku: event.target.value || null });
-                    }}
-                    placeholder="SKU"
-                    type="text"
-                    value={line.sku ?? ""}
-                  />
-                </td>
-                <td className="px-4 py-3">
-                  <div className="flex flex-col gap-1.5">
-                    <input
-                      className="w-72 rounded border border-zinc-300 px-2 py-1 text-zinc-900"
-                      ref={(node) => {
-                        descriptionInputRefs.current[line.lineId] = node;
-                      }}
-                      onChange={(event) => {
-                        updateLine(line.lineId, { description: event.target.value });
-                      }}
-                      placeholder="Descripcion de la partida"
-                      type="text"
-                      value={line.description}
-                    />
-                    <button
-                      className="w-fit rounded border border-zinc-300 px-2 py-1 text-[11px] font-medium text-zinc-700 hover:bg-zinc-50"
-                      onClick={() => {
-                        addPartidaAfter(line.lineId);
-                      }}
-                      type="button"
-                    >
-                      + Agregar abajo
-                    </button>
-                  </div>
-                </td>
-                <td className={`px-4 py-3 ${diffCellClass(Boolean(lineDiffMap[line.lineId]?.has("quantity")))}`}>
-                  <input
-                    className="w-24 rounded border border-zinc-300 px-2 py-1"
-                    inputMode="numeric"
-                    pattern="[0-9]*"
-                    title={lineDeltaMap[line.lineId]?.quantity}
-                    onBlur={() => {
-                      commitQuantityDraft(line.lineId);
-                    }}
-                    onChange={(event) => {
-                      onQuantityChange(line.lineId, event.target.value);
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") {
-                        commitQuantityDraft(line.lineId);
-                      }
-                    }}
-                    type="text"
-                    value={quantityDrafts[line.lineId] ?? String(normalizeQuantity(line.quantity))}
-                  />
-                </td>
-                <td className={`px-4 py-3 ${diffCellClass(Boolean(lineDiffMap[line.lineId]?.has("costUnit")))}`}>
-                  <input
-                    className="w-28 rounded border border-zinc-300 px-2 py-1"
-                    title={lineDeltaMap[line.lineId]?.costUnit}
-                    inputMode="decimal"
-                    pattern="[0-9]*[.,]?[0-9]*"
-                    onBlur={() => {
-                      commitCostDraft(line.lineId);
-                    }}
-                    onChange={(event) => {
-                      onCostChange(line.lineId, event.target.value);
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") {
-                        commitCostDraft(line.lineId);
-                      }
-                    }}
-                    type="text"
-                    value={costDrafts[line.lineId] ?? String(line.costUnit)}
-                  />
-                </td>
-                <td className={`px-4 py-3 ${diffCellClass(Boolean(lineDiffMap[line.lineId]?.has("priceUnit")))}`}>
-                  <input
-                    className="w-28 rounded border border-zinc-300 px-2 py-1"
-                    title={lineDeltaMap[line.lineId]?.priceUnit}
-                    inputMode="decimal"
-                    pattern="[0-9]*[.,]?[0-9]*"
-                    onBlur={() => {
-                      commitPriceDraft(line.lineId);
-                    }}
-                    onChange={(event) => {
-                      onPriceChange(line.lineId, event.target.value);
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") {
-                        commitPriceDraft(line.lineId);
-                      }
-                    }}
-                    type="text"
-                    value={priceDrafts[line.lineId] ?? String(line.priceUnit)}
-                  />
-                </td>
-                <td className="px-4 py-3 text-zinc-700">
-                  <div className="space-y-0.5 text-xs">
-                    <div>C: {formatCurrency(accumulation?.subtotalCost ?? 0, pricingCurrency)}</div>
-                    <div>R: {formatCurrency(accumulation?.subtotalRevenue ?? 0, pricingCurrency)}</div>
-                    <div>U: {formatCurrency(accumulation?.subtotalProfit ?? 0, pricingCurrency)}</div>
-                  </div>
-                </td>
-                <td className="px-4 py-3 font-medium text-zinc-900">
-                  <div className="space-y-0.5 text-xs">
-                    <div>C: {formatCurrency(accumulation?.runningCost ?? 0, pricingCurrency)}</div>
-                    <div>R: {formatCurrency(accumulation?.runningRevenue ?? 0, pricingCurrency)}</div>
-                    <div>U: {formatCurrency(accumulation?.runningProfit ?? 0, pricingCurrency)}</div>
-                  </div>
-                </td>
-                <td className={`px-4 py-3 ${diffCellClass(Boolean(lineDiffMap[line.lineId]?.has("marginPct")))}`}>
-                  <input
-                    className={`w-24 rounded border px-2 py-1 ${
-                      line.marginPct < 0
-                        ? "border-rose-400 bg-rose-50 text-rose-700"
-                        : "border-zinc-300"
-                    }`}
-                    title={
-                      line.marginPct < 0
-                        ? "Precio menor al costo: margen negativo"
-                        : lineDeltaMap[line.lineId]?.marginPct
-                    }
-                    max={99.99}
-                    onChange={(event) => {
-                      onMarginChange(line.lineId, event.target.value);
-                    }}
-                    step={0.01}
-                    type="number"
-                    value={line.marginPct}
-                  />
-                  {line.marginPct < 0 && (
-                    <p className="mt-1 text-[11px] font-medium text-rose-600">Precio bajo costo</p>
-                  )}
-                </td>
-                <td className={`px-4 py-3 ${diffCellClass(Boolean(lineDiffMap[line.lineId]?.has("classification1")))}`}>
-                  <select
-                    className="w-28 rounded border border-zinc-300 px-2 py-1"
-                    title={lineDeltaMap[line.lineId]?.classification1}
-                    onChange={(event) => {
-                      updateLine(line.lineId, {
-                        classification1:
-                          event.target.value === "service" ? "service" : "product",
-                      });
-                    }}
-                    value={line.classification1}
-                  >
-                    <option value="product">Producto</option>
-                    <option value="service">Servicio</option>
-                  </select>
-                </td>
-                <td className={`px-4 py-3 ${diffCellClass(Boolean(lineDiffMap[line.lineId]?.has("classification2")))}`}>
-                  <input
-                    className="w-36 rounded border border-zinc-300 px-2 py-1"
-                    title={lineDeltaMap[line.lineId]?.classification2}
-                    onChange={(event) => {
-                      updateLine(line.lineId, { classification2: event.target.value });
-                    }}
-                    placeholder="Ej. Implementacion"
-                    type="text"
-                    value={line.classification2}
-                  />
-                </td>
-                <td className="px-4 py-3 text-xs text-zinc-600">
-                  {getLineDeltaSummary(lineDeltaMap[line.lineId]).length > 0 ? (
-                    <div className="space-y-1">
-                      {getLineDeltaSummary(lineDeltaMap[line.lineId]).map((deltaText) => (
-                        <div key={`${line.lineId}-${deltaText}`}>{deltaText}</div>
-                      ))}
-                    </div>
-                  ) : (
-                    <span className="text-zinc-400">Sin cambios</span>
-                  )}
-                </td>
-                <td className="px-4 py-3">
-                  <button
-                    className="rounded border border-rose-300 px-2 py-1 text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-50"
-                    disabled={lines.length <= 1}
-                    onClick={() => {
-                      removePartida(line.lineId);
-                    }}
-                    type="button"
-                  >
-                    Eliminar
-                  </button>
-                </td>
-              </tr>
-              );
-            })}
-            {lines.length === 0 ? (
-              <tr>
-                <td className="px-4 py-6 text-center text-zinc-500" colSpan={13}>
-                  {loading
-                    ? "Cargando lineas..."
-                    : selectedQuote
-                      ? "No hay lineas para esta cotizacion"
-                      : "Selecciona una cotizacion"}
-                </td>
-              </tr>
-            ) : null}
-          </tbody>
-        </table>
+        {layout.mode === "sections" ? <QuoteSectionEditor layout={layout} lines={lines} onChange={setLayout} onAddLine={addSectionLine} renderLines={renderLinesTable} formatAmount={amount => formatCurrency(amount, pricingCurrency)} /> : renderLinesTable(lines)}
       </fieldset>
     </section>
   );

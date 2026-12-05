@@ -1,3 +1,4 @@
+import { emptyQuoteLayout, quoteLayoutFromMetadata } from "@/lib/domain/quote-layout";
 import "server-only";
 
 import { randomUUID } from "crypto";
@@ -73,6 +74,7 @@ export type QuoteDashboardSnapshot = {
 };
 
 export type CreateQuoteInput = {
+  editorMode?: "basic" | "sections";
   clientId?: string | null;
   clientName: string;
   playbookName?: string;
@@ -264,7 +266,8 @@ export async function createQuoteForTenant(
         where: { opportunity_id: prior.opportunity_id, tenant_id: tenantId }, select: { intake_metadata: true },
       }) : null;
       const originalIntake = originalOpportunity?.intake_metadata as Record<string, unknown> | null;
-      if ((input.opportunityMode === "new" && originalIntake?.sourceQuoteId !== quoteId)
+      if (quoteLayoutFromMetadata(prior.input_metadata).mode !== (input.editorMode ?? "basic")
+        || (input.opportunityMode === "new" && originalIntake?.sourceQuoteId !== quoteId)
         || prior.client_id !== (input.clientId ?? null) || prior.client_name !== input.clientName
         || normalizeQuoteName(prior.proposal_name) !== normalizeQuoteName(input.proposalName)
         || prior.playbook_name !== (input.playbookName?.trim() || "General")
@@ -308,6 +311,7 @@ export async function createQuoteForTenant(
       createdAt: now, created_by_user_id: createdByUserId, gross_profit: 0, opportunity_id: opportunityId,
       playbook_name: input.playbookName?.trim() || "General", proposal_name: normalizeQuoteName(input.proposalName) || null,
       quote_group_id: quoteGroupId, quote_id: quoteId, quoted_by: input.quotedBy?.trim() || null,
+      ...(input.editorMode === "sections" ? { input_metadata: { quoteLayout: { ...emptyQuoteLayout(), mode: "sections", showInPdf: true } } } : {}),
       status: "draft", tenantId, total_cost: 0, total_revenue: 0, version: 1,
     } });
     await tx.quote_lines.create({ data: {

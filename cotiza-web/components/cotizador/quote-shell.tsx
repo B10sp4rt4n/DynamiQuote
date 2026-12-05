@@ -152,6 +152,7 @@ export function QuoteShell({
   const [opportunityError, setOpportunityError] = useState<string | null>(null);
   const createRequestRef = useRef<{ fingerprint: string; id: string } | null>(null);
   const creatingRef = useRef(false);
+  const [editorMode, setEditorMode] = useState<"basic" | "sections">("basic");
   const [playbookName, setPlaybookName] = useState("General");
   const [createState, setCreateState] = useState<"idle" | "saving" | "error">("idle");
   const [createMessage, setCreateMessage] = useState<string | null>(null);
@@ -514,7 +515,7 @@ export function QuoteShell({
     setCreateMessage(null);
 
     try {
-      const payload = { clientId: selectedClientId ?? null, clientName, proposalName,
+      const payload = { clientId: selectedClientId ?? null, clientName, proposalName, editorMode,
         ...(playbookFieldEnabled ? { playbookName } : {}),
         opportunityMode, ...(opportunityMode === "existing" ? { opportunityId } : {}) };
       const fingerprint = JSON.stringify(payload);
@@ -742,6 +743,15 @@ export function QuoteShell({
             <span className="text-xs font-normal text-zinc-600">Etiqueta comercial; no modifica precios ni aprobaciones.</span>
           </label> : null}
         </div>
+        <fieldset className="mt-4 rounded-lg border border-zinc-300 p-4" disabled={createState === "saving"}>
+          <legend className="px-1 text-sm font-semibold">¿Cómo quieres preparar tu cotización?</legend>
+          <div className="flex flex-wrap gap-3">
+            {(["basic", "sections"] as const).map(mode => <label key={mode} className={`flex cursor-pointer items-start gap-2 rounded-lg border p-3 ${editorMode === mode ? "border-indigo-600 bg-indigo-50" : "border-zinc-300 bg-white"}`}>
+              <input type="radio" name="editor-mode" value={mode} checked={editorMode === mode} onChange={() => setEditorMode(mode)} />
+              <span><span className="block font-semibold">{mode === "basic" ? "Básica" : "Por secciones"}</span><span className="text-sm text-zinc-600">{mode === "basic" ? "Una lista continua de partidas." : "Agrupa por alcance, ubicación o componente de la solución."}</span></span>
+            </label>)}
+          </div>
+        </fieldset>
         <fieldset className="mt-4 min-w-0 space-y-3 rounded-lg border border-zinc-300 bg-white p-4 text-zinc-900" disabled={createState === "saving"}>
           <legend className="px-1 text-sm font-semibold">¿A qué oportunidad corresponde?</legend>
           <div className="flex flex-wrap gap-4">{([{ value: "new", label: "Nueva oportunidad" }, { value: "existing", label: "Oportunidad existente" }] as const).map(option =>

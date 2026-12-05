@@ -1,3 +1,5 @@
+import { Fragment } from "react";
+import { groupQuoteLines } from "@/lib/domain/quote-layout";
 import {
   Document,
   Image,
@@ -461,6 +463,9 @@ export function ProposalPdfDocument({
   const showClosingEmail = closingLevel === "contacto_correo" || closingLevel === "contacto_correo_telefono";
   const showClosingPhone = closingLevel === "contacto_correo_telefono";
   const lines = proposal.items ?? [];
+  const groups = proposal.layout?.showInPdf && proposal.layout.sections.length
+    ? groupQuoteLines(lines, proposal.layout, item => String(item.itemNumber)).filter(group => group.lines.length > 0)
+    : [{ section: null, lines }];
   const totalCost = lines.reduce((sum, item) => sum + item.subtotalCost, 0);
   const totalRevenue = lines.reduce((sum, item) => sum + item.subtotalPrice, 0);
   const grossProfit = totalRevenue - totalCost;
@@ -568,6 +573,11 @@ export function ProposalPdfDocument({
 
         <Text style={styles.sectionHeader}>Detalle de la propuesta</Text>
 
+        {lines.length > 0 ? groups.map((group, groupIndex) => <Fragment key={group.section?.id ?? `group-${groupIndex}`}>
+          {group.section ? <View minPresenceAhead={32} style={{ marginTop: 10, backgroundColor: "#eff6ff", padding: 7 }}>
+            <Text style={{ fontSize: 10, fontWeight: 700 }}>{group.section.title}</Text>
+            {group.section.description ? <Text style={{ fontSize: 8, marginTop: 3 }}>{group.section.description}</Text> : null}
+          </View> : groups.length > 1 ? <Text style={styles.sectionHeader}>Sin sección</Text> : null}
         <View style={styles.tableHeadRow}>
             <Text style={[styles.headText, styles.cellPartida]}>#</Text>
             <Text style={[styles.headText, styles.cellSku]}>SKU</Text>
@@ -576,9 +586,7 @@ export function ProposalPdfDocument({
             <Text style={[styles.headText, styles.cellUnit]}>Precio unit.</Text>
             <Text style={[styles.headText, styles.cellImporte]}>Importe</Text>
         </View>
-
-        {lines.length > 0 ? (
-            lines.map((item, index) => (
+          {group.lines.map((item, index) => (
               <View key={`${item.itemNumber}-${index}`} style={styles.tableBodyRow}>
                 <Text style={[styles.rowText, styles.cellPartida]}>{item.itemNumber}</Text>
                 <Text style={[styles.rowText, styles.cellSku]}>{item.sku || "-"}</Text>
@@ -587,12 +595,9 @@ export function ProposalPdfDocument({
                 <Text style={[styles.rowText, styles.cellUnit]}>{formatCurrency(item.priceUnit)}</Text>
                 <Text style={[styles.rowText, styles.cellImporte]}>{formatCurrency(item.subtotalPrice)}</Text>
               </View>
-            ))
-          ) : (
-            <View style={styles.tableBodyRow}>
-              <Text style={[styles.rowText, styles.cellDesc]}>No hay partidas registradas.</Text>
-            </View>
-          )}
+          ))}
+          {group.section ? <View wrap={false} style={{ padding: 6, alignItems: "flex-end", borderBottomWidth: 1, borderBottomColor: "#cbd5e1" }}><Text style={{ fontSize: 8, fontWeight: 700 }}>Subtotal {group.section.title}: {formatCurrency(group.lines.reduce((sum, item) => sum + item.subtotalPrice, 0))}</Text></View> : null}
+        </Fragment>) : <View style={styles.tableBodyRow}><Text style={[styles.rowText, styles.cellDesc]}>No hay partidas registradas.</Text></View>}
 
         <View style={styles.totalsWrap}>
             <View style={styles.totalLine}>

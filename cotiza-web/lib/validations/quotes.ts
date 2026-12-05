@@ -6,6 +6,7 @@ export const updateQuoteNameSchema = z.object({
 });
 
 export const createQuoteSchema = z.object({
+  editorMode: z.enum(["basic", "sections"]).optional(),
   clientId: z.string().trim().max(100).optional().nullable(),
   clientName: z.string().trim().min(1).max(200),
   playbookName: z.string().trim().max(120).optional(),

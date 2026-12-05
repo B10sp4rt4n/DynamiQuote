@@ -10,6 +10,7 @@ export const proposalStatusSchema = z.enum([
 ]);
 
 export const proposalImportItemSchema = z.object({
+  sourceItemNumber: z.number().int().positive().optional(),
   componentType: z.string().trim().max(120).optional().default(""),
   costUnit: z.number().min(0),
   description: z.string().trim().max(4000).optional().default(""),

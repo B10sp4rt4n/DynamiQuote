@@ -1,3 +1,5 @@
+import { Fragment } from "react";
+import { groupQuoteLines } from "@/lib/domain/quote-layout";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { ProposalSections } from "./proposal-sections";
@@ -74,6 +76,9 @@ export function ProposalDetailView({
 }: ProposalDetailViewProps) {
   const { formal, items, marginEvaluation, status } = proposal;
   const currency = formal?.currency ?? null;
+  const itemGroups = proposal.layout?.sections.length
+    ? groupQuoteLines(items, proposal.layout, item => String(item.itemNumber)).filter(group => group.lines.length)
+    : [{ section: null, lines: items }];
   const totalPrice = items.reduce((sum, item) => sum + item.subtotalPrice, 0);
   const totalCost = items.reduce((sum, item) => sum + item.subtotalCost, 0);
   const grossProfit = totalPrice - totalCost;
@@ -400,7 +405,9 @@ export function ProposalDetailView({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-zinc-200 bg-white">
-                      {items.map((item) => (
+                      {itemGroups.map((group, index) => <Fragment key={group.section?.id ?? `group-${index}`}>
+                        {group.section ? <tr><td colSpan={7} className="bg-indigo-50 px-4 py-3"><p className="font-semibold text-zinc-950">{group.section.title}</p>{group.section.description ? <p className="mt-1 whitespace-pre-wrap text-sm text-zinc-700">{group.section.description}</p> : null}</td></tr> : itemGroups.length > 1 ? <tr><td colSpan={7} className="bg-zinc-50 px-4 py-3 font-semibold">Sin sección</td></tr> : null}
+                        {group.lines.map(item => (
                         <tr key={`${item.itemNumber}-${item.sku}`}>
                           <td className="px-4 py-3 text-zinc-500">
                             {item.itemNumber}
@@ -424,7 +431,9 @@ export function ProposalDetailView({
                             {formatCurrency(item.subtotalPrice, currency)}
                           </td>
                         </tr>
-                      ))}
+                        ))}
+                        {group.section ? <tr><td colSpan={7} className="px-4 py-2 text-right font-semibold">Subtotal {group.section.title}: {formatCurrency(group.lines.reduce((sum, item) => sum + item.subtotalPrice, 0), currency)}</td></tr> : null}
+                      </Fragment>)}
                       {items.length === 0 ? (
                         <tr>
                           <td

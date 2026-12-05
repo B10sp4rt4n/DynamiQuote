@@ -82,6 +82,8 @@ function describe(item: ProposalAuditTimelineItem): { detail: string | null; tit
         tone: "ok",
       };
     }
+    case "proposal_layout_snapshot":
+      return { title: "Organización de partidas guardada", detail: "Se conservó la presentación de las secciones junto con esta propuesta.", tone: "neutral" };
     case "document_downloaded":
     case "document_issued": {
       const notes = [

@@ -8,9 +8,10 @@ const actor = { userId: "seller", canSeeAll: false };
 const previous = [{ itemNumber: 1, componentType: "product", costUnit: 160, priceUnit: 172.41, quantity: 1, description: "20 timbres", sku: "20PKTF", origin: "manual", status: "active" }];
 let proposal: Record<string, unknown>; let formal: Record<string, unknown>; let current: typeof previous;
 let quote: Record<string, unknown> | null;
+let snapshot: { payload: string } | null;
 describe("explicit synchronization from the exact linked quotation", () => {
   beforeEach(() => {
-    vi.clearAllMocks(); current = previous;
+    vi.clearAllMocks(); current = previous; snapshot = null;
     quote = { quote_id: "v1", quote_group_id: "g" };
     proposal = { origin: "v1", status: "draft", created_by_user_id: "seller" };
     formal = { quote_id: "v1", status: "draft" };
@@ -20,7 +21,7 @@ describe("explicit synchronization from the exact linked quotation", () => {
       proposal_items: { findMany: async () => current.map(i => ({ item_number: i.itemNumber, component_type: i.componentType, cost_unit: i.costUnit,
         price_unit: i.priceUnit, quantity: i.quantity, description: i.description, sku: i.sku, origin: i.origin, status: i.status })), deleteMany: m.remove, createMany: m.create },
       quote_lines: { findMany: async () => [{ line_id: "l1", cost_unit: 137.93, final_price_unit: 172.41, quantity: 1, description_final: "20 timbres", sku: "20PKTF", line_type: "product" }] },
-      proposal_approvals: { deleteMany: m.clear }, proposal_audit_events: { create: m.audit },
+      proposal_approvals: { deleteMany: m.clear }, proposal_audit_events: { create: m.audit, findFirst: async () => snapshot },
     }));
   });
   it("replaces the old cost of 160 with 137.93 without changing the original quote version or authorizing", async () => {
@@ -53,4 +54,19 @@ describe("explicit synchronization from the exact linked quotation", () => {
     expect(await syncProposalFromQuote("t", "p", { ...actor, userId: "other" }, proposalQuoteSyncToken(previous))).toBe("forbidden");
     expect(m.remove).not.toHaveBeenCalled(); expect(m.audit).not.toHaveBeenCalled();
   });
+  it("synchronizes presentation-only changes and invalidates the prior approvals", async () => {
+    current = previous.map(item => ({ ...item, costUnit: 137.93 }));
+    const layout = { mode: "sections", showInPdf: true, sections: [{ id: "core", title: "Firewall core", description: "Alcance" }], lineSections: { l1: "core" } };
+    quote!.input_metadata = { quoteLayout: layout };
+    expect(await syncProposalFromQuote("t", "p", actor, proposalQuoteSyncToken(current))).toBe("updated");
+    const data = m.audit.mock.calls.find(([args]) => args.data.event_type === "proposal_layout_snapshot")![0].data;
+    expect(JSON.parse(data.payload).layout).toEqual({ ...layout, lineSections: { "1": "core" } });
+    expect(m.clear).toHaveBeenCalledOnce();
+  });
+  it("rejects a stale reference when only the saved proposal layout has changed", async () => {
+    snapshot = { payload: JSON.stringify({ layout: { mode: "sections", showInPdf: true, sections: [{ id: "core", title: "Firewall core", description: "Nuevo alcance" }], lineSections: { "1": "core" } } }) };
+    expect(await syncProposalFromQuote("t", "p", actor, proposalQuoteSyncToken(previous))).toBe("conflict");
+    expect(m.remove).not.toHaveBeenCalled();
+  });
+
 });

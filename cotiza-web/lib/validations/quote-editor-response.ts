@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { quoteLayoutSchema } from "@/lib/domain/quote-layout";
 
 export const editableQuoteLineResponseSchema = z.object({
   classification1: z.enum(["product", "service"]),
@@ -28,10 +29,12 @@ export const quoteVersionResponseSchema = z.object({
 });
 
 export const quoteLinesGetResponseSchema = z.object({
+  layout: quoteLayoutSchema.optional(),
   lines: z.array(editableQuoteLineResponseSchema),
 });
 
 export const quoteLinesPutResponseSchema = z.object({
+  layout: quoteLayoutSchema.optional(),
   lines: z.array(editableQuoteLineResponseSchema),
   quote: quoteVersionResponseSchema,
   totals: z.object({
