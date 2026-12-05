@@ -5,6 +5,15 @@ export type ExchangeRateReference = { provider: "DOF"; publicationDate: string; 
 export function mexicoDate(now = new Date()) {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Mexico_City", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
 }
+/** Until the rate workflow is based on the issuer's local day, do not stamp
+ * when its recorded Central-zone day differs from the place of issue. */
+export function exchangeRateDateIsSafe(recordedDate: string | null | undefined, timeZone: string | null | undefined, now = new Date()) {
+  if (!recordedDate || !timeZone || Number.isNaN(now.getTime())) return false;
+  try {
+    const localDate = new Intl.DateTimeFormat('en-CA', {timeZone, year:'numeric', month:'2-digit', day:'2-digit'}).format(now);
+    return recordedDate === mexicoDate(now) && recordedDate === localDate;
+  } catch { return false; }
+}
 export function selectDofRate(payload: unknown, invoiceDate: string): ExchangeRateReference {
   const data = payload as { messageCode?: number; ListaIndicadores?: Array<{ codTipoIndicador: number; fecha: string; valor: string }> };
   if (data?.messageCode !== 200 || !Array.isArray(data.ListaIndicadores)) throw new Error("El DOF no confirmó el tipo de cambio");

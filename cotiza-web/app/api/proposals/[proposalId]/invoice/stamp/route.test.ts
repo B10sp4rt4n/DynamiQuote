@@ -1,5 +1,7 @@
 import { INVOICE_UUID, INVOICE_BASE64 } from "@/tests/fixtures/synthetic-invoice";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { mexicoDate } from '@/lib/domain/exchange-rate';
+import { DigestorHttpError } from '@/lib/integrations/digestor-error';
 
 const mocks = vi.hoisted(() => ({
   rateCurrent: vi.fn(),
@@ -14,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   stamp: vi.fn(),
   markStamped: vi.fn(),
   markRejected: vi.fn(),
+  release: vi.fn(),
 }));
 vi.mock('@/lib/db/invoice-preparations', () => ({ invoiceExchangeRateIsCurrent: mocks.rateCurrent }));
 vi.mock('@/lib/integrations/commercial-origin-binding', () => ({ confirmSavedCommercialOrigin: mocks.binding }));
@@ -31,6 +34,7 @@ vi.mock("@/lib/db/proposal-invoices", () => ({
   claimProposalInvoiceStampByTenant: mocks.claim,
   markProposalInvoiceStampedByTenant: mocks.markStamped,
   markProposalInvoiceRejectedByTenant: mocks.markRejected,
+  releaseProposalInvoiceStampByTenant: mocks.release,
 }));
 
 vi.mock("@/lib/db/proposals", () => ({ isProposalVisibleToViewer: mocks.visible, getProposalWorkflowByTenant:mocks.proposal }));
@@ -53,6 +57,7 @@ describe("timbrado: nunca emitir dos veces", () => {
     mocks.claim.mockResolvedValue(true);
     mocks.markStamped.mockResolvedValue(true);
     mocks.markRejected.mockResolvedValue(true);
+    mocks.release.mockResolvedValue(true);
     mocks.binding.mockResolvedValue({ state: 'confirmed' });
   });
 
@@ -65,7 +70,18 @@ describe("timbrado: nunca emitir dos veces", () => {
     expect((await POST(req(), ctx)).status).toBe(200);
     expect(mocks.binding).toHaveBeenCalledTimes(2);
     expect(mocks.stamp).toHaveBeenCalledTimes(1);
+    expect(mocks.stamp).toHaveBeenCalledWith('d1', mexicoDate(mocks.rateCurrent.mock.calls.at(-1)![3]));
     expect(mocks.binding.mock.invocationCallOrder[1]).toBeLessThan(mocks.claim.mock.invocationCallOrder[0]);
+  });
+
+  it('releases only a verified local issue-date rejection and leaves other errors protected', async () => {
+    mocks.stamp.mockRejectedValueOnce(new DigestorHttpError('fecha cambió', 422, 'LOCAL_ISSUE_DATE_CHANGED'));
+    expect((await POST(req(), ctx)).status).toBe(409);
+    expect(mocks.release).toHaveBeenCalledWith('t1', 'p1', 'd1');
+    mocks.release.mockClear();
+    mocks.stamp.mockRejectedValueOnce(new DigestorHttpError('resultado incierto', 422, 'OTHER'));
+    expect((await POST(req(), ctx)).status).toBe(502);
+    expect(mocks.release).not.toHaveBeenCalled();
   });
 
   it("bloquea otro timbrado si la propuesta ya esta timbrada", async () => {

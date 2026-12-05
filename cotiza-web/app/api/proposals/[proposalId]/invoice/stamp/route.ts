@@ -5,6 +5,8 @@ import { readInvoiceStamp } from "@/lib/domain/invoice-stamp";
 import { invoiceExchangeRateIsCurrent } from "@/lib/db/invoice-preparations";
 import { confirmSavedCommercialOrigin } from '@/lib/integrations/commercial-origin-binding';
 import { invoicePartNumbersMatch } from '@/lib/domain/invoice-profile';
+import { mexicoDate } from '@/lib/domain/exchange-rate';
+import { DigestorHttpError } from '@/lib/integrations/digestor-error';
 
 import { getCurrentTenantContext } from "@/lib/auth/tenant-context";
 import { getBillingDraft, isDigestorFiscalEnabledForTenant, stampBillingDraft } from "@/lib/integrations/digestor-fiscal";
@@ -12,6 +14,7 @@ import {
   claimProposalInvoiceStampByTenant,
   getProposalInvoiceStatusByTenant,
   markProposalInvoiceRejectedByTenant,
+  releaseProposalInvoiceStampByTenant,
   markProposalInvoiceStampedByTenant,
 } from "@/lib/db/proposal-invoices";
 
@@ -72,8 +75,9 @@ export async function POST(request: Request, context: RouteContext) {
 
   // El compare-and-set en BD evita que dos solicitudes concurrentes lancen
   // al PAC el mismo borrador. Ante timeout el estado queda en 'stamping'.
-  if (!await invoiceExchangeRateIsCurrent(tenant.id, proposalId, invoice.draftId))
-    return NextResponse.json({ error: "La fecha de emisión cambió o la preparación no es verificable. Regenera la prefactura y confirma el tipo de cambio antes de timbrar." }, { status: 409 });
+  const rateCheckedAt = new Date();
+  if (!await invoiceExchangeRateIsCurrent(tenant.id, proposalId, invoice.draftId, rateCheckedAt))
+    return NextResponse.json({ error: "La fecha o zona de expedición no coincide con el tipo de cambio guardado. Confirma el día local y actualiza la prefactura; si las fechas aún difieren, espera a que coincidan. No se envió al PAC." }, { status: 409 });
   try {
     const proposal=await getProposalWorkflowByTenant(tenant.id,proposalId);
     if(!proposal)return NextResponse.json({error:'Propuesta no encontrada'},{status:404});
@@ -96,7 +100,7 @@ export async function POST(request: Request, context: RouteContext) {
   }
 
   try {
-    const result = await stampBillingDraft(invoice.draftId);
+    const result = await stampBillingDraft(invoice.draftId, mexicoDate(rateCheckedAt));
 
     if (!result.ok) {
       if (result.draft?.stampStatus !== "rejected" || result.uuid || result.xmlBase64) {
@@ -137,7 +141,11 @@ export async function POST(request: Request, context: RouteContext) {
     }
 
     return NextResponse.json({ ok: true, uuid: result.uuid }, { status: 200 });
-  } catch {
+  } catch (error) {
+    if (error instanceof DigestorHttpError && error.status === 422 && error.code === 'LOCAL_ISSUE_DATE_CHANGED') {
+      const released = await releaseProposalInvoiceStampByTenant(tenant.id, proposalId, invoice.draftId);
+      if (released) return NextResponse.json({ error: 'Cambió el día local de emisión. Actualiza el tipo de cambio y revisa la prefactura. No se envió al PAC.' }, { status: 409 });
+    }
     // Nunca liberar 'stamping' por un error de red: el PAC pudo aceptar.
     return NextResponse.json(
       { error: "Resultado del timbrado incierto. Usa Consultar estado; NO vuelvas a timbrar." },
