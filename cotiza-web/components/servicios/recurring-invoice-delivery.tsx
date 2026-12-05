@@ -34,11 +34,17 @@ export function RecurringInvoiceDelivery({tenantId,agreementId,start,stamped,dis
    {data?.recipient?<p><span className="font-semibold">Para: </span>{data.recipient.name} · {data.recipient.email}</p>:null}
    {data?.cc?.length?<p><span className="font-semibold">Copia para quien confirma el envío: </span>{data.cc.join(', ')}</p>:null}
    {data?.invoice?<p>Factura: <strong>{data.invoice.number}</strong> · Total: {data.invoice.total.toFixed(2)} {data.invoice.currency}<br/>Adjuntos: factura PDF y XML timbrado.</p>:null}
+   {data?.message?<section aria-label="Vista previa del correo" className="space-y-2 rounded-lg border border-zinc-300 bg-zinc-50 p-3">
+    <h5 className="font-semibold">{data.delivery?.status==='sent'?'Mensaje para el reenvío':'Mensaje que se enviará'}</h5>
+    <p className="break-words text-sm"><strong>Asunto: </strong>{data.message.subject}</p>
+    <p className="whitespace-pre-wrap break-words text-sm">{data.message.text}</p>
+   </section>:null}
    {data?.delivery?<div role="status" className="rounded-lg bg-zinc-100 p-3 text-sm">
     <p className="font-semibold">{statuses[data.delivery.status]}</p>
     <p>{new Date(data.delivery.updatedAt).toLocaleString('es-MX',{timeZone:'America/Mexico_City'})} · {data.delivery.recipient.email}</p>
     {data.delivery.cc?.length?<p>CC registrada: {data.delivery.cc.join(', ')}</p>:null}
     {data.delivery.status==='sent'?<p>La aceptación del proveedor no confirma que el destinatario haya leído el correo.</p>:null}
+    {data.delivery.message?<details><summary className="min-h-11 cursor-pointer py-2">Ver mensaje registrado en este envío</summary><p className="break-words">{data.delivery.message.subject}</p><p className="whitespace-pre-wrap break-words">{data.delivery.message.text}</p></details>:null}
    </div>:null}
    {data?.blockedReason?<p className="text-sm text-amber-950">{data.blockedReason}</p>:null}
    <div className="flex flex-wrap gap-3">
