@@ -174,6 +174,7 @@ export type DigestorFiscalDraft = {
   createdAt?: string | null;
   preparedAtLocal?: string | null;
   placeOfIssueTimezone?: string | null;
+  placeOfIssue?: string | null;
   items?: Array<{sku:string|null;description:string;quantity:number;unitPrice:number}>;
   id: string;
   missingFields: string[];
@@ -192,6 +193,7 @@ type RawDraft = {
   created_at?: string | null;
   prepared_at_local?: string | null;
   place_of_issue_timezone?: string | null;
+  place_of_issue?: string | null;
   items?: Array<{sku?:string|null;description:string;quantity:number;unit_price:number}>;
   id: string;
   missing_fields: string[];
@@ -223,6 +225,7 @@ function mapDraft(raw: RawDraft): DigestorFiscalDraft {
     ...(raw.created_at !== undefined ? {createdAt:digestorCreationInstant(raw.created_at)} : {}),
     ...(raw.prepared_at_local !== undefined ? {preparedAtLocal:raw.prepared_at_local} : {}),
     ...(raw.place_of_issue_timezone !== undefined ? {placeOfIssueTimezone:raw.place_of_issue_timezone} : {}),
+    ...(raw.place_of_issue !== undefined ? {placeOfIssue:raw.place_of_issue} : {}),
     ...(Array.isArray(raw.items)?{items:raw.items.map(item=>({sku:item.sku??null,description:item.description,quantity:item.quantity,unitPrice:item.unit_price}))}:{}),
     id: raw.id,
     missingFields: (raw.missing_fields ?? []).map(field => field === 'place_of_issue_timezone'

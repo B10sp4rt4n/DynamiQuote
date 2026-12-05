@@ -12,6 +12,10 @@ beforeEach(async()=>{
 });
 afterEach(async()=>{await act(async()=>root.unmount());container.remove();vi.restoreAllMocks();vi.unstubAllGlobals();});
 function issue(){return [...container.querySelectorAll('button')].find(button=>button.textContent==='Emitir complemento fiscal real')!;}
+it('explains the device and issuer time zones before recording a payment',()=>{
+ expect(container.textContent).toContain('Fecha y hora recibida (zona de este dispositivo)');
+ expect(container.textContent).toContain('El complemento mostrará ese momento en la zona del lugar de expedición');
+});
 it('shows real fiscal consequence and cancels emission without consent',async()=>{
  expect(container.textContent).toContain('comprobantes fiscales reales');confirmMock.mockReturnValue(false);
  await act(async()=>issue().click());expect(fetchMock.mock.calls.filter(([,init])=>init?.method==='POST')).toHaveLength(0);

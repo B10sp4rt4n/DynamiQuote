@@ -146,7 +146,8 @@ export function ProposalPaymentPanel({ proposalId, satTrackingEnabled = false, c
         {summary.currency === 'USD' ? <label className="text-sm">Tipo de cambio del depósito · MXN por USD<input aria-label="Tipo de cambio del depósito" className="mt-1 w-full rounded border p-2" inputMode="decimal" value={exchangeRate} onChange={event => setExchangeRate(event.target.value)} />
           <span className="mt-1 block text-xs">Captura el aplicado al depósito recibido. Puede ser distinto del utilizado al emitir la factura.</span></label> : null}
         <label className="text-sm">Referencia bancaria o de recibo<input className="mt-1 w-full rounded border p-2" maxLength={100} value={reference} onChange={event => setReference(event.target.value)} /></label>
-        <label className="text-sm">Fecha y hora recibida (zona de este dispositivo)<input className="mt-1 w-full rounded border p-2" type="datetime-local" value={paidAt} onChange={event => setPaidAt(event.target.value)} /></label>
+        <label className="text-sm">Fecha y hora recibida (zona de este dispositivo)<input className="mt-1 w-full rounded border p-2" type="datetime-local" value={paidAt} onChange={event => setPaidAt(event.target.value)} />
+          <span className="mt-1 block text-xs">El complemento mostrará ese momento en la zona del lugar de expedición. Si el pago se recibió en otra zona, revisa la hora antes de emitirlo.</span></label>
         <label className="text-sm">Forma de pago<select className="mt-1 w-full rounded border p-2" value={paymentForm} onChange={event => setPaymentForm(event.target.value)}>
           <option value="01">Efectivo</option><option value="02">Cheque nominativo</option><option value="03">Transferencia electrónica</option><option value="04">Tarjeta de crédito</option><option value="28">Tarjeta de débito</option>
         </select></label>

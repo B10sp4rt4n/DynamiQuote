@@ -13,6 +13,8 @@ export function recurringPrefacturaDocument(record: RecurringInvoiceRecord, remo
   remote.subtotal !== record.totals.subtotal || remote.taxes !== record.totals.taxes || remote.total !== record.totals.total)
   throw new RecurringError('La prefactura cambió. Actualiza el estado de factura antes de revisarla',409);
  const input=record.input;
+ if(remote.placeOfIssue && remote.placeOfIssue !== input.placeOfIssue)
+  throw new RecurringError('El código postal de expedición cambió. Actualiza la prefactura antes de revisarla',409);
  const estimatedFolio=remote.numberingManaged&&!remote.folio&&numbering?.available
   ?numbering.policy?.examples[0]??null:null;
  const cfdi:ParsedCfdi={
